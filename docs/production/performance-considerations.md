@@ -1,13 +1,12 @@
-
 # Performance Considerations
 
-TypePHP is engineered for sub-second CLI test execution, zero memory leaks, and high-throughput production workloads. This document details the internal performance architecture, compile-time AST check elimination, collection validation strategies, JIT compiler optimizations, and benchmarking guidelines.
+TypePHP is engineered for sub-second CLI test execution, zero memory leaks, and high-throughput production workloads. This document details the internal performance architecture, compile-time AST check elimination, Zend Engine mechanical sympathy (`ZEND_MATCH` jump tables), collection validation strategies, JIT compiler optimizations, and real-world benchmarking results.
 
 ---
 
 ## Performance Architecture Overview
 
-TypePHP minimizes execution overhead through 7 core architectural optimizations:
+TypePHP minimizes execution overhead across three layers:
 
 ```mermaid
 flowchart TD
@@ -15,25 +14,25 @@ flowchart TD
 
     subgraph Phase1["Compile-Time Optimizations"]
         B["`**1. Compile-Time AST Elimination**
-        *0 opcodes for proven literals, $this, & defaults*`"]
-        C["`**2. Direct Opcode Parameter Arrays**
-        *['id' => $id] (Zero symbol table scans)*`"]
+        *0 opcodes for proven literals, $this, params, & native hints*`"]
+        C["`**2. Guarded Opcode Parameter Arrays**
+        *['id' => $id] guarded by inline isset() caches*`"]
     end
 
-    subgraph Phase2["Call-Boundary Optimizations"]
-        D["`**3. O(1) Contract Short-Circuiting**
-        *Instant 1-op exit if method has no contracts*`"]
-        E["`**4. Selective Proxy Injection**
-        *Zero wrapper overhead for non-callable types*`"]
-        F["`**5. Vendor Boundary Short-Circuiting**
-        *Bypasses vendor-internal calls*`"]
+    subgraph Phase2["Call-Boundary & Dispatch Optimizations"]
+        D["`**3. Inline O(1) Fast-Path Short-Circuiting**
+        *Single-op bailouts & precompiled monomorphic plans*`"]
+        E["`**4. Local Opcode ZEND_MATCH Jump Tables**
+        *Compile-time IS_LONG jump tables & folded bitmasks*`"]
+        F["`**5. Selective Proxies & Vendor Isolation**
+        *Wraps only callables/iterables; skips vendor internals*`"]
     end
 
     subgraph Phase3["Runtime Memory Optimizations"]
         G["`**6. Zero-Allocation Lazy Context**
-        *Strings constructed only on validation failure*`"]
-        H["`**7. WeakMap Object Memoization**
-        *O(1) cached check on repeated object instances*`"]
+        *Error strings formatted only on failure*`"]
+        H["`**7. WeakMap Compiled Plans & Reified Generics**
+        *GC-safe per-AST-node & per-instance caching*`"]
     end
 
     A --> Phase1
@@ -52,9 +51,33 @@ flowchart TD
 
 ---
 
+## Real-World Benchmarks
+
+### 1. Real-World Laravel Application (Typical I/O-Bound Workload)
+
+Tested on a real-world Laravel application (**430 tests, 2,652 assertions**, **216 instrumented application files**, running `php artisan test --compact` with warm cache):
+
+| Mode | Duration | Overhead |
+| --- | --- | --- |
+| **TypePHP Disabled (`TYPEPHP_DISABLE=true`)** | `54.46s` | Baseline |
+| **TypePHP Enabled** | `55.12s` | **`+0.66s` (~1.2%)** |
+
+In typical web frameworks (**Laravel**, **Symfony**, **Shopware**) where database queries, HTTP routing, container resolution, and I/O dominate execution time, TypePHP's runtime overhead is **negligible (~1%)**, staying well within normal run-to-run variance.
+
+### 2. Pure-CPU Stress Benchmark ([`noctud/collection`](https://github.com/noctud/collection))
+
+Tested against `noctud/collection` (**6,928 tests, 12,510 assertions**), which is a worst-case, zero-I/O, pure-CPU benchmark packed with `@template` inference, variance rules, `WeakMap` reified generics, conditional return types, fluent `self<T>` chains, iterables, and closures:
+
+| Mode | Native PHP (`TYPEPHP_DISABLE=true`) | Early TypePHP | TypePHP Now | Wall-Time Speedup | Overhead Eliminated |
+| --- | --- | --- | --- | --- | --- |
+| **Sequential (`phpunit`)** | `00:06.554` (`82 MB`) | `02:41.013` (`108 MB`) | `00:23.463` (`130 MB`) | **6.86× faster** | **−89.1%** (`154.5s` → `16.9s`) |
+| **Parallel (`paratest -p4`)** | `00:02.001` (`62 MB`) | `01:26.168` (`62 MB`) | `00:07.780` (`62 MB`) | **11.08× faster** | **−93.1%** (`84.2s` → `5.8s`) |
+
+---
+
 ## 1. Flagship: Compile-Time AST Check Elimination
 
-The most powerful performance optimization in TypePHP is **omitting runtime checks entirely** when code is mathematically or logically proven to be correct during AST transformation (`eliminate_statically_proven_checks => true`).
+The single largest performance optimization in TypePHP is **omitting runtime checks entirely** when code is mathematically or logically proven to satisfy its contract during AST transformation (`eliminate_statically_proven_checks => true`).
 
 ### The Zend VM Opcode Difference: Before vs. After
 
@@ -69,74 +92,86 @@ public function getVersion(): string
 
 #### Without Elimination (Runtime Checking):
 ```php
-return ($__typephpRet = \TypePHP\Internal\RuntimeTypeChecker::checkReturn(__METHOD__, '1.0.0', $this)) instanceof \TypePHP\Internal\Diagnostic\ErrorMessage 
-    ? throw ... 
-    : $__typephpRet;
+return ($__typephpRet = '1.0.0') && false || isset(\TypePHP\Internal\Checker\ReturnChecker::$noReturnContractCache[__METHOD__])
+    ? $__typephpRet
+    : (($__typephpRet = \TypePHP\Internal\RuntimeTypeChecker::checkReturn(__METHOD__, $__typephpRet, $this, [])) instanceof \TypePHP\Internal\Diagnostic\ErrorMessage
+        ? throw ...
+        : $__typephpRet);
 ```
-* Pushes arguments to the VM stack $\to$ calls `RuntimeTypeChecker::checkReturn()`.
-* Resolves method name $\to$ looks up contract cache $\to$ executes string length check.
-* Assigns to local variable $\to$ executes `T_INSTANCEOF` $\to$ evaluates ternary branch.
-* **Cost:** ~50 Zend VM opcodes, 1 stack frame, and temporary memory allocations on **every single call**.
+* Pushes arguments to the VM stack → calls `RuntimeTypeChecker::checkReturn()`.
+* Resolves method/plan cache → executes string validation.
+* Evaluates `instanceof` and ternary branches on **every single call**.
 
 #### With Compile-Time Elimination:
-Because `'1.0.0'` is proven valid during file transformation, TypePHP leaves the statement raw:
+Because `'1.0.0'` is proven valid during file transformation, TypePHP leaves the statement completely raw:
 ```php
 return '1.0.0';
 ```
 * **Cost:** **1 single Zend VM opcode (`ZEND_RETURN`)**.
-* **Performance Gain:** **~98% reduction in execution time** (15M–30M calls/sec native throughput).
+* **Performance Gain:** Eliminates the call frame, array/closure allocations, and validation branches entirely while unlocking PHP 8 JIT leaf inlining.
 
 ### Statically Eliminated Scenarios
-* **Literal Returns:** `return 42;` vs `@return positive-int`, `return 'active';` vs `'active'|'pending'`.
-* **Fluent Method Chaining:** `return $this;` against `@return $this` / `@return self` (identity truth $\to$ zero checks, allowing fluent builders to run at 100% native speed).
-* **Late Static Binding:** `return new static();` against `@return static`.
-* **Exact Object Instantiations:** `return new User('Alice');` vs `@return User` (exact FQCN string match, zero reflection, zero autoloading).
-* **Empty Arrays:** `return [];` against `list<T>`, `array<K, V>`, `iterable`.
-* **Sequential Lists:** `return [1, 2, 3];` against `list<positive-int>` (bypasses loop entirely).
-* **Property Defaults:** `public int $retries = 3;` vs `@var positive-int` (bypasses constructor synthesis).
+* **Native Parameter Type Subsumption (`setupScope` Elimination):** When native PHP parameter types already satisfy the PHPDoc contract (and no callable/iterable wrapping, templates, or LSP inheritance apply), `setupScope()` injection is skipped altogether.
+* **Literal & Folded Arithmetic Returns:** `return 42;` vs `positive-int`, `return 60 * 60;` vs `int<1, 86400>`, `return 'active';` vs `'active'|'pending'`, and IEEE 754 float folding with epsilon tolerance.
+* **Ternary & String Interpolation Confluence:** `return $isAdmin ? 'admin' : 'user';` when both branches satisfy the contract, and `"user_{$id}"` / `'user_' . $id` against `non-empty-string`.
+* **Trusted Unmutated Parameters & Local Flow:** Returning an unmutated validated parameter (`$id` or `['order_id' => $orderId]`) or an immediately assigned variable (`$name = 'Alice'; return $name;`).
+* **Fluent Method Chaining & Late Static Binding:** `return $this;` against `@return $this` / `self`, and `return new static();` against `@return static`.
+* **Exact Object Instantiations & Constants:** `return new User('Alice');` vs `@return User` (static FQCN equality, zero reflection), enum cases, `Enum::Case->value` against `value-of<Enum>`, and `int-mask-of` bitwise OR combinations.
+* **Arrays, Lists, Shapes, & Safe `unset()`:** `return [];`, `list<positive-int>`, sealed/unsealed shapes with proven literals, generator `yield`/`yield from`/`TReturn`, property defaults (`public int $retries = 3;`), and `unset($map['key'])` on `array<K, V>` or `T[]`.
+
+> **Safety Invariant:** TypePHP never eliminates checks on generic object classes (e.g. `Collection<Dog>`) or polymorphic inherited methods (`EliminationSafetyPolicy`), ensuring runtime `WeakMap` template bindings and Liskov Substitution Principle contracts are always preserved.
 
 ---
 
-## 2. Core In-Memory Optimizations
+## 2. Mechanical Sympathy & Core In-Memory Optimizations
 
-### Compile-Time Parameter Array Generation
-Instead of calling `get_defined_vars()` on function entry (which forces PHP's C-engine to traverse the local symbol table and allocate an array copy), TypePHP's AST injector generates an explicit compile-time parameter array:
-```php
-// Injected code:
-\TypePHP\Internal\RuntimeTypeChecker::setupScope(__METHOD__, ['id' => $id, 'name' => $name], $this);
-```
-PHP compiles this directly into an `OP_INIT_ARRAY` opcode fetch, accelerating function entry by 3x–5x.
+### Local Opcodes & `ZEND_MATCH` Jump Tables
+Hot-path classes (`RuntimeTypeChecker`, `MemberAssignChecker`, `GeneratorChecker`, `ArrayShapeValidator`, `GenericValidator`) intentionally define primitive check opcodes and bitmasks as **local `private const` integers** rather than referencing constants across classes:
+* **Local `private const`:** PHP resolves `self::PARAM_CHECK_*` / `self::PROP_OP_*` to literal `IS_LONG` values at compile time, compiling `match ($op)` into a single **O(1) `ZEND_MATCH` jump table** and folding bitmask expressions (`self::PROP_BIT_INT | self::PROP_BIT_FLOAT`) at compile time.
+* **Cross-class `public const`:** Because PHP compiles files independently, cross-class constants force Zend to abandon `ZEND_MATCH` and emit an O(n) linear chain of `FETCH_CLASS_CONSTANT` + `IS_IDENTICAL` instructions on every call.
 
-### O(1) Contract Short-Circuiting
-`DocblockParser` pre-calculates `hasParamContract` and `hasReturnContract` boolean flags during initial reflection resolution. Methods without DocBlock contracts anywhere in their inheritance hierarchy exit in a single opcode without evaluating aliases or template lookups:
+### Precompiled Monomorphic Execution Plans
+Rather than re-interpreting PHPDoc ASTs at runtime, `RuntimeTypeChecker` compiles hot functions, constructors, and methods on first execution into flat opcode plans:
+* **`$simpleScopePlanCache` & `$simpleReturnPlanCache`:** Inline O(1) opcode checks for primitive, refined scalar, nullable, and class/interface contracts.
+* **`$simpleCtorTemplatePlanCache` & `$simpleClassStringTemplatePlanCache`:** Fast constructor template binding and `class-string<T>` specialization without full `ParamChecker` overhead.
+* **`$simpleGenericIterablePlanCache`:** Single-pass array key/value inference for generic collection functions.
+* **`$genericReturnPlanCache`, `$identitySelfReturnCache`, & `$nullableReturnCache`:** Zero-allocation shortcuts for `@return T`, `@return self<T1, T2>`, and nullable return fast paths (with dedicated trait-dispatched variants).
+* **Packed Property-Dim Fast Contracts (`MemberAssignChecker::$fastObjectContractCache`):** `RuntimeTypeChecker::checkPropertyDimAssign()` validates 1-level `$obj->prop[$k] = $v` writes in O(1) using packed tuples cached in a `WeakMap`, avoiding `[['dim', $k]]` array allocations and copy-on-write full-array scans.
+
+### AST-Inlined `isset()` Short-Circuit Guards & Parameter Arrays
+Instead of calling `get_defined_vars()` (which forces PHP's C-engine to scan the local symbol table), TypePHP injects an explicit compile-time parameter array (`['id' => $id, 'name' => $name]`) guarded by inline `isset()` checks against static fast-skip caches (`ParamChecker::$noParamContractCache`, `ReturnChecker::$noReturnContractCache`, `SelfOutChecker::$noSelfOutContractCache`):
 ```php
-if (! $contract['hasParamContract']) {
-    return null; // Instant 1-op exit
+if (!isset(\TypePHP\Internal\Checker\ParamChecker::$noParamContractCache[__METHOD__]) || (\TypePHP\Internal\RuntimeTypeChecker::$hasMethodTemplatesCache[__METHOD__] ?? false)) {
+    $_typephpArgs = ['id' => $id, 'name' => $name];
+    ...
 }
 ```
+When a method has no parameter contracts anywhere in its hierarchy, it skips both allocating `$_typephpArgs` and calling `RuntimeTypeChecker::setupScope()`.
 
-### Selective Proxy Wrapper Injection
-Proxy wrapper functions (`wrapCallable` and `wrapIterable`) are injected only when a parameter is typed as `callable`, `Closure`, `iterable`, `Traversable`, `Generator`, or when DocBlocks explicitly declare callable/stream types. Scalar types (`int`, `string`, `bool`, `float`, `array`, `object`, standard classes) bypass wrapper calls entirely.
+### Static Kill-Switch Sync (`RuntimeTypeChecker::$isEnabled`)
+Every hot-path entry point in `RuntimeTypeChecker` gates on `if (! self::$isEnabled)`, which is a single static boolean property read with zero method calls or superglobal lookups. `Config::syncFlags()` and `Config::isEnabled()` synchronize this flag whenever configuration or Dotenv overrides (`TYPEPHP_DISABLE`, `TYPEPHP_ENABLED`) change.
+
+### Selective Proxy Wrapper Injection & Bitmask Pre-Inference
+* Proxy wrappers (`wrapCallable` and `wrapIterable`) are injected only when a parameter's native typehint or resolved PHPDoc contract actually contains a `callable`, `Closure`, `iterable`, `Traversable`, `Generator`, or template bound referencing one.
+* `ParamChecker` precomputes a per-function pre-inference bitmask (`$preInferMaskCache`) to skip unused closure, array, shape, or generic-object inference passes, and self-verifies plain `array<K, V>`/`iterable<K, V>` arguments during inference to avoid scanning arrays twice.
 
 ### Vendor Boundary Short-Circuiting (`vendor_boundary_only`)
-When whitelisting a third-party vendor package (e.g. `Illuminate\Support\Collection`), calls originating from within the vendor package itself bypass strict type validation. TypePHP only enforces contracts when calls cross the boundary from application code into vendor code.
+When whitelisting a third-party vendor package (e.g. `Illuminate\Support\Collection`), calls originating from within the vendor package itself bypass strict type validation via `CallerBoundaryResolver`. TypePHP enforces contracts only when calls cross the boundary from application code into vendor code.
 
 ### Zero-Allocation Lazy Context Formatting
-In collection validation loops (`ArrayValidator`, `GenericValidator`), context strings (e.g. `['items'][2]`) are **not** concatenated during successful iterations. The error path string is constructed only when a validation check fails, eliminating millions of throwaway string allocations on the happy path.
+In collection validation loops (`CollectionElementValidator`, `ArrayValidator`, `GenericValidator`, `ArrayShapeValidator`), error path strings (e.g. `['items'][2]`) are **not** concatenated during successful iterations. Context strings are built only when a validation check actually fails, eliminating throwaway string allocations on the happy path.
 
-### Reflection-Free `stdClass` Validation
-`ObjectShapeValidator` implements a dedicated fast path for `stdClass` instances. Because `stdClass` properties are dynamic, property existence is checked via native `property_exists()` / `isset()`, bypassing `\ReflectionObject` instantiation entirely.
-
-### WeakMap Object Memoization (`\WeakMap`)
-When validating collections or arrays of objects (such as `User[]` or `list<Producer<Dog>>`), `TypeValidatorRegistry` memoizes previously checked object instances against type signatures using PHP's native `WeakMap`:
-* **O(1) Repeated Validation:** If an object instance has already been verified, subsequent checks on the same object return `null` (valid) instantly.
-* **Zero Memory Leaks:** When an object instance is garbage-collected by PHP, its `WeakMap` cache entry is automatically purged from RAM.
+### `WeakMap` Reified Generics & AST Plan Caching
+TypePHP uses PHP's native `\WeakMap` for all per-instance and per-AST-node metadata:
+* **Reified Generic State:** `TemplateManager::$instanceTemplateBindings` tracks specialized template arguments per object instance in O(1).
+* **Compiled Validator & Binding Plans:** `ArrayShapeValidator::$compiledShapeCache`, `GenericValidator::$compiledGenericCache`, `UnionValidator::$compiledUnionCache`, `TemplateManager::$compiledNodeBindPlanCache`, `InlineChecker::$instancePropertyTypeCache`, and `MemberAssignChecker::$fastObjectContractCache` compile AST structures once and cache them in `WeakMap`s.
+* **Zero Memory Leaks:** When an object instance or dynamic AST node is garbage-collected, its `WeakMap` entries are automatically purged from RAM.
 
 ---
 
 ## 3. Production Disk I/O Optimization (`cache_check_mtime => false`)
 
-During local development, TypePHP inspects `@filemtime()` on every included file to automatically invalidate the cache when source code changes:
+During local development, TypePHP inspects `@filemtime()` on included files to automatically invalidate the cache when source code changes:
 
 ```php
 // typephp.php (Production Setting)
@@ -146,9 +181,9 @@ return [
 ];
 ```
 
-In production containers (Docker, Kubernetes, AWS Lambda), application source files are immutable. Setting `'cache_check_mtime' => false` **eliminates hundreds of disk `stat()` calls per web request**, allowing the Linux VFS cache and PHP OPCache to serve cached files with zero disk I/O.
+In immutable production containers (Docker, Kubernetes, AWS Lambda), setting `'cache_check_mtime' => false` eliminates disk `stat()` checks per request, allowing the OS page cache and PHP OPcache to serve transformed files directly.
 
-> **Deployment Note:** When `'cache_check_mtime' => false` is configured, add `php bin/typephp cache:warm` to your CI/CD deployment pipeline after `composer install`.
+> **Deployment Note:** When `'cache_check_mtime' => false` is configured, run `vendor/bin/typephp cache:warm` (or `cache:rebuild`) in your deployment pipeline after `composer install`.
 
 ---
 
@@ -182,10 +217,10 @@ flowchart TD
 ### 2. Beartype Hybrid Mode (`'array_validation' => 'hybrid'`)
 * **Small Arrays ($N \le 128$ items):** Executes a 100% full scan.
 * **Large Arrays ($N > 128$ items):** Executes $O(1)$ constant-time validation:
-  1. Shallow check via native `array_is_list()` in C.
-  2. Boundary checks on the first item (`$arr[0]`) and last item (`$arr[count - 1]`).
-  3. Random walk sampling on 3 internal items.
-* **Performance Gain:** Validating 100,000 items drops from **81 seconds down to 0.83 seconds (97x faster)**.
+  1. Shallow check via native `array_is_list()` in C (when checking `list` types).
+  2. Boundary checks on the first item and last item.
+  3. Random sampling on 3 internal items.
+* **O(1) Property-Dimension Writes:** Direct element writes (`$obj->items[] = $val`, `$obj->map[$k] = $val`) validate only the incoming key and value via packed `WeakMap` contracts instead of copying and re-scanning the entire array.
 * **Recommended for:** High-throughput production servers and massive database result sets (5,000 to 100,000+ items).
 
 ---
@@ -193,35 +228,30 @@ flowchart TD
 ## 5. PHP 8 JIT Performance & Inlining Synergy
 
 ### How AST Check Elimination Unlocks JIT Inlining
-PHP 8’s JIT (Just-In-Time) compiler operates by profiling execution paths and compiling hot bytecode loops directly into raw x86/ARM machine code.
-
-* **With Call Wrappers:** When a getter is wrapped in `RuntimeTypeChecker::checkReturn()`, the JIT compiler refuses to inline the method because it involves dynamic method dispatch and potential exception branches.
-* **With Check Elimination:** When TypePHP emits clean code (`return '1.0.0';` or `return $this;`), the JIT compiler can **inline the leaf method directly into the caller’s machine code**, reducing the call to zero CPU branch instructions.
+PHP 8's JIT (Just-In-Time) compiler profiles execution paths and compiles hot bytecode loops directly into x86/ARM machine code:
+* **With Call Wrappers:** When a getter is wrapped in `RuntimeTypeChecker::checkReturn()`, the JIT compiler cannot inline the method into its caller due to the dynamic call and exception branch.
+* **With Check Elimination:** When TypePHP emits clean code (`return '1.0.0';` or `return $this;`), the JIT compiler can **inline the leaf method directly into the caller's machine code**, eliminating call-branch overhead entirely.
 
 ### Long-Running Workloads & Batch Processing (JIT Recommended)
 
-In long-running CLI scripts, batch jobs, and high-throughput production servers (PHP-FPM, FrankenPHP, Swoole, RoadRunner), **JIT provides a 1.5x to 4.8x performance increase**:
+In long-running CLI scripts, batch jobs, and high-throughput production servers (PHP-FPM, FrankenPHP, Swoole, RoadRunner), **JIT provides a 1.5× to 4.8× speedup**:
 
 | Scenario (Full Mode) | Standard PHP (No JIT) | JIT (`tracing`, 128M) | JIT (`1254`, 128M) | JIT Speedup |
 | :--- | :--- | :--- | :--- | :--- |
-| **Small `list<int>`** (30 items, 10k calls) | 131 ms (75k ops/s) | 63 ms (158k ops/s) | **63 ms (158k ops/s)** | **2.0x Faster** |
-| **Large `list<int>`** (1,000 items, 10k calls) | 2,723 ms (3.6k ops/s) | 860 ms (11.6k ops/s) | **833 ms (12.0k ops/s)** | **3.0x Faster** |
-| **Massive `list<int>`** (100k items, 2k calls) | 88,557 ms (~88.5s) | 22,525 ms (~22.5s) | **17,131 ms (~17.1s)** | **4.8x Faster** |
-| **Array Shapes** (3 keys, 10k calls) | 182 ms (54k ops/s) | 62 ms (160k ops/s) | **51 ms (193k ops/s)** | **3.5x Faster** |
-| **Unsealed Shapes** (4 keys, 10k calls) | 168 ms (59k ops/s) | 90 ms (110k ops/s) | **50 ms (199k ops/s)** | **3.3x Faster** |
-| **Generic Map `array<K, V>`** (50 items, 5k calls) | 295 ms (16k ops/s) | 148 ms (33k ops/s) | **71 ms (69k ops/s)** | **4.0x Faster** |
+| **Small `list<int>`** (30 items, 10k calls) | 131 ms (75k ops/s) | 63 ms (158k ops/s) | **63 ms (158k ops/s)** | **2.0× Faster** |
+| **Large `list<int>`** (1,000 items, 10k calls) | 2,723 ms (3.6k ops/s) | 860 ms (11.6k ops/s) | **833 ms (12.0k ops/s)** | **3.0× Faster** |
+| **Massive `list<int>`** (100k items, 2k calls) | 88,557 ms (~88.5s) | 22,525 ms (~22.5s) | **17,131 ms (~17.1s)** | **4.8× Faster** |
+| **Array Shapes** (3 keys, 10k calls) | 182 ms (54k ops/s) | 62 ms (160k ops/s) | **51 ms (193k ops/s)** | **3.5× Faster** |
+| **Unsealed Shapes** (4 keys, 10k calls) | 168 ms (59k ops/s) | 90 ms (110k ops/s) | **50 ms (199k ops/s)** | **3.3× Faster** |
+| **Generic Map `array<K, V>`** (50 items, 5k calls) | 295 ms (16k ops/s) | 148 ms (33k ops/s) | **71 ms (69k ops/s)** | **4.0× Faster** |
 
-### Why `opcache.jit=1254` is the Optimal Setting
+### Recommended Production JIT Configuration (`opcache.jit=1254`)
 
 In PHP's JIT configuration syntax (`CRTO`):
-* **`C = 1`**: Enables CPU-specific architecture optimizations (SSE / AVX native instructions).
-* **`R = 2`**: Uses global register allocation (keeps hot variables in CPU hardware registers).
-* **`T = 5`**: Uses **Tracing JIT** (profiles execution paths across function calls).
-* **`O = 4`**: Enables aggressive loop unrolling and call inlining.
-
-### Recommended Production JIT Configuration
-
-For Dockerfiles, php.ini, or production environments:
+* **`C = 1`**: CPU-specific architecture optimizations (SSE / AVX native instructions).
+* **`R = 2`**: Global register allocation (keeps hot variables in hardware registers).
+* **`T = 5`**: **Tracing JIT** (profiles hot execution paths across function calls).
+* **`O = 4`**: Aggressive loop unrolling and call inlining.
 
 ```ini
 opcache.enable=1
@@ -234,17 +264,17 @@ opcache.jit_buffer_size=128M
 
 ## Benchmarking Guidelines for Your Application
 
-To measure TypePHP's performance in your own codebase:
+To measure TypePHP's performance accurately in your own codebase:
 
 ### 1. Warm Up the Cache First
-Always run `cache:warm` before benchmarking so AST transformation time is excluded from runtime measurements:
+Always run `cache:warm` before benchmarking so one-time AST transformation is excluded from runtime measurements:
 ```bash
 vendor/bin/typephp cache:warm
 ```
 
 ### 2. Compare Against a True Baseline
-Set `TYPEPHP_DISABLE=true` in your environment to measure raw native PHP execution speed, then compare with TypePHP active.
+Set `TYPEPHP_DISABLE=true` in your environment to measure raw native PHP execution speed on the exact same test/request workload, then compare with TypePHP enabled.
 
 ### 3. Choose the Right Strategy for Your Workload
-* **Local Testing & CI Suites:** Use `'array_validation' => 'full'` and standard PHP CLI execution (sub-second feedback without JIT warmup overhead).
+* **Local Testing & CI Suites:** Use `'array_validation' => 'full'` and run parallel workers (`paratest`, `pest --parallel`, `php artisan test --parallel`) for rapid feedback.
 * **Production Web Servers:** Use `'array_validation' => 'hybrid'`, `'cache_check_mtime' => false`, and `opcache.jit=1254` for maximum request throughput.
