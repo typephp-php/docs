@@ -1,5 +1,5 @@
 ---
-title: "Abandoning DRY on the Hot Path: Significantly Cutting a Pure-PHP Type Checker Function Calls"
+title: "Abandoning DRY on the Hot Path: Significantly Cutting Millions of Function Calls"
 description: "How profiling TypePHP with php-spx cut function calls from 118M to 12M, sped up collection checks up to 30x, cut 6,928 generic collection tests from 2m 19s to 25.6s (8.6s in parallel), and brought real-world Laravel overhead down to ~1.2%."
 date: 2026-11-26
 author: Reymart Calicdan
@@ -10,7 +10,7 @@ prev: false
 next: false
 ---
 
-# Abandoning DRY on the Hot Path: Significantly Cutting a Pure-PHP Type Checker Function Calls
+# Abandoning DRY on the Hot Path: Significantly Cutting Millions of Function Calls
 
 <div class="blog-post-meta" style="margin-bottom: 24px;">
   <span class="blog-badge badge-guide">Deep Dive</span>
