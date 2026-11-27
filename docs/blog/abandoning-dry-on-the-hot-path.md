@@ -211,4 +211,4 @@ And for the record: **PHP is not slow.** It gets slow when you fight it with exc
 
 ***
 
-*Want to dig deeper into the engine internals or tune TypePHP for production? Read the [Performance Considerations Guide](/docs/advanced/performance) or try it live in the [Interactive WebAssembly Playground](/playground).*
+*Want to dig deeper into the engine internals or tune TypePHP for production? Read the [Performance Considerations Guide](/docs/production/performance-considerations) or try it live in the [Interactive WebAssembly Playground](/playground).*
