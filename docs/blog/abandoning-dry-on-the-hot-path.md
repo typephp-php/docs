@@ -10,7 +10,7 @@ prev: false
 next: false
 ---
 
-# Abandoning DRY on the Hot Path: Cutting a Pure-PHP Type Checker from 118M Calls to 12M
+# Abandoning DRY on the Hot Path: Significantly Cutting a Pure-PHP Type Checker Function Calls
 
 <div class="blog-post-meta" style="margin-bottom: 24px;">
   <span class="blog-badge badge-guide">Deep Dive</span>
