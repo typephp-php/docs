@@ -1,5 +1,14 @@
 [
   {
+    "title": "Abandoning DRY on the Hot Path: Significantly Cutting a Pure-PHP Type Checker Function Calls",
+    "url": "/blog/abandoning-dry-on-the-hot-path",
+    "date": "November 27 2026",
+    "readTime": "7 min read",
+    "badge": "Deep Dive",
+    "badgeClass": "badge-guide",
+    "excerpt": "How profiling TypePHP with php-spx cut function calls from 118M to 12M, sped up collection checks up to 30x, cut 6,928 generic collection tests from 2m 19s to 25.6s (8.6s in parallel), and brought real-world Laravel overhead down to ~1.2%."
+  },
+  {
     "title": "Making Illegal States Impossible: In-Place Typestates in Pure PHP",
     "url": "/blog/making-legal-states-impossible-in-place-typestates-in-pure-php",
     "date": "November 4, 2026",
