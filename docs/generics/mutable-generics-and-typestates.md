@@ -73,6 +73,12 @@ TypePHP parses all six of the following annotations **identically**:
 | **`@psalm-self-out`** | Psalm | `self<State>`, `static<State>`, `$this<State>` |
 | **`@psalm-this-out`** | Psalm (Original) | `self<State>`, `static<State>`, `$this<State>` |
 
+::: info All Six Tags Behave Identically at Runtime
+Regardless of which annotation style you choose (`@self-out`, `@this-out`, `@phpstan-self-out`, `@phpstan-this-out`, `@psalm-self-out`, or `@psalm-this-out`), **TypePHP treats all six tags identically at runtime**. They all resolve to the exact same `SelfOutChecker` transition engine and mutate `$this`'s generic bindings in `\WeakMap` memory.
+
+The only reason multiple prefixes exist is for IDE, PHPStan, and Psalm compatibility. Pick whichever tag your project already uses.
+:::
+
 ---
 
 ### Why So Many Variations?
@@ -89,7 +95,7 @@ In community discussions, developers sometimes differentiate them stylistically:
 * Using **`@self-out`** when modeling finite state machine transitions (e.g. `login()`, `commit()`).
 * Using **`@this-out`** when writing progressive fluent builders returning `$this` (e.g. `setTable()`, `prepare()`).
 
-Under the hood in TypePHP, **they are 100% functional equivalents**. Both annotations target the exact same runtime mechanism: mutating the generic type tags of the current object instance (`$this`) in `\WeakMap` memory.
+Under the hood in TypePHP, **all six tag variations (`@self-out`, `@this-out`, `@phpstan-*`, `@psalm-*`) are 100% functionally identical**. Every one of them targets the exact same runtime mechanism: mutating the generic type tags of the current object instance (`$this`) in `\WeakMap` memory.
 
 ### Tooling Priority Hierarchy
 
@@ -300,7 +306,7 @@ function executeQuery(QueryBuilder $builder): void
 }
 
 /**
- * @var QueryBuilder<'empty'>
+ * @var QueryBuilder<'init'>
  */
 $builder = new QueryBuilder();
 
@@ -413,7 +419,7 @@ To resolve this, TypePHP’s `InlineChecker::trySelfOutTransition()` implements 
 2. If the enclosing method declares a `@self-out` transition, TypePHP **speculatively applies the transition in `\WeakMap` memory**.
 3. It re-tests whether the property assignment satisfies the future generic contract.
 4. If valid, the assignment proceeds smoothly.
-5. If the method subsequently throws an exception or fails to complete, TypePHP automatically rolls back the `\WeakMap` entry to its previous state, preventing corrupted intermediate states.
+5. If the property assignment fails under the future typestate too, TypePHP rolls back the `\WeakMap` entry to its previous state and reports the `TypeError`, preventing corrupted intermediate states.
 
 ::: tip Try the In-Place Challenge:
 1. Click **Run** below to observe how `login()` on line 48 succeeds via speculative transition, while `badAssign()` on line 58 halts with an uncaught `TypeError` on line 37 because it lacks `@self-out`.
