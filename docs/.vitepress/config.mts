@@ -26,7 +26,16 @@ export default withMermaid(
     head: [
       ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
       ['link', { rel: 'alternate icon', href: '/favicon.ico' }],
-      ['meta', { name: 'theme-color', content: '#3b82f6' }],
+      ['meta', { name: 'theme-color', content: '#0b0f19' }],
+      ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
+      ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
+      [
+        'link',
+        {
+          rel: 'stylesheet',
+          href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap'
+        }
+      ],
       ['meta', { name: 'author', content: 'Reymart Calicdan' }],
       ['meta', { name: 'keywords', content: 'TypePHP, PHP, Runtime Type Safety, Reified Generics, PHPDoc, PHPStan, Psalm, Pest, Type Enforcement, Static Analysis' }],
       ['link', { rel: 'prefetch', href: '/wasm/typephp-runtime.json.gz', as: 'fetch', crossorigin: 'anonymous' }],
