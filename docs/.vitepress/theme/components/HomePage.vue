@@ -5,13 +5,12 @@
       <div class="tp-container tp-hero-grid">
         <!-- Left: Pitch & Actions -->
         <div class="tp-hero-copy">
-          <a href="/blog/abandoning-dry-on-the-hot-path" class="tp-eyebrow">
+           <div class="tp-eyebrow">
             <span class="tp-eyebrow-dot"></span>
             <span>Pure PHP 8.1+</span>
             <span class="tp-eyebrow-sep">·</span>
             <span>Complete Drop-In</span>
-            <span class="tp-eyebrow-arrow">→</span>
-          </a>
+          </div>
 
           <h1 class="tp-hero-title">
             Extreme Type Safety<br />
