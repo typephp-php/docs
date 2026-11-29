@@ -466,4 +466,3 @@ try {
 | **`@typephp-ignore`**, **`@typephp-disable`** | Property / Hook | Skips property assignment and hook validation. |
 | **`'ignore_trace_depth'`** | `typephp.php` | Configures the maximum call stack frame depth (default: `25`) inspected to find an enclosing ignore tag. |
 | **`'respect_ignore_tags'`** | `typephp.php` | Global master toggle for ignore tags. Set to `false` in CI/CD to force full type enforcement. |
-```

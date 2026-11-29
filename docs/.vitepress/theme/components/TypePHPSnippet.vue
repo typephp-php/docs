@@ -202,10 +202,18 @@ const duration = ref<string>('');
 const report = ref<AuditReportDocument | null>(null);
 const snippetReportViewMode = ref<'cards' | 'json'>('cards');
 
-const localConfig = ref<PlaygroundConfig>({
-  ...DEFAULT_PLAYGROUND_CONFIG,
-  ...props.config,
-});
+function createSnippetConfig(override?: Partial<PlaygroundConfig>): PlaygroundConfig {
+  return {
+    ...DEFAULT_PLAYGROUND_CONFIG,
+    ...(override || {}),
+    inlineVars: {
+      ...DEFAULT_INLINE_VARS_CONFIG,
+      ...(override?.inlineVars || {}),
+    },
+  };
+}
+
+const localConfig = ref<PlaygroundConfig>(createSnippetConfig(props.config));
 
 const isWasmSettingUp = computed(() => {
   return !isEngineReady.value ||
@@ -224,10 +232,7 @@ const editorHeight = computed(() => {
 });
 
 watch(() => props.config, (newConf) => {
-  localConfig.value = {
-    ...DEFAULT_PLAYGROUND_CONFIG,
-    ...newConf,
-  };
+  localConfig.value = createSnippetConfig(newConf);
 }, { deep: true });
 
 watch(localConfig, () => {
@@ -241,14 +246,27 @@ watch(localConfig, () => {
 }, { deep: true });
 
 const hasCustomConfig = computed(() => {
+  const iv = localConfig.value.inlineVars || DEFAULT_INLINE_VARS_CONFIG;
+  const isInlineVarsCustom =
+    iv.properties !== DEFAULT_INLINE_VARS_CONFIG.properties ||
+    iv.generics !== DEFAULT_INLINE_VARS_CONFIG.generics ||
+    iv.callables !== DEFAULT_INLINE_VARS_CONFIG.callables ||
+    iv.scalars !== DEFAULT_INLINE_VARS_CONFIG.scalars ||
+    iv.arrays !== DEFAULT_INLINE_VARS_CONFIG.arrays ||
+    iv.objects !== DEFAULT_INLINE_VARS_CONFIG.objects;
+
   return (
     localConfig.value.enabled !== DEFAULT_PLAYGROUND_CONFIG.enabled ||
     localConfig.value.eliminateStaticallyProvenChecks !== DEFAULT_PLAYGROUND_CONFIG.eliminateStaticallyProvenChecks ||
-    localConfig.value.strictReturnGenericInvariance !== DEFAULT_PLAYGROUND_CONFIG.strictReturnGenericInvariance ||
-    localConfig.value.magicPropertyReads !== DEFAULT_PLAYGROUND_CONFIG.magicPropertyReads ||
-    localConfig.value.arrayValidation !== DEFAULT_PLAYGROUND_CONFIG.arrayValidation ||
+    localConfig.value.onViolation !== DEFAULT_PLAYGROUND_CONFIG.onViolation ||
     localConfig.value.redactValues !== DEFAULT_PLAYGROUND_CONFIG.redactValues ||
-    localConfig.value.onViolation !== DEFAULT_PLAYGROUND_CONFIG.onViolation
+    localConfig.value.ignoreTraceDepth !== DEFAULT_PLAYGROUND_CONFIG.ignoreTraceDepth ||
+    localConfig.value.arrayValidation !== DEFAULT_PLAYGROUND_CONFIG.arrayValidation ||
+    localConfig.value.strictReturnGenericInvariance !== DEFAULT_PLAYGROUND_CONFIG.strictReturnGenericInvariance ||
+    localConfig.value.respectNativeNullability !== DEFAULT_PLAYGROUND_CONFIG.respectNativeNullability ||
+    localConfig.value.respectIgnoreTags !== DEFAULT_PLAYGROUND_CONFIG.respectIgnoreTags ||
+    localConfig.value.magicPropertyReads !== DEFAULT_PLAYGROUND_CONFIG.magicPropertyReads ||
+    isInlineVarsCustom
   );
 });
 
@@ -264,10 +282,7 @@ const activeConfigBadges = computed(() => {
 });
 
 function resetToSnippetDefaults() {
-  localConfig.value = {
-    ...DEFAULT_PLAYGROUND_CONFIG,
-    ...props.config,
-  };
+  localConfig.value = createSnippetConfig(props.config);
 }
 
 function clearConsole() {

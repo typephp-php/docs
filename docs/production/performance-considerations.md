@@ -66,12 +66,12 @@ In typical web frameworks (**Laravel**, **Symfony**, **Shopware**) where databas
 
 ### 2. Pure-CPU Stress Benchmark ([`noctud/collection`](https://github.com/noctud/collection))
 
-Tested against `noctud/collection` (**6,928 tests, 12,510 assertions**), which is a worst-case, zero-I/O, pure-CPU benchmark packed with `@template` inference, variance rules, `WeakMap` reified generics, conditional return types, fluent `self<T>` chains, iterables, and closures:
+Tested against `noctud/collection` (**6,928 tests, 12,510 assertions**, `'array_validation' => 'hybrid'`), which is a worst-case, zero-I/O, pure-CPU benchmark packed with `@template` inference, variance rules, `WeakMap` reified generics, conditional return types, fluent `self<T>` chains, iterables, and closures:
 
 | Mode | Native PHP (`TYPEPHP_DISABLE=true`) | Early TypePHP | TypePHP Now | Wall-Time Speedup | Overhead Eliminated |
 | --- | --- | --- | --- | --- | --- |
-| **Sequential (`phpunit`)** | `00:06.554` (`82 MB`) | `02:41.013` (`108 MB`) | `00:23.463` (`130 MB`) | **6.86× faster** | **−89.1%** (`154.5s` → `16.9s`) |
-| **Parallel (`paratest -p4`)** | `00:02.001` (`62 MB`) | `01:26.168` (`62 MB`) | `00:07.780` (`62 MB`) | **11.08× faster** | **−93.1%** (`84.2s` → `5.8s`) |
+| **Sequential (`phpunit`)** | `00:06.554` (`82 MB`) | `02:19.481` (`112 MB`) | `00:25.618` (`130 MB`) | **5.44× faster** | **−85.7%** (`132.9s` → `19.1s`) |
+| **Parallel (`paratest -p4`)** | `00:02.001` (`62 MB`) | `01:10.483` (`62 MB`) | `00:08.613` (`62 MB`) | **8.18× faster** | **−90.3%** (`68.5s` → `6.6s`) |
 
 ---
 
@@ -234,16 +234,16 @@ PHP 8's JIT (Just-In-Time) compiler profiles execution paths and compiles hot by
 
 ### Long-Running Workloads & Batch Processing (JIT Recommended)
 
-In long-running CLI scripts, batch jobs, and high-throughput production servers (PHP-FPM, FrankenPHP, Swoole, RoadRunner), **Tracing JIT (`opcache.jit=tracing`, equivalent to `1254`) provides a 2.0× to 3.4× speedup**, pushing full-mode validation past **3.6M ops/sec** (benchmarked on PHP 8.5.12):
+In long-running CLI scripts, batch jobs, and high-throughput production servers (PHP-FPM, FrankenPHP, Swoole, RoadRunner), **Tracing JIT (`opcache.jit=tracing`, equivalent to `1254`) provides a 1.8× to 3.0× speedup**, pushing full-mode validation past **3.5M ops/sec** (median of 3 runs on PHP 8.5.12):
 
 | Scenario (Full Mode) | Standard PHP (No JIT) | JIT (`tracing` / `1254`, 128M) | JIT Speedup |
 | :--- | :--- | :--- | :--- |
-| **Small `list<int>`** (30 items, 10k calls) | 6.97 ms (1.43M ops/s) | **3.20 ms (3.12M ops/s)** | **2.2× Faster** |
-| **Large `list<int>`** (1,000 items, 10k calls) | 53.5 ms (187k ops/s) | **18.7 ms (536k ops/s)** | **2.9× Faster** |
-| **Massive `list<int>`** (100k items, 2k calls) | 881 ms (2.3k ops/s) | **314 ms (6.4k ops/s)** | **2.8× Faster** |
-| **Array Shapes** (3 keys, 10k calls) | 6.57 ms (1.52M ops/s) | **2.75 ms (3.63M ops/s)** | **2.4× Faster** |
-| **Unsealed Shapes** (4 keys, 10k calls) | 8.96 ms (1.12M ops/s) | **4.32 ms (2.31M ops/s)** | **2.1× Faster** |
-| **Generic Map `array<K, V>`** (50 items, 5k calls) | 11.3 ms (443k ops/s) | **3.32 ms (1.51M ops/s)** | **3.4× Faster** |
+| **Small `list<int>`** (30 items, 10k calls) | 6.03 ms (1.66M ops/s) | **3.39 ms (2.95M ops/s)** | **1.8× Faster** |
+| **Large `list<int>`** (1,000 items, 10k calls) | 51.6 ms (194k ops/s) | **18.7 ms (534k ops/s)** | **2.8× Faster** |
+| **Massive `list<int>`** (100k items, 2k calls) | 850 ms (2.4k ops/s) | **312 ms (6.4k ops/s)** | **2.7× Faster** |
+| **Array Shapes** (3 keys, 10k calls) | 5.07 ms (1.97M ops/s) | **2.83 ms (3.53M ops/s)** | **1.8× Faster** |
+| **Unsealed Shapes** (4 keys, 10k calls) | 8.04 ms (1.24M ops/s) | **3.91 ms (2.56M ops/s)** | **2.1× Faster** |
+| **Generic Map `array<K, V>`** (50 items, 5k calls) | 9.64 ms (519k ops/s) | **3.22 ms (1.55M ops/s)** | **3.0× Faster** |
 
 ### Recommended Production JIT Configuration (`opcache.jit=tracing` / `1254`)
 

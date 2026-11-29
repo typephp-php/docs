@@ -205,9 +205,17 @@ function processMethodDocblock(
   }
 }
 
-function highlightDocblock(comment: string): string {
+interface DocblockState {
+  braceDepth: number;
+  angleDepth: number;
+  parenDepth: number;
+}
+
+function highlightDocblock(
+  comment: string,
+  state: DocblockState = { braceDepth: 0, angleDepth: 0, parenDepth: 0 }
+): string {
   const lines = comment.split('\n');
-  const state = { braceDepth: 0, angleDepth: 0 };
 
   return lines.map((line) => {
     const trimmed = line.trim();
@@ -257,17 +265,22 @@ function highlightDocblock(comment: string): string {
         typeZoneFrom = afterTagOffset;
         typeZoneTo = line.length;
       }
-    } else if (isContinuationLine || state.braceDepth > 0 || state.angleDepth > 0) {
-      const prefixMatch = /^(\s*\*?\s*(?:[|&]\s*)?)/.exec(line);
+    } else if (
+      isContinuationLine ||
+      state.braceDepth > 0 ||
+      state.angleDepth > 0 ||
+      state.parenDepth > 0
+    ) {
+      const prefixMatch = /^(\s*\*?\s*)/.exec(line);
       typeZoneFrom = prefixMatch ? prefixMatch[0].length : 0;
       typeZoneTo = line.length;
 
-      const varMatch = /(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)$/.exec(line);
+      const varMatch = /(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\s*$/.exec(line);
       if (varMatch) {
-        if (varMatch[0] === '$this') {
+        if (varMatch[1] === '$this') {
           addToken(tokens, varMatch.index, varMatch.index + 5, 'tok-php-this');
         } else {
-          addToken(tokens, varMatch.index, varMatch.index + varMatch[0].length, 'tok-phpdoc-var');
+          addToken(tokens, varMatch.index, varMatch.index + varMatch[1].length, 'tok-phpdoc-var');
         }
         typeZoneTo = varMatch.index;
       }
@@ -276,13 +289,18 @@ function highlightDocblock(comment: string): string {
     if (typeZoneFrom !== -1 && typeZoneTo > typeZoneFrom) {
       const typeText = line.slice(typeZoneFrom, typeZoneTo);
       tokenizeTypeZone(typeZoneFrom, typeText, tokens);
-    }
 
-    for (const ch of line) {
-      if (ch === '{') state.braceDepth++;
-      else if (ch === '}') state.braceDepth = Math.max(0, state.braceDepth - 1);
-      else if (ch === '<') state.angleDepth++;
-      else if (ch === '>') state.angleDepth = Math.max(0, state.angleDepth - 1);
+      for (let i = 0; i < typeText.length; i++) {
+        const ch = typeText[i];
+        const prev = i > 0 ? typeText[i - 1] : '';
+        if (ch === '{') state.braceDepth++;
+        else if (ch === '}') state.braceDepth = Math.max(0, state.braceDepth - 1);
+        else if (ch === '<') state.angleDepth++;
+        else if (ch === '>' && prev !== '-' && prev !== '=') {
+          state.angleDepth = Math.max(0, state.angleDepth - 1);
+        } else if (ch === '(') state.parenDepth++;
+        else if (ch === ')') state.parenDepth = Math.max(0, state.parenDepth - 1);
+      }
     }
 
     if (tokens.length === 0) {
@@ -388,7 +406,7 @@ export function enhanceDocblocksInDocument(): void {
     codeEl.setAttribute('data-phpdoc-enhanced', 'true');
 
     const lines = codeEl.querySelectorAll('.line');
-    const state = { braceDepth: 0, angleDepth: 0 };
+    const state: DocblockState = { braceDepth: 0, angleDepth: 0, parenDepth: 0 };
     let inDocblock = false;
 
     lines.forEach((line) => {
@@ -399,8 +417,8 @@ export function enhanceDocblocksInDocument(): void {
         inDocblock = true;
       }
 
-      if (inDocblock || trimmed.startsWith('*') || text.includes('@')) {
-        const highlighted = highlightDocblock(text);
+      if (inDocblock) {
+        const highlighted = highlightDocblock(text, state);
         if (highlighted !== text) {
           line.innerHTML = highlighted;
         }
@@ -410,6 +428,7 @@ export function enhanceDocblocksInDocument(): void {
         inDocblock = false;
         state.braceDepth = 0;
         state.angleDepth = 0;
+        state.parenDepth = 0;
       }
     });
   });

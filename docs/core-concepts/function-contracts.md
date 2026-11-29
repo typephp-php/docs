@@ -502,5 +502,5 @@ UserEntityFactory::createSibling();
 Because by-reference variables (`&$param`), out-parameters (`@param-out`), and in-place mutations (e.g. inside `foreach` loops or `array_walk`) constitute a massive subset of runtime behavior, TypePHP features an entire subsystem dedicated to reference safety.
 
 ::: tip Continue Reading
-Learn how TypePHP actively guards variables against memory corruption via aliases in the [By-Reference Contracts & Mutations](/core-concepts/by-reference-contracts) guide.
+Learn how TypePHP actively guards variables against memory corruption via aliases in the [By-Reference Contracts & Mutations](/docs/core-concepts/by-reference-contracts) guide.
 :::

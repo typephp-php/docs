@@ -57,7 +57,7 @@ And then there is TypePHP, which looked at the problem and asked: *"What if we j
 
 ## 1. The Typestate Dream and the Language Compromises
 
-In 1986, Robert Strom and Shaula Yemini published *["Typestate: A programming language concept for enhancing software reliability"](https://doi.org/10.1109/TSE.1986.6312929)* [1]. In 2009, Jonathan Aldrich’s research team at Carnegie Mellon took the concept and gave it a formal name: **Typestate-Oriented Programming (TSOP)** with the experimental language Plaid.
+In 1986, Robert Strom and Shaula Yemini published *["Typestate: A programming language concept for enhancing software reliability"](https://doi.org/10.1109/TSE.1986.6312929)*. In 2009, Jonathan Aldrich’s research team at Carnegie Mellon took the concept and gave it a formal name: **Typestate-Oriented Programming (TSOP)** with the experimental language Plaid.
 
 The premise is almost insultingly simple:
 

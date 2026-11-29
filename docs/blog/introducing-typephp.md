@@ -237,7 +237,7 @@ Every function contract, array shape, integer range, and generic container in yo
 
 ### Resources & Links
 
-* **[Documentation Website »](/getting-started/installation)**
-* **[Quick Start Guide »](/getting-started/quick-start)**
-* **[Generics Deep Dive »](/generics/class-generics-and-upper-bounds)**
+* **[Documentation Website »](/docs/getting-started/installation)**
+* **[Quick Start Guide »](/docs/getting-started/quick-start)**
+* **[Generics Deep Dive »](/docs/generics/class-generics-and-upper-bounds)**
 * **[GitHub Repository »](https://github.com/typephp-php/typephp)**

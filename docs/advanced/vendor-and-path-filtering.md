@@ -2,7 +2,7 @@
 
 TypePHP provides surgical control over which files are intercepted and type-checked. Using pattern specificity, you can whitelist specific vendor packages, blacklist single legacy files, and isolate your application from third-party vendor docblock errors.
 
-> **Package Authors & Extensions:** Building a third-party package or framework integration and want to automatically whitelist your package directory without requiring users to edit `typephp.php`? See the [TypePHP Extensions](/advanced/extensions) guide.
+> **Package Authors & Extensions:** Building a third-party package or framework integration and want to automatically whitelist your package directory without requiring users to edit `typephp.php`? See the [TypePHP Extensions](/docs/advanced/extensions) guide.
 
 ---
 
@@ -85,7 +85,7 @@ Blacklist a single legacy file inside an included application directory:
 ],
 ```
 
-> **Granular Code Suppression:** Need to skip type enforcement on a specific method or file without editing path configuration? See the [Ignore Annotations](/advanced/ignore-annotations) guide for `@typephp-ignore` and `@typephp-ignore-file` docblock tags.
+> **Granular Code Suppression:** Need to skip type enforcement on a specific method or file without editing path configuration? See the [Ignore Annotations](/docs/advanced/ignore-annotations) guide for `@typephp-ignore` and `@typephp-ignore-file` docblock tags.
 
 ---
 

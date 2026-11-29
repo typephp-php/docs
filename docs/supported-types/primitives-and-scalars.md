@@ -18,9 +18,9 @@ In standard PHP execution without `declare(strict_types=1);`, the Zend Engine ag
 
 To remain 100% faithful to the native PHP language specification, TypePHP allows **whole integers to satisfy `float` contracts**.
 
-Even under native PHP's strictest mode (`declare(strict_types=1);`), the Zend Engine allows passing an `int` into a parameter expecting `float` (e.g. passing `10` into `float $rate` widens losslessly to `10.0` in C memory) [1]. TypePHP adopts this exact widening behavior while strictly rejecting reverse coercion (`float` into `int` is always rejected).
+Even under native PHP's strictest mode (`declare(strict_types=1);`), the Zend Engine allows passing an `int` into a parameter expecting `float` (e.g. passing `10` into `float $rate` widens losslessly to `10.0` in C memory). TypePHP adopts this exact widening behavior while strictly rejecting reverse coercion (`float` into `int` is always rejected).
 
-Because TypePHP's exceptions extend PHP's native `\TypeError` [1], you can catch all contract failures using standard native PHP error handling without importing any custom classes:
+Because TypePHP's exceptions extend PHP's native `\TypeError`, you can catch all contract failures using standard native PHP error handling without importing any custom classes:
 
 <TypePHPSnippet title="Strict Non-Coercion & Int-to-Float Widening" default-view="source">
 

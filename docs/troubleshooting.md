@@ -93,14 +93,14 @@ return [
 ```
 
 * **Default (`'full'`):** Runs an exhaustive O(n) check on every element.
-* **Hybrid (`'hybrid'`):** Activates Beartype-style O(1) sampling for arrays exceeding 128 items (verifying structure in C via `array_is_list()`, boundary elements, and random internal samples), reducing validation latency on 100,000 items from **81 seconds down to 0.83 seconds (97x faster)**.
+* **Hybrid (`'hybrid'`):** Activates Beartype-style O(1) sampling for arrays exceeding 128 items (verifying structure in C via `array_is_list()`, boundary elements, and 3 random internal samples), keeping validation time constant regardless of array size (even on 100,000+ item collections).
 
 ---
 
 ### Should I run JIT with TypePHP?
 
 * **Short-Lived CLI Test Runs (Pest / PHPUnit):** Run tests with standard PHP CLI execution (without JIT). Because a test suite finishes in seconds, allocating JIT buffers and compiling tracing buffers on a short-lived process adds compilation overhead.
-* **Production Web Servers & Long-Running Workers (PHP-FPM, FrankenPHP, Octane, Swoole):** Enable tracing JIT with `opcache.jit=1254` and `opcache.jit_buffer_size=128M`. In long-running processes, tracing JIT compiles the hot type-checking loops into native CPU assembly, providing a **1.5x to 4.8x throughput increase** (over 190,000 ops/sec on shapes).
+* **Production Web Servers & Long-Running Workers (PHP-FPM, FrankenPHP, Octane, Swoole):** Enable tracing JIT with `opcache.jit=tracing` (`1254`) and `opcache.jit_buffer_size=128M`. In long-running processes, tracing JIT compiles the hot type-checking loops into native CPU assembly, providing a **1.8× to 3.0× throughput increase** (over 3.5M ops/sec on array shapes).
 
 ---
 

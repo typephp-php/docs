@@ -314,12 +314,6 @@ defineExpose({
   font-weight: 500 !important;
 }
 
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-property),
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-property) * {
-  color: #020202 !important;
-  font-weight: 500 !important;
-}
-
 @media (max-width: 768px) {
   .xray-floating-badge {
     display: none !important;

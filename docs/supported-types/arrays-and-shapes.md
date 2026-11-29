@@ -960,4 +960,3 @@ function verifyContainer(object $obj): void { ... }
 verifyContainer(new UserContainer());
 // Throws: TypeError: verifyContainer(): Argument $obj property 'id' is uninitialized
 ```
-```

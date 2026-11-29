@@ -161,7 +161,7 @@ try {
 
 When a function accepts generic iterables (`iterable<T>` or `Traversable<string, T>`), TypePHP dynamically substitutes `T` with the bound generic type and lazily validates items during iteration:
 
-> **Deep Dive Guide:** For comprehensive details on template bounds, covariance/contravariance, and runtime generic state inspection, see the [Class Generics & Upper Bounds](/generics/class-generics-and-upper-bounds) documentation.
+> **Deep Dive Guide:** For comprehensive details on template bounds, covariance/contravariance, and runtime generic state inspection, see the [Class Generics & Upper Bounds](/docs/generics/class-generics-and-upper-bounds) documentation.
 
 <TypePHPSnippet title="Generic Iterables with Template Substitution" default-view="source">
 
