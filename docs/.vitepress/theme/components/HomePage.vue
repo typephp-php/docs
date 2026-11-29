@@ -1,8 +1,5 @@
 <template>
   <div class="tp-home">
-    <!-- ===================================================================
-         1. SPLIT HERO + LIVE WEBASSEMBLY SANDBOX
-         =================================================================== -->
     <section class="tp-hero">
       <div class="tp-hero-bg" aria-hidden="true"></div>
       <div class="tp-container tp-hero-grid">
@@ -17,7 +14,7 @@
           </a>
 
           <h1 class="tp-hero-title">
-            Runtime Type Safety<br />
+            Extreme Type Safety<br />
             <span class="tp-gradient-text">for Modern PHP.</span>
           </h1>
 
@@ -77,9 +74,6 @@
       </div>
     </section>
 
-    <!-- ===================================================================
-         2. VERIFIED BENCHMARK STRIP
-         =================================================================== -->
     <section class="tp-metrics">
       <div class="tp-container">
         <div class="tp-metrics-grid">
@@ -103,9 +97,6 @@
       </div>
     </section>
 
-    <!-- ===================================================================
-         3. TABBED INTERACTIVE SHOWCASE
-         =================================================================== -->
     <section class="tp-section">
       <div class="tp-container">
         <div class="tp-section-head">
@@ -150,9 +141,6 @@
       </div>
     </section>
 
-    <!-- ===================================================================
-         3.5. END-TO-END TYPE SAFETY (STATIC ANALYSIS + RUNTIME)
-         =================================================================== -->
     <section class="tp-section tp-section-e2e">
       <div class="tp-container">
         <div class="tp-section-head">
@@ -205,9 +193,6 @@
       </div>
     </section>
 
-    <!-- ===================================================================
-         4. BENTO GRID: ARCHITECTURAL CAPABILITIES
-         =================================================================== -->
     <section class="tp-section tp-section-alt">
       <div class="tp-container">
         <div class="tp-section-head">
@@ -219,7 +204,6 @@
         </div>
 
         <div class="tp-bento">
-          <!-- Wide Card 1: Compile-Time Elimination -->
           <article class="tp-bento-card tp-bento-wide">
             <div class="tp-bento-tag">Performance</div>
             <h3 class="tp-bento-title">Compile-Time AST Check Elimination</h3>
@@ -683,20 +667,14 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background-image:
-    radial-gradient(ellipse 65% 55% at 25% 0%, rgba(2, 132, 199, 0.09), transparent 70%),
-    radial-gradient(ellipse 55% 45% at 80% 10%, rgba(124, 58, 237, 0.08), transparent 70%),
-    radial-gradient(var(--vp-c-divider) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 28px 28px;
+  background-image: radial-gradient(var(--vp-c-divider) 1px, transparent 1px);
+  background-size: 28px 28px;
   mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.25) 75%, transparent);
   -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.25) 75%, transparent);
 }
 
 :global(html.dark) .tp-hero-bg {
-  background-image:
-    radial-gradient(ellipse 65% 55% at 20% 0%, rgba(56, 189, 248, 0.14), transparent 70%),
-    radial-gradient(ellipse 55% 45% at 85% 5%, rgba(168, 85, 247, 0.12), transparent 70%),
-    radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
 }
 
 .tp-hero-grid {
@@ -766,10 +744,7 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
 }
 
 .tp-gradient-text {
-  background: var(--typephp-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--vp-c-brand-1);
 }
 
 .tp-hero-lead {
@@ -937,10 +912,7 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
   font-size: 1.75rem;
   font-weight: 800;
   letter-spacing: -0.03em;
-  background: var(--typephp-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--vp-c-text-1);
 }
 
 .tp-metric-label {
@@ -1098,10 +1070,8 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
 }
 
 .tp-e2e-card-highlight {
-  border-color: rgba(56, 189, 248, 0.4);
-  background:
-    radial-gradient(ellipse 80% 60% at 100% 0%, var(--vp-c-brand-soft), transparent 65%),
-    var(--vp-c-bg-soft);
+  border-color: rgba(56, 189, 248, 0.35);
+  background: var(--vp-c-bg-soft);
 }
 
 .tp-e2e-head {
@@ -1523,9 +1493,7 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
   padding: 52px 28px;
   border-radius: 16px;
   border: 1px solid var(--vp-c-divider);
-  background:
-    radial-gradient(ellipse 70% 80% at 50% 0%, var(--vp-c-brand-soft), transparent 70%),
-    var(--vp-c-bg-soft);
+  background: var(--vp-c-bg-soft);
 }
 
 .tp-cta-title {

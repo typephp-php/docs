@@ -88,7 +88,7 @@ watch(
   width: 100%;
   height: 100%;
   transform-origin: left center;
-  background: var(--typephp-gradient, linear-gradient(120deg, #38bdf8, #a855f7));
+  background: var(--vp-c-brand-1);
   will-change: transform;
 }
 </style>
