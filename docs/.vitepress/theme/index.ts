@@ -3,6 +3,10 @@ import type { Theme } from 'vitepress'
 import { h, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vitepress'
 import GitHubStars from './components/GitHubStars.vue'
+import NavVersionBadge from './components/NavVersionBadge.vue'
+import AsidePlaygroundCta from './components/AsidePlaygroundCta.vue'
+import BlogArticleTop from './components/BlogArticleTop.vue'
+import BlogArticleFooter from './components/BlogArticleFooter.vue'
 import TypePHPSnippet from './components/TypePHPSnippet.vue'
 import { enhanceDocblocksInDocument } from './utils/docblock-highlighter' 
 import './custom.css'
@@ -79,7 +83,11 @@ export default {
   extends: DefaultTheme,
   Layout() {
     return h(DefaultTheme.Layout, null, {
+      'nav-bar-title-after': () => h(NavVersionBadge),
       'nav-bar-content-after': () => h(GitHubStars),
+      'aside-outline-after': () => h(AsidePlaygroundCta),
+      'doc-before': () => h(BlogArticleTop),
+      'doc-after': () => h(BlogArticleFooter),
     })
   },
   enhanceApp({ app }) {

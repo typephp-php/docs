@@ -300,3 +300,33 @@ html.dark .console-run-btn:hover:not(:disabled) {
 html.dark .typephp-snippet-card {
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35) !important;
 }
+
+/* ==========================================================================
+   7. Layer 3: Docs Pager, Blog Badges & 404 Polish
+   ========================================================================== */
+
+.VPDocFooter .pager-link {
+  border-radius: 10px !important;
+  border-color: var(--vp-c-divider) !important;
+  background-color: var(--vp-c-bg-soft) !important;
+  transition: border-color 0.18s ease, transform 0.18s ease !important;
+}
+
+.VPDocFooter .pager-link:hover {
+  border-color: var(--vp-c-brand-1) !important;
+  transform: translateY(-2px);
+}
+
+.badge-guide {
+  background: var(--vp-c-brand-soft) !important;
+  color: var(--vp-c-brand-1) !important;
+  border-color: rgba(56, 189, 248, 0.3) !important;
+}
+
+.NotFound .code {
+  font-family: var(--vp-font-family-mono);
+  background: var(--typephp-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
