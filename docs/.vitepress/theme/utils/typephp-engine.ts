@@ -32,27 +32,16 @@ class TypePHPEngine {
   private currentStatus: string = 'Initializing PHP 8.5 WebAssembly...';
   private statusListeners: StatusListener[] = [];
 
-  /**
-   * Returns whether the WebAssembly PHP engine has finished booting.
-   */
   public isEngineReady(): boolean {
     return this.isReady;
   }
 
-  /**
-   * Returns the latest status message from the WebAssembly worker.
-   */
   public getStatus(): string {
     return this.currentStatus;
   }
 
-  /**
-   * Subscribes to real-time WebAssembly worker lifecycle and initialization status updates.
-   * Returns an unsubscribe function.
-   */
   public onStatus(listener: StatusListener): () => void {
     this.statusListeners.push(listener);
-    // Immediately notify with current status
     listener(this.currentStatus);
 
     return () => {
@@ -152,13 +141,19 @@ class TypePHPEngine {
     return this.initPromise;
   }
 
-  public async run(code: string, config: any = {}): Promise<RunResult> {
+  public async run(
+    code: string,
+    config: any = {},
+    files?: Record<string, string>,
+    activeFile?: string
+  ): Promise<RunResult> {
     await this.init();
     const cleanConfig = JSON.parse(JSON.stringify(config || {}));
+    const cleanFiles = files ? JSON.parse(JSON.stringify(files)) : undefined;
     return new Promise((resolve, reject) => {
       this.queue.push({
         action: 'RUN',
-        payload: { code, config: cleanConfig },
+        payload: { code, config: cleanConfig, files: cleanFiles, activeFile },
         resolve,
         reject,
       });
@@ -166,13 +161,19 @@ class TypePHPEngine {
     });
   }
 
-  public async transform(code: string, config: any = {}): Promise<TransformResult> {
+  public async transform(
+    code: string,
+    config: any = {},
+    files?: Record<string, string>,
+    activeFile?: string
+  ): Promise<TransformResult> {
     await this.init();
     const cleanConfig = JSON.parse(JSON.stringify(config || {}));
+    const cleanFiles = files ? JSON.parse(JSON.stringify(files)) : undefined;
     return new Promise((resolve, reject) => {
       this.queue.push({
         action: 'TRANSFORM',
-        payload: { code, config: cleanConfig },
+        payload: { code, config: cleanConfig, files: cleanFiles, activeFile },
         resolve,
         reject,
       });

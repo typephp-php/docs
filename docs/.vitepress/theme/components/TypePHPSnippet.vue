@@ -1,6 +1,5 @@
 <template>
   <div class="typephp-snippet-card">
-    <!-- Header Toolbar -->
     <div class="snippet-header">
       <div class="header-left">
         <div class="title-cluster">
@@ -20,7 +19,6 @@
       </div>
 
       <div class="header-right">
-        <!-- 3-Way View Switcher: Source | Edit | Transformed/AST -->
         <div v-if="!hideToggle" class="view-pill-group">
           <button :class="['view-pill-btn', { active: currentView === 'source' }]" @click="currentView = 'source'">
             Source
@@ -35,7 +33,6 @@
         </div>
 
         <div class="actions-cluster">
-          <!-- Reset Modified Code Button -->
           <button v-if="isModified" class="icon-btn reset-btn" title="Reset code to original tutorial snippet"
             @click="resetCode">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
@@ -45,7 +42,6 @@
             </svg>
           </button>
 
-          <!-- Open in Full-Screen Playground -->
           <button class="icon-btn playground-link-btn" title="Open in full Playground (new tab)"
             @click="openInPlayground">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
@@ -56,11 +52,9 @@
             </svg>
           </button>
 
-          <!-- Config Popover -->
           <PlaygroundConfigPopover v-model="localConfig" :has-custom-config="hasCustomConfig" :compact="true"
             @reset="resetToSnippetDefaults" />
 
-          <!-- Copy Button -->
           <button class="icon-btn" :title="copied ? 'Copied!' : 'Copy Code'" @click="copyCode">
             <svg v-if="!copied" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
               stroke-width="2">
@@ -72,7 +66,6 @@
             </svg>
           </button>
 
-          <!-- Run Button -->
           <button class="run-snippet-btn" :disabled="isRunning" @click="runSnippet">
             <span v-if="isRunning" class="spinner"></span>
             <svg v-else viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
@@ -84,9 +77,24 @@
       </div>
     </div>
 
-    <!-- Code Block Body -->
+    <div v-if="isMultiFile" class="snippet-file-tabs" role="tablist" aria-label="Snippet files">
+      <button
+        v-for="fileName in fileNames"
+        :key="fileName"
+        type="button"
+        role="tab"
+        :aria-selected="activeFile === fileName"
+        :class="['snippet-file-tab', { active: activeFile === fileName }]"
+        @click="selectFile(fileName)"
+      >
+        <span :class="['snippet-file-dot', getFileKind(fileName)]"></span>
+        <span>{{ fileName }}</span>
+        <span v-if="isStubFile(fileName)" class="snippet-file-badge stub">stub</span>
+        <span v-else-if="isVendorFile(fileName)" class="snippet-file-badge vendor">vendor</span>
+      </button>
+    </div>
+
     <div class="snippet-body">
-      <!-- 1. Source View -->
       <div v-show="currentView === 'source'" class="code-view-pane">
         <div v-if="sourceLineCount > 0" class="line-numbers-wrapper" aria-hidden="true">
           <span v-for="n in sourceLineCount" :key="n" class="line-number">{{ n }}</span>
@@ -105,19 +113,25 @@
         </div>
       </div>
 
-      <!-- 2. Lazy On-Demand Edit View -->
       <div v-if="hasMountedEditor" v-show="currentView === 'edit'" class="snippet-editor-pane"
         :style="{ height: editorHeight }">
-        <PlaygroundEditor v-model="editableCode" :font-size="13" @run="runSnippet" @update:model-value="onCodeEdited" />
+        <PlaygroundEditor
+          ref="snippetEditorRef"
+          v-model="editableCode"
+          :font-size="13"
+          :project-files="isMultiFile ? editableFiles : undefined"
+          :active-file="isMultiFile ? activeFile : undefined"
+          @run="runSnippet"
+          @update:model-value="onCodeEdited"
+          @navigate="onNavigateToDefinition"
+        />
       </div>
 
-      <!-- 3. Transformed View -->
       <div v-show="currentView === 'transformed'" class="code-view-pane">
         <div v-if="transformedLineCount > 0" class="line-numbers-wrapper" aria-hidden="true">
           <span v-for="n in transformedLineCount" :key="n" class="line-number">{{ n }}</span>
         </div>
 
-        <!-- Real-Time Contextual Loading State (Distinguishes Wasm boot vs AST compiling) -->
         <div v-if="isTransforming && !transformedCode" class="transform-loading-state">
           <span class="spinner dark"></span>
           <div class="transform-loading-text">
@@ -126,7 +140,7 @@
               <span class="cold-start-tag">(one-time browser setup)</span>
             </span>
             <span v-else class="transform-status-text">
-              Compiling AST & eliminating proven checks...
+              Compiling AST &amp; eliminating proven checks...
             </span>
           </div>
         </div>
@@ -136,7 +150,6 @@
       </div>
     </div>
 
-    <!-- Output Drawer -->
     <PlaygroundOutput v-if="hasRun" mode="embedded" :stdout="stdout" :stderr="stderr" :exit-code="exitCode"
       :duration="duration" :status-message="statusMessage" :is-running="isRunning" :report="report"
       :is-report-mode-active="localConfig.onViolation === 'report'" :report-view-mode="snippetReportViewMode"
@@ -146,7 +159,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { useData, withBase } from 'vitepress';
 import LZString from 'lz-string';
 import { getTypePHPEngine, type RunResult } from '../utils/typephp-engine';
@@ -158,34 +171,85 @@ import {
   type AuditReportDocument
 } from '../presets';
 import { highlightPhp } from '../utils/docblock-highlighter';
+import type { DefinitionTarget } from './scripts/phpdoc-goto-definition';
 import PlaygroundConfigPopover from './PlaygroundConfigPopover.vue';
 import PlaygroundOutput from './PlaygroundOutput.vue';
 import PlaygroundEditor from './PlaygroundEditor.vue';
 
 const props = withDefaults(defineProps<{
   code?: string;
+  files?: Record<string, string>;
   title?: string;
   config?: Partial<PlaygroundConfig>;
   defaultView?: 'source' | 'edit' | 'transformed';
   hideToggle?: boolean;
 }>(), {
   code: '',
+  files: undefined,
   title: 'TypePHP Interactive',
   config: () => ({}),
   defaultView: 'source',
   hideToggle: false,
 });
 
+function createSnippetConfig(override?: Partial<PlaygroundConfig>): PlaygroundConfig {
+  return {
+    ...DEFAULT_PLAYGROUND_CONFIG,
+    ...(override || {}),
+    inlineVars: {
+      ...DEFAULT_INLINE_VARS_CONFIG,
+      ...(override?.inlineVars || {}),
+    },
+  };
+}
+
+function normalizeFileMap(raw?: Record<string, string>): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string' && k.trim()) {
+      result[k.trim()] = v.trim();
+    }
+  }
+  return result;
+}
+
 const { site } = useData();
 const slotWrapper = ref<HTMLDivElement | null>(null);
+const snippetEditorRef = ref<InstanceType<typeof PlaygroundEditor> | null>(null);
 
 const currentView = ref<'source' | 'edit' | 'transformed'>(props.defaultView);
 const hasMountedEditor = ref<boolean>(props.defaultView === 'edit');
 
-const initialCode = ref<string>('');
-const editableCode = ref<string>('');
-const sourceCode = ref<string>('');
+const normalizedPropFiles = normalizeFileMap(props.files);
+const initialFileKeys = Object.keys(normalizedPropFiles);
+const defaultActive = normalizedPropFiles['index.php'] !== undefined
+  ? 'index.php'
+  : (initialFileKeys[0] || 'index.php');
+
+const initialFiles = ref<Record<string, string>>({ ...normalizedPropFiles });
+const editableFiles = ref<Record<string, string>>({ ...normalizedPropFiles });
+const activeFile = ref<string>(defaultActive);
+
+const seedCode = initialFileKeys.length > 0
+  ? (normalizedPropFiles[defaultActive] ?? '')
+  : (props.code?.trim() || '');
+
+const initialCode = ref<string>(seedCode);
+const editableCode = ref<string>(seedCode);
+const sourceCode = ref<string>(seedCode);
 const transformedCode = ref<string>('');
+
+const fileNames = computed<string[]>(() => {
+  const keys = Object.keys(editableFiles.value);
+  return keys.sort((a, b) => {
+    if (a === 'index.php') return -1;
+    if (b === 'index.php') return 1;
+    return 0;
+  });
+});
+
+const isMultiFile = computed<boolean>(() => fileNames.value.length > 1);
 
 const isRunning = ref<boolean>(false);
 const isTransforming = ref<boolean>(false);
@@ -202,18 +266,22 @@ const duration = ref<string>('');
 const report = ref<AuditReportDocument | null>(null);
 const snippetReportViewMode = ref<'cards' | 'json'>('cards');
 
-function createSnippetConfig(override?: Partial<PlaygroundConfig>): PlaygroundConfig {
-  return {
-    ...DEFAULT_PLAYGROUND_CONFIG,
-    ...(override || {}),
-    inlineVars: {
-      ...DEFAULT_INLINE_VARS_CONFIG,
-      ...(override?.inlineVars || {}),
-    },
-  };
+const localConfig = ref<PlaygroundConfig>(createSnippetConfig(props.config));
+
+function isStubFile(name: string): boolean {
+  return name.endsWith('.stub') || name.endsWith('.stub.php');
 }
 
-const localConfig = ref<PlaygroundConfig>(createSnippetConfig(props.config));
+function isVendorFile(name: string): boolean {
+  return name.startsWith('vendor/');
+}
+
+function getFileKind(name: string): string {
+  if (name === 'index.php') return 'entry';
+  if (isStubFile(name)) return 'stub';
+  if (isVendorFile(name)) return 'vendor';
+  return 'php';
+}
 
 const isWasmSettingUp = computed(() => {
   return !isEngineReady.value ||
@@ -222,6 +290,11 @@ const isWasmSettingUp = computed(() => {
 });
 
 const isModified = computed(() => {
+  if (isMultiFile.value) {
+    return Object.keys(initialFiles.value).some(
+      (k) => (editableFiles.value[k] ?? '').trim() !== (initialFiles.value[k] ?? '').trim()
+    );
+  }
   return editableCode.value.trim() !== initialCode.value.trim();
 });
 
@@ -233,6 +306,21 @@ const editorHeight = computed(() => {
 
 watch(() => props.config, (newConf) => {
   localConfig.value = createSnippetConfig(newConf);
+}, { deep: true });
+
+watch(() => props.files, (newFiles) => {
+  const normalized = normalizeFileMap(newFiles);
+  const keys = Object.keys(normalized);
+  if (keys.length === 0) return;
+
+  initialFiles.value = { ...normalized };
+  editableFiles.value = { ...normalized };
+  const nextActive = normalized['index.php'] !== undefined ? 'index.php' : keys[0];
+  activeFile.value = nextActive;
+  initialCode.value = normalized[nextActive] ?? '';
+  editableCode.value = normalized[nextActive] ?? '';
+  sourceCode.value = normalized[nextActive] ?? '';
+  transformedCode.value = '';
 }, { deep: true });
 
 watch(localConfig, () => {
@@ -293,6 +381,9 @@ function clearConsole() {
 }
 
 function extractCode(): string {
+  if (isMultiFile.value) {
+    return editableFiles.value[activeFile.value] ?? '';
+  }
   if (props.code && props.code.trim()) {
     return props.code.trim();
   }
@@ -303,10 +394,12 @@ function extractCode(): string {
 }
 
 onMounted(() => {
-  const codeText = extractCode();
-  initialCode.value = codeText;
-  editableCode.value = codeText;
-  sourceCode.value = codeText;
+  if (!isMultiFile.value && !sourceCode.value) {
+    const codeText = extractCode();
+    initialCode.value = codeText;
+    editableCode.value = codeText;
+    sourceCode.value = codeText;
+  }
 
   const engine = getTypePHPEngine(site.value.base || '/');
   isEngineReady.value = engine.isEngineReady();
@@ -342,6 +435,17 @@ const highlightedTransformedCode = computed(() => {
   return highlightPhp(transformedCode.value);
 });
 
+function selectFile(fileName: string) {
+  if (editableFiles.value[fileName] === undefined) return;
+  activeFile.value = fileName;
+  editableCode.value = editableFiles.value[fileName] ?? '';
+  sourceCode.value = editableCode.value;
+  transformedCode.value = '';
+  if (currentView.value === 'transformed') {
+    toggleTransformedView();
+  }
+}
+
 function toggleEditView() {
   hasMountedEditor.value = true;
   currentView.value = 'edit';
@@ -350,12 +454,33 @@ function toggleEditView() {
 function onCodeEdited(newCode: string) {
   editableCode.value = newCode;
   sourceCode.value = newCode;
+  if (isMultiFile.value) {
+    editableFiles.value = {
+      ...editableFiles.value,
+      [activeFile.value]: newCode,
+    };
+  }
   transformedCode.value = '';
 }
 
+function onNavigateToDefinition(target: DefinitionTarget) {
+  if (isMultiFile.value && editableFiles.value[target.file] !== undefined && activeFile.value !== target.file) {
+    selectFile(target.file);
+  }
+  nextTick(() => {
+    (snippetEditorRef.value as any)?.jumpToLine?.(target.line);
+  });
+}
+
 function resetCode() {
-  editableCode.value = initialCode.value;
-  sourceCode.value = initialCode.value;
+  if (isMultiFile.value) {
+    editableFiles.value = { ...initialFiles.value };
+    editableCode.value = editableFiles.value[activeFile.value] ?? '';
+    sourceCode.value = editableCode.value;
+  } else {
+    editableCode.value = initialCode.value;
+    sourceCode.value = initialCode.value;
+  }
   transformedCode.value = '';
   if (hasRun.value) {
     runSnippet();
@@ -394,8 +519,13 @@ function getConfigDelta(cfg: PlaygroundConfig): Partial<PlaygroundConfig> | unde
 }
 
 function openInPlayground() {
-  const codeToOpen = editableCode.value || sourceCode.value || extractCode();
-  const payload: any = { c: codeToOpen };
+  const payload: any = {};
+  if (isMultiFile.value) {
+    payload.c = editableFiles.value['index.php'] ?? editableCode.value;
+    payload.f = editableFiles.value;
+  } else {
+    payload.c = editableCode.value || sourceCode.value || extractCode();
+  }
 
   if (props.title && props.title !== 'TypePHP Interactive') {
     payload.t = props.title;
@@ -413,11 +543,13 @@ let lastRunTimestamp = 0;
 
 async function runSnippet() {
   const now = performance.now();
-  if (now - lastRunTimestamp < 250 || isRunning.value) return; 
+  if (now - lastRunTimestamp < 250 || isRunning.value) return;
   lastRunTimestamp = now;
 
-  const codeToRun = editableCode.value || sourceCode.value || extractCode();
-  if (!codeToRun) return;
+  const codeToRun = isMultiFile.value
+    ? (editableFiles.value['index.php'] ?? '')
+    : (editableCode.value || sourceCode.value || extractCode());
+  if (!codeToRun && !isMultiFile.value) return;
 
   isRunning.value = true;
   hasRun.value = true;
@@ -426,7 +558,9 @@ async function runSnippet() {
 
   try {
     const cleanConfig = JSON.parse(JSON.stringify(localConfig.value));
-    const res: RunResult = await engine.run(codeToRun, cleanConfig);
+    const res: RunResult = isMultiFile.value
+      ? await engine.run(codeToRun, cleanConfig, editableFiles.value, activeFile.value)
+      : await engine.run(codeToRun, cleanConfig);
 
     stdout.value = res.stdout;
     stderr.value = res.stderr;
@@ -453,7 +587,9 @@ async function toggleTransformedView() {
   const engine = getTypePHPEngine(site.value.base || '/');
   try {
     const cleanConfig = JSON.parse(JSON.stringify(localConfig.value));
-    const res = await engine.transform(codeToTransform, cleanConfig);
+    const res = isMultiFile.value
+      ? await engine.transform(codeToTransform, cleanConfig, editableFiles.value, activeFile.value)
+      : await engine.transform(codeToTransform, cleanConfig);
     transformedCode.value = res.transformedCode;
   } catch (err: any) {
     transformedCode.value = `// AST Transformation Error: ${err?.message || err}`;
@@ -493,6 +629,92 @@ function copyCode() {
   gap: 8px;
   min-height: 38px;
   box-sizing: border-box;
+}
+
+.snippet-file-tabs {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--vp-c-bg-alt);
+  border-bottom: 1px solid var(--vp-c-divider);
+  padding: 0 6px;
+}
+
+.snippet-file-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.snippet-file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-right: 1px solid var(--vp-c-divider);
+  background: transparent;
+  color: var(--vp-c-text-2);
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.snippet-file-tab:hover {
+  color: var(--vp-c-text-1);
+  background: var(--vp-c-bg-soft);
+}
+
+.snippet-file-tab.active {
+  color: var(--vp-c-text-1);
+  background: var(--vp-code-block-bg, var(--vp-c-bg-soft));
+  font-weight: 600;
+  box-shadow: inset 0 2px 0 var(--vp-c-brand-1);
+}
+
+.snippet-file-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.snippet-file-dot.entry {
+  background: var(--vp-c-brand-1);
+}
+
+.snippet-file-dot.php {
+  background: #818cf8;
+}
+
+.snippet-file-dot.stub {
+  background: #a855f7;
+}
+
+.snippet-file-dot.vendor {
+  background: #64748b;
+}
+
+.snippet-file-badge {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.snippet-file-badge.stub {
+  background: rgba(168, 85, 247, 0.15);
+  color: #a855f7;
+}
+
+.snippet-file-badge.vendor {
+  background: rgba(100, 116, 139, 0.18);
+  color: var(--vp-c-text-3);
 }
 
 .header-left {
@@ -779,7 +1001,6 @@ function copyCode() {
   }
 }
 
-/* Tablet & Mobile Responsiveness */
 @media (max-width: 768px) {
   .snippet-header {
     flex-direction: column !important;
