@@ -162,6 +162,7 @@ export default withMermaid(
             { text: 'Quick Start', link: '/docs/getting-started/quick-start' },
             { text: 'Configuration', link: '/docs/getting-started/configuration' },
             { text: 'CLI Commands Reference', link: '/docs/getting-started/cli-commands' },
+            { text: 'Playground Guide', link: '/docs/getting-started/playground' },
           ]
         },
         {
