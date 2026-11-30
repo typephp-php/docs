@@ -17,6 +17,8 @@ import { oneLight } from './scripts/theme-one-light';
 import { keymap } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
+import { phpdocKeymap } from './scripts/phpdoc-keymap';
+import { phpdocAutocomplete } from './scripts/phpdoc-autocomplete';
 import { indentRange } from '@codemirror/language';
 
 const props = withDefaults(defineProps<{
@@ -44,6 +46,8 @@ const baseTheme = EditorView.theme({
   '.cm-scroller': {
     overflow: 'auto',
     fontFamily: 'var(--vp-font-family-mono)',
+    fontVariantLigatures: 'none',
+    fontFeatureSettings: '"liga" 0, "calt" 0',
     scrollbarWidth: 'thin',
     scrollbarColor: 'var(--vp-c-divider) transparent'
   },
@@ -85,9 +89,11 @@ onMounted(() => {
     doc: props.modelValue,
     extensions: [
       runKeymap,
+      phpdocKeymap,
       basicSetup,
       php(),
       phpdocHighlighter,
+      phpdocAutocomplete,
       baseTheme,
       themeCompartment.of(isDark.value ? oneDark : oneLight),
       readOnlyCompartment.of([
@@ -171,6 +177,12 @@ defineExpose({
 .playground-editor-wrapper :deep(.cm-editor) {
   font-size: var(--playground-font-size, 13.5px) !important;
   height: 100%;
+}
+
+.playground-editor-wrapper :deep(.cm-content),
+.playground-editor-wrapper :deep(.cm-line) {
+  font-variant-ligatures: none !important;
+  font-feature-settings: "liga" 0, "calt" 0 !important;
 }
 
 .playground-editor-wrapper :deep(.cm-scroller) {
@@ -318,5 +330,56 @@ defineExpose({
   .xray-floating-badge {
     display: none !important;
   }
+}
+
+/* Autocomplete Tooltip Theme (Dark + Light) */
+.playground-editor-wrapper :deep(.cm-tooltip.cm-tooltip-autocomplete) {
+  background: var(--vp-c-bg-elv, #111827);
+  border: 1px solid var(--vp-c-divider, #1e293b);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  padding: 4px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  z-index: 50;
+}
+
+.playground-editor-wrapper :deep(.cm-tooltip-autocomplete > ul) {
+  max-height: 240px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vp-c-divider) transparent;
+}
+
+.playground-editor-wrapper :deep(.cm-tooltip-autocomplete > ul > li) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  color: var(--vp-c-text-1);
+}
+
+.playground-editor-wrapper :deep(.cm-tooltip-autocomplete > ul > li[aria-selected]) {
+  background: var(--vp-c-brand-soft, rgba(56, 189, 248, 0.14));
+  color: var(--vp-c-brand-1, #38bdf8);
+}
+
+.playground-editor-wrapper :deep(.cm-completionMatchedText) {
+  text-decoration: none;
+  font-weight: 700;
+  color: var(--vp-c-brand-1, #38bdf8);
+}
+
+.playground-editor-wrapper :deep(.cm-completionDetail) {
+  margin-left: auto;
+  padding-left: 14px;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--vp-c-text-3);
+}
+
+.playground-editor-wrapper :deep(.cm-completionIcon) {
+  width: 14px;
+  opacity: 0.75;
 }
 </style>
