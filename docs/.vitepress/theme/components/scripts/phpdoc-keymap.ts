@@ -1,6 +1,8 @@
 import { EditorView, keymap } from '@codemirror/view';
 import { Prec, Text } from '@codemirror/state';
 
+const INDENT_UNIT = '    ';
+
 function isInsideBlockComment(doc: Text, lineNumber: number): boolean {
   for (let i = lineNumber - 1; i >= 1; i--) {
     const text = doc.line(i).text;
@@ -13,7 +15,6 @@ function isInsideBlockComment(doc: Text, lineNumber: number): boolean {
   }
   return false;
 }
-
 
 function hasMatchingCloseBelow(doc: Text, lineNumber: number): boolean {
   const maxScan = Math.min(doc.lines, lineNumber + 100);
@@ -36,6 +37,39 @@ function hasMatchingCloseBelow(doc: Text, lineNumber: number): boolean {
     }
   }
   return false;
+}
+
+function hasBalancedParens(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')') depth--;
+  }
+  return depth === 0;
+}
+
+function isPsr12DeclarationHeader(beforeCursor: string): string | null {
+  const trimmed = beforeCursor.trim();
+  if (!trimmed || trimmed.endsWith('{') || trimmed.endsWith(';') || trimmed.endsWith(',')) {
+    return null;
+  }
+
+  const classLike = /^([ \t]*)(?:(?:abstract|final|readonly)\s+)*(?:class|interface|trait|enum)\b/.exec(beforeCursor);
+  if (classLike && hasBalancedParens(beforeCursor)) {
+    return classLike[1];
+  }
+
+  const fnLike = /^([ \t]*)(?:(?:public|protected|private|static|final|abstract)\s+)*function\b/.exec(beforeCursor);
+  if (fnLike && beforeCursor.includes('(') && beforeCursor.includes(')') && hasBalancedParens(beforeCursor)) {
+    return fnLike[1];
+  }
+
+  const closingSignature = /^([ \t]*)\)(?:\s*:\s*[^;{]+)?[ \t]*$/.exec(beforeCursor);
+  if (closingSignature) {
+    return closingSignature[1];
+  }
+
+  return null;
 }
 
 function handlePhpdocEnter(view: EditorView): boolean {
@@ -90,7 +124,6 @@ function handlePhpdocEnter(view: EditorView): boolean {
     return true;
   }
 
-
   const closeMatch = /^([ \t]*)\*\/[ \t]*$/.exec(beforeCursor);
   if (closeMatch && afterCursor.trim() === '') {
     const rawIndent = closeMatch[1];
@@ -129,6 +162,36 @@ function handlePhpdocEnter(view: EditorView): boolean {
     view.dispatch({
       changes: { from, to: to + extraLeadingSpace, insert: nextLinePrefix },
       selection: { anchor: from + nextLinePrefix.length },
+      scrollIntoView: true,
+    });
+    return true;
+  }
+
+  if (afterCursor.trim() === '') {
+    const headerIndent = isPsr12DeclarationHeader(beforeCursor);
+    if (headerIndent !== null) {
+      const insert = `\n${headerIndent}`;
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+        scrollIntoView: true,
+      });
+      return true;
+    }
+  }
+
+  const braceIndentMatch = /^([ \t]*)/.exec(beforeCursor);
+  if (
+    braceIndentMatch &&
+    beforeCursor.trimEnd().endsWith('{') &&
+    afterCursor.trimStart().startsWith('}')
+  ) {
+    const baseIndent = braceIndentMatch[1];
+    const innerLine = `\n${baseIndent}${INDENT_UNIT}`;
+    const closeLine = `\n${baseIndent}`;
+    view.dispatch({
+      changes: { from, to, insert: `${innerLine}${closeLine}` },
+      selection: { anchor: from + innerLine.length },
       scrollIntoView: true,
     });
     return true;

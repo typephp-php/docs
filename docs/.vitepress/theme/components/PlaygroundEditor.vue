@@ -18,16 +18,21 @@ import { keymap } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
-import { phpdocAutocomplete } from './scripts/phpdoc-autocomplete';
-import { indentRange } from '@codemirror/language';
+import { createPhpdocAutocomplete } from './scripts/phpdoc-autocomplete';
+import { formatPhpCode } from './scripts/php-formatter';
+import { indentUnit } from '@codemirror/language';
 
 const props = withDefaults(defineProps<{
   modelValue: string;
   readOnly?: boolean;
   fontSize?: number;
+  projectFiles?: Record<string, string>;
+  activeFile?: string;
 }>(), {
   readOnly: false,
   fontSize: 13.5,
+  projectFiles: undefined,
+  activeFile: undefined,
 });
 
 const emit = defineEmits<{
@@ -91,9 +96,13 @@ onMounted(() => {
       runKeymap,
       phpdocKeymap,
       basicSetup,
+      indentUnit.of('    '),
       php(),
       phpdocHighlighter,
-      phpdocAutocomplete,
+      createPhpdocAutocomplete(() => ({
+        files: props.projectFiles,
+        activeFile: props.activeFile,
+      })),
       baseTheme,
       themeCompartment.of(isDark.value ? oneDark : oneLight),
       readOnlyCompartment.of([
@@ -155,8 +164,11 @@ onUnmounted(() => {
 
 function autoIndent() {
   if (!view) return;
+  const current = view.state.doc.toString();
+  const formatted = formatPhpCode(current);
+  if (formatted === current) return;
   view.dispatch({
-    changes: indentRange(view.state, 0, view.state.doc.length)
+    changes: { from: 0, to: current.length, insert: formatted }
   });
 }
 

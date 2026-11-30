@@ -5,13 +5,23 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete';
 import { EditorView } from '@codemirror/view';
-import { type Text } from '@codemirror/state';
+import { Text } from '@codemirror/state';
 
 type CursorZone = 'docblock' | 'blockComment' | 'lineComment' | 'string' | 'code';
 
+export interface ProjectContextProvider {
+  files?: Record<string, string>;
+  activeFile?: string;
+}
+
 interface ClassInfo {
   name: string;
+  fqcn: string;
+  namespace: string;
+  sourceFile: string;
   kind: 'class' | 'interface' | 'trait' | 'enum';
+  parents: string[];
+  traits: string[];
   startLine: number;
   endLine: number;
   enterBraceDepth: number;
@@ -34,16 +44,25 @@ interface VariableScope {
   varTypes: Map<string, string>;
 }
 
+interface SymbolEntry {
+  name: string;
+  fqcn: string;
+  sourceFile: string;
+}
+
 interface FileSymbols {
+  namespace: string;
   classes: Map<string, ClassInfo>;
-  functions: Set<string>;
+  functions: Map<string, SymbolEntry>;
+  constants: Map<string, SymbolEntry>;
   scopes: VariableScope[];
   globalScope: VariableScope;
   templates: Set<string>;
   typeAliases: Set<string>;
 }
 
-const symbolCache = new WeakMap<Text, FileSymbols>();
+const docSymbolCache = new WeakMap<Text, FileSymbols>();
+const siblingSymbolCache = new Map<string, { content: string; symbols: FileSymbols }>();
 
 function insertBracketed(prefix: string, suffix: string, nextCharGuard: string) {
   return (view: EditorView, _completion: Completion, from: number, to: number) => {
@@ -96,22 +115,18 @@ const PHPDOC_TAG_COMPLETIONS: Completion[] = [
   { label: '@template', apply: '@template ', type: 'keyword', detail: 'Generic parameter', boost: 3 },
   { label: '@template-covariant', apply: '@template-covariant ', type: 'keyword', detail: 'Covariant generic', boost: 2 },
   { label: '@template-contravariant', apply: '@template-contravariant ', type: 'keyword', detail: 'Contravariant generic', boost: 2 },
-
   { label: '@extends', apply: '@extends ', type: 'keyword', detail: 'Extend generic class', boost: 2 },
   { label: '@template-extends', apply: '@template-extends ', type: 'keyword', detail: 'Extend generic class', boost: 2 },
   { label: '@phpstan-extends', apply: '@phpstan-extends ', type: 'keyword', detail: 'PHPStan generic extends', boost: 1 },
   { label: '@psalm-extends', apply: '@psalm-extends ', type: 'keyword', detail: 'Psalm generic extends', boost: 1 },
-
   { label: '@implements', apply: '@implements ', type: 'keyword', detail: 'Implement generic interface', boost: 2 },
   { label: '@template-implements', apply: '@template-implements ', type: 'keyword', detail: 'Implement generic interface', boost: 2 },
   { label: '@phpstan-implements', apply: '@phpstan-implements ', type: 'keyword', detail: 'PHPStan generic implements', boost: 1 },
   { label: '@psalm-implements', apply: '@psalm-implements ', type: 'keyword', detail: 'Psalm generic implements', boost: 1 },
-
   { label: '@use', apply: '@use ', type: 'keyword', detail: 'Use generic trait', boost: 2 },
   { label: '@template-use', apply: '@template-use ', type: 'keyword', detail: 'Use generic trait', boost: 2 },
   { label: '@phpstan-use', apply: '@phpstan-use ', type: 'keyword', detail: 'PHPStan generic trait use', boost: 1 },
   { label: '@psalm-use', apply: '@psalm-use ', type: 'keyword', detail: 'Psalm generic trait use', boost: 1 },
-
   { label: '@self-out', apply: '@self-out ', type: 'keyword', detail: 'In-place typestate mutation', boost: 2 },
   { label: '@this-out', apply: '@this-out ', type: 'keyword', detail: 'Fluent typestate mutation', boost: 2 },
   { label: '@param-out', apply: '@param-out ', type: 'keyword', detail: 'By-ref exit contract', boost: 2 },
@@ -121,22 +136,18 @@ const PHPDOC_TAG_COMPLETIONS: Completion[] = [
   { label: '@psalm-this-out', apply: '@psalm-this-out ', type: 'keyword', detail: 'Psalm fluent typestate', boost: 0 },
   { label: '@phpstan-param-out', apply: '@phpstan-param-out ', type: 'keyword', detail: 'PHPStan by-ref exit', boost: 0 },
   { label: '@psalm-param-out', apply: '@psalm-param-out ', type: 'keyword', detail: 'Psalm by-ref exit', boost: 0 },
-
   { label: '@phpstan-type', apply: '@phpstan-type ', type: 'keyword', detail: 'Local type alias', boost: 2 },
   { label: '@phpstan-import-type', apply: '@phpstan-import-type ', type: 'keyword', detail: 'Import type alias', boost: 2 },
   { label: '@psalm-type', apply: '@psalm-type ', type: 'keyword', detail: 'Psalm type alias', boost: 1 },
   { label: '@psalm-import-type', apply: '@psalm-import-type ', type: 'keyword', detail: 'Psalm import alias', boost: 1 },
-
   { label: '@property', apply: '@property ', type: 'keyword', detail: 'Magic property', boost: 1 },
   { label: '@property-read', apply: '@property-read ', type: 'keyword', detail: 'Magic __get property', boost: 1 },
   { label: '@property-write', apply: '@property-write ', type: 'keyword', detail: 'Magic __set property', boost: 1 },
   { label: '@method', apply: '@method ', type: 'keyword', detail: 'Magic __call method', boost: 1 },
-
   { label: '@typephp-ignore', apply: '@typephp-ignore', type: 'keyword', detail: 'Skip check on target', boost: 1 },
   { label: '@typephp-ignore-file', apply: '@typephp-ignore-file', type: 'keyword', detail: 'Skip checks in file', boost: 1 },
   { label: '@typephp-disable', apply: '@typephp-disable', type: 'keyword', detail: 'Alias for @typephp-ignore', boost: 0 },
   { label: '@typephp-disable-file', apply: '@typephp-disable-file', type: 'keyword', detail: 'Alias for @typephp-ignore-file', boost: 0 },
-
   { label: '@phpstan-param', apply: '@phpstan-param ', type: 'keyword', detail: 'Priority 1 param', boost: 0 },
   { label: '@phpstan-return', apply: '@phpstan-return ', type: 'keyword', detail: 'Priority 1 return', boost: 0 },
   { label: '@phpstan-var', apply: '@phpstan-var ', type: 'keyword', detail: 'Priority 1 var', boost: 0 },
@@ -162,7 +173,6 @@ const PHPDOC_TYPE_COMPLETIONS: Completion[] = [
   { label: 'int<min, max>', type: 'type', detail: 'Bounded int range', boost: 2, apply: insertBracketed('int<', '>', '<') },
   { label: 'int-mask<...>', type: 'type', detail: 'Bitmask values', boost: 1, apply: insertBracketed('int-mask<', '>', '<') },
   { label: 'int-mask-of<T>', type: 'type', detail: 'Bitmask from constants/enum', boost: 1, apply: insertBracketed('int-mask-of<', '>', '<') },
-
   { label: 'non-empty-string', type: 'type', detail: 'strlen > 0', boost: 2 },
   { label: 'numeric-string', type: 'type', detail: 'is_numeric()', boost: 2 },
   { label: 'lowercase-string', type: 'type', detail: 'All lowercase', boost: 1 },
@@ -176,13 +186,11 @@ const PHPDOC_TYPE_COMPLETIONS: Completion[] = [
   { label: 'interface-string', type: 'type', detail: 'Existing interface', boost: 1 },
   { label: 'trait-string', type: 'type', detail: 'Existing trait', boost: 1 },
   { label: 'enum-string', type: 'type', detail: 'Existing enum', boost: 1 },
-
   { label: 'positive-float', type: 'type', detail: 'float > 0.0', boost: 1 },
   { label: 'negative-float', type: 'type', detail: 'float < 0.0', boost: 1 },
   { label: 'non-negative-float', type: 'type', detail: 'float >= 0.0', boost: 1 },
   { label: 'non-positive-float', type: 'type', detail: 'float <= 0.0', boost: 1 },
   { label: 'non-zero-float', type: 'type', detail: 'float != 0.0', boost: 1 },
-
   { label: 'list<T>', type: 'type', detail: '0-indexed sequential list', boost: 2, apply: insertBracketed('list<', '>', '<') },
   { label: 'non-empty-list<T>', type: 'type', detail: 'Non-empty list', boost: 2, apply: insertBracketed('non-empty-list<', '>', '<') },
   { label: 'array<K, V>', type: 'type', detail: 'Typed key-value map', boost: 2, apply: insertBracketed('array<', '>', '<') },
@@ -192,14 +200,12 @@ const PHPDOC_TYPE_COMPLETIONS: Completion[] = [
   { label: 'stdClass{...}', type: 'type', detail: 'Strict stdClass shape', boost: 1, apply: insertBracketed('stdClass{', '}', '{') },
   { label: 'key-of<T>', type: 'type', detail: 'Keys of const/enum/shape', boost: 2, apply: insertBracketed('key-of<', '>', '<') },
   { label: 'value-of<T>', type: 'type', detail: 'Values of const/enum/shape', boost: 2, apply: insertBracketed('value-of<', '>', '<') },
-
   { label: 'callable(...): R', type: 'type', detail: 'Typed callable contract', boost: 2, apply: insertBracketed('callable(', '): ', '(') },
   { label: 'Closure(...): R', type: 'type', detail: 'Strict Closure contract', boost: 2, apply: insertBracketed('Closure(', '): ', '(') },
   { label: 'static-closure(...): R', type: 'type', detail: 'Static Closure contract', boost: 1, apply: insertBracketed('static-closure(', '): ', '(') },
   { label: 'Generator<K, V>', type: 'type', detail: 'Typed generator stream', boost: 2, apply: insertBracketed('Generator<', '>', '<') },
   { label: 'Traversable<K, V>', type: 'type', detail: 'Lazy traversable stream', boost: 1, apply: insertBracketed('Traversable<', '>', '<') },
   { label: 'iterable<K, V>', type: 'type', detail: 'Array or Traversable', boost: 1, apply: insertBracketed('iterable<', '>', '<') },
-
   { label: 'array-key', type: 'type', detail: 'int|string', boost: 1 },
   { label: 'int', type: 'type', detail: 'primitive', boost: 1 },
   { label: 'string', type: 'type', detail: 'primitive', boost: 1 },
@@ -365,6 +371,7 @@ const PHP_KEYWORDS: Completion[] = [
   { label: 'extends', apply: 'extends ', type: 'keyword', boost: -1 },
   { label: 'implements', apply: 'implements ', type: 'keyword', boost: -1 },
   { label: 'namespace', apply: 'namespace ', type: 'keyword', boost: -1 },
+  { label: 'use', apply: 'use ', type: 'keyword', boost: -1 },
   { label: 'return', apply: 'return ', type: 'keyword', boost: -1 },
   { label: 'throw', apply: 'throw new ', type: 'keyword', boost: -1 },
   { label: 'foreach', apply: 'foreach (', type: 'keyword', boost: -1 },
@@ -377,7 +384,6 @@ const PHP_KEYWORDS: Completion[] = [
   { label: 'false', type: 'keyword', boost: -1 },
   { label: 'null', type: 'keyword', boost: -1 },
 ];
-
 
 function getCursorZone(doc: Text, pos: number): CursorZone {
   const start = Math.max(0, pos - 24000);
@@ -459,7 +465,6 @@ function getCursorZone(doc: Text, pos: number): CursorZone {
   return state;
 }
 
-
 function createScope(
   kind: VariableScope['kind'],
   startLine: number,
@@ -485,10 +490,7 @@ function recordVar(scope: VariableScope, varName: string): void {
   scope.varCounts.set(varName, (scope.varCounts.get(varName) || 0) + 1);
 }
 
-function stripLineNonCode(
-  line: string,
-  blockState: { inBlock: boolean }
-): string {
+function stripLineNonCode(line: string, blockState: { inBlock: boolean }): string {
   let out = '';
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
@@ -531,20 +533,20 @@ function stripLineNonCode(
   return out;
 }
 
-function getFileSymbols(doc: Text): FileSymbols {
-  const cached = symbolCache.get(doc);
-  if (cached) return cached;
-
-  const globalScope = createScope('global', 1, doc.lines, -1, null);
+function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
+  const globalScope = createScope('global', 1, lines.length, -1, null);
   const symbols: FileSymbols = {
+    namespace: '',
     classes: new Map(),
-    functions: new Set(),
+    functions: new Map(),
+    constants: new Map(),
     scopes: [globalScope],
     globalScope,
     templates: new Set(),
     typeAliases: new Set(),
   };
 
+  let currentNamespace = '';
   let braceDepth = 0;
   const blockState = { inBlock: false };
   const scopeStack: VariableScope[] = [globalScope];
@@ -554,8 +556,9 @@ function getFileSymbols(doc: Text): FileSymbols {
   let pendingDocblockLines: string[] = [];
   let inDocblock = false;
 
-  for (let lineNum = 1; lineNum <= doc.lines; lineNum++) {
-    const text = doc.line(lineNum).text;
+  for (let idx = 0; idx < lines.length; idx++) {
+    const lineNum = idx + 1;
+    const text = lines[idx];
     const trimmed = text.trim();
 
     if (trimmed.startsWith('/**')) {
@@ -591,15 +594,46 @@ function getFileSymbols(doc: Text): FileSymbols {
     const codeText = stripLineNonCode(text, blockState);
     const currentScope = scopeStack[scopeStack.length - 1];
 
-    const classDeclMatch = /^\s*(?:(?:abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+([A-Za-z_][a-zA-Z0-9_]*)/.exec(codeText);
+    const nsMatch = /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_\\]*)\s*[;{]/.exec(codeText);
+    if (nsMatch) {
+      currentNamespace = nsMatch[1].replace(/^\\+/, '');
+      symbols.namespace = currentNamespace;
+    }
+
+    const classDeclMatch = /^\s*(?:(?:abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+([A-Za-z_][a-zA-Z0-9_]*)(.*)/.exec(codeText);
     if (classDeclMatch) {
       const kind = classDeclMatch[1] as ClassInfo['kind'];
       const name = classDeclMatch[2];
+      const tail = classDeclMatch[3] || '';
+      const parents: string[] = [];
+
+      const extMatch = /\bextends\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
+      if (extMatch) {
+        for (const raw of extMatch[1].split(',')) {
+          const clean = raw.trim().split(/\s+/)[0]?.split('\\').pop();
+          if (clean && clean !== 'implements') parents.push(clean);
+        }
+      }
+
+      const implMatch = /\bimplements\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
+      if (implMatch) {
+        for (const raw of implMatch[1].split(',')) {
+          const clean = raw.trim().split(/\s+/)[0]?.split('\\').pop();
+          if (clean) parents.push(clean);
+        }
+      }
+
+      const fqcn = currentNamespace ? `${currentNamespace}\\${name}` : name;
       pendingClass = {
         name,
+        fqcn,
+        namespace: currentNamespace,
+        sourceFile,
         kind,
+        parents,
+        traits: [],
         startLine: lineNum,
-        endLine: doc.lines,
+        endLine: lines.length,
         enterBraceDepth: braceDepth,
         methods: new Set(),
         staticMethods: new Set(),
@@ -647,13 +681,14 @@ function getFileSymbols(doc: Text): FileSymbols {
           else activeClass.methods.add(fnName);
         }
       } else if (!activeClass && fnName) {
-        symbols.functions.add(fnName);
+        const fnFqcn = currentNamespace ? `${currentNamespace}\\${fnName}` : fnName;
+        symbols.functions.set(fnName, { name: fnName, fqcn: fnFqcn, sourceFile });
       }
 
       pendingFnScope = createScope(
         isClosure ? 'closure' : 'function',
         lineNum,
-        doc.lines,
+        lines.length,
         braceDepth,
         currentScope
       );
@@ -675,6 +710,16 @@ function getFileSymbols(doc: Text): FileSymbols {
       activeClass !== null &&
       scopeStack.length === 1 &&
       pendingFnScope === null;
+
+    if (inClassDirectBody && activeClass) {
+      const traitUseMatch = /^\s*use\s+([A-Za-z0-9_\\,\s]+)[;{]/.exec(codeText);
+      if (traitUseMatch) {
+        for (const raw of traitUseMatch[1].split(',')) {
+          const clean = raw.trim().split('\\').pop();
+          if (clean) activeClass.traits.push(clean);
+        }
+      }
+    }
 
     const classForMembers = activeClass || pendingClass;
     let isClassPropertyLine = false;
@@ -699,6 +744,13 @@ function getFileSymbols(doc: Text): FileSymbols {
           const caseMatch = /^\s*case\s+([A-Za-z_][a-zA-Z0-9_]*)/.exec(codeText);
           if (caseMatch) classForMembers.cases.add(caseMatch[1]);
         }
+      }
+    } else if (scopeStack.length === 1) {
+      const topConstMatch = /^\s*const\s+([A-Z_][A-Z0-9_]*)\b/.exec(codeText);
+      if (topConstMatch) {
+        const cName = topConstMatch[1];
+        const cFqcn = currentNamespace ? `${currentNamespace}\\${cName}` : cName;
+        symbols.constants.set(cName, { name: cName, fqcn: cFqcn, sourceFile });
       }
     }
 
@@ -786,8 +838,122 @@ function getFileSymbols(doc: Text): FileSymbols {
     }
   }
 
-  symbolCache.set(doc, symbols);
   return symbols;
+}
+
+function getDocSymbols(doc: Text, activeFile: string): FileSymbols {
+  const cached = docSymbolCache.get(doc);
+  if (cached) return cached;
+
+  const lines: string[] = [];
+  for (let i = 1; i <= doc.lines; i++) {
+    lines.push(doc.line(i).text);
+  }
+  const symbols = scanLinesForSymbols(lines, activeFile);
+  docSymbolCache.set(doc, symbols);
+  return symbols;
+}
+
+function getSiblingSymbols(fileName: string, content: string): FileSymbols {
+  const cached = siblingSymbolCache.get(fileName);
+  if (cached && cached.content === content) {
+    return cached.symbols;
+  }
+  const symbols = scanLinesForSymbols(content.split('\n'), fileName);
+  siblingSymbolCache.set(fileName, { content, symbols });
+  return symbols;
+}
+
+function mergeProjectSymbols(
+  local: FileSymbols,
+  ctx?: ProjectContextProvider
+): {
+  allClasses: Map<string, ClassInfo>;
+  allFunctions: Map<string, SymbolEntry>;
+  allConstants: Map<string, SymbolEntry>;
+  allTypeAliases: Set<string>;
+} {
+  const allClasses = new Map<string, ClassInfo>(local.classes);
+  const allFunctions = new Map<string, SymbolEntry>(local.functions);
+  const allConstants = new Map<string, SymbolEntry>(local.constants);
+  const allTypeAliases = new Set<string>(local.typeAliases);
+
+  const files = ctx?.files;
+  const activeFile = ctx?.activeFile;
+  if (!files) {
+    return { allClasses, allFunctions, allConstants, allTypeAliases };
+  }
+
+  for (const [fileName, content] of Object.entries(files)) {
+    if (fileName === activeFile || !content) continue;
+    if (fileName.endsWith('.stub') || fileName.endsWith('.stub.php')) continue;
+
+    const sib = getSiblingSymbols(fileName, content);
+    for (const [name, cls] of sib.classes) {
+      if (!allClasses.has(name)) {
+        allClasses.set(name, cls);
+      }
+    }
+    for (const [fn, entry] of sib.functions) {
+      if (!allFunctions.has(fn)) {
+        allFunctions.set(fn, entry);
+      }
+    }
+    for (const [cName, entry] of sib.constants) {
+      if (!allConstants.has(cName)) {
+        allConstants.set(cName, entry);
+      }
+    }
+    for (const alias of sib.typeAliases) {
+      allTypeAliases.add(alias);
+    }
+  }
+
+  return { allClasses, allFunctions, allConstants, allTypeAliases };
+}
+
+function collectClassHierarchyMembers(
+  startClass: ClassInfo,
+  allClasses: Map<string, ClassInfo>
+): {
+  methods: Array<{ name: string; owner: string }>;
+  properties: Array<{ name: string; owner: string }>;
+  staticMethods: Array<{ name: string; owner: string }>;
+  staticProperties: Array<{ name: string; owner: string }>;
+  constants: Array<{ name: string; owner: string }>;
+  cases: Array<{ name: string; owner: string }>;
+} {
+  const methods: Array<{ name: string; owner: string }> = [];
+  const properties: Array<{ name: string; owner: string }> = [];
+  const staticMethods: Array<{ name: string; owner: string }> = [];
+  const staticProperties: Array<{ name: string; owner: string }> = [];
+  const constants: Array<{ name: string; owner: string }> = [];
+  const cases: Array<{ name: string; owner: string }> = [];
+
+  const visited = new Set<string>();
+  const queue: ClassInfo[] = [startClass];
+
+  while (queue.length > 0) {
+    const cls = queue.shift()!;
+    if (visited.has(cls.name)) continue;
+    visited.add(cls.name);
+
+    for (const m of cls.methods) methods.push({ name: m, owner: cls.name });
+    for (const p of cls.properties) properties.push({ name: p, owner: cls.name });
+    for (const sm of cls.staticMethods) staticMethods.push({ name: sm, owner: cls.name });
+    for (const sp of cls.staticProperties) staticProperties.push({ name: sp, owner: cls.name });
+    for (const c of cls.constants) constants.push({ name: c, owner: cls.name });
+    for (const ec of cls.cases) cases.push({ name: ec, owner: cls.name });
+
+    for (const parentName of [...cls.parents, ...cls.traits]) {
+      const parentCls = allClasses.get(parentName);
+      if (parentCls && !visited.has(parentCls.name)) {
+        queue.push(parentCls);
+      }
+    }
+  }
+
+  return { methods, properties, staticMethods, staticProperties, constants, cases };
 }
 
 function findEnclosingClass(symbols: FileSymbols, lineNumber: number): ClassInfo | null {
@@ -881,213 +1047,310 @@ function dedupeCompletions(items: Completion[]): Completion[] {
   return result;
 }
 
-function phpdocCompletionSource(context: CompletionContext): CompletionResult | null {
-  const { state, pos, explicit } = context;
-  const zone = getCursorZone(state.doc, pos);
+export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContextProvider) {
+  function phpdocCompletionSource(context: CompletionContext): CompletionResult | null {
+    const { state, pos, explicit } = context;
+    const zone = getCursorZone(state.doc, pos);
 
-  if (zone === 'string' || zone === 'lineComment' || zone === 'blockComment') {
-    if (!explicit) return null;
-  }
+    if (zone === 'string' || zone === 'lineComment' || zone === 'blockComment') {
+      if (!explicit) return null;
+    }
 
-  const symbols = getFileSymbols(state.doc);
-  const currentLine = state.doc.lineAt(pos).number;
-  const enclosingClass = findEnclosingClass(symbols, currentLine);
-  const activeScope = findActiveScope(symbols, currentLine);
-  const visible = collectScopeVariables(activeScope);
+    const projectCtx = getProjectContext ? getProjectContext() : undefined;
+    const activeFileName = projectCtx?.activeFile || 'index.php';
+    const localSymbols = getDocSymbols(state.doc, activeFileName);
+    const { allClasses, allFunctions, allConstants, allTypeAliases } = mergeProjectSymbols(localSymbols, projectCtx);
+    const currentLine = state.doc.lineAt(pos).number;
+    const enclosingClass = findEnclosingClass(localSymbols, currentLine);
+    const activeScope = findActiveScope(localSymbols, currentLine);
+    const visible = collectScopeVariables(activeScope);
 
-  if (zone === 'docblock') {
-    const tagMatch = context.matchBefore(/@[a-zA-Z0-9_-]*/);
-    if (tagMatch) {
+    if (zone === 'docblock') {
+      const tagMatch = context.matchBefore(/@[a-zA-Z0-9_-]*/);
+      if (tagMatch) {
+        return {
+          from: tagMatch.from,
+          options: PHPDOC_TAG_COMPLETIONS,
+          validFor: /^@[a-zA-Z0-9_-]*$/,
+        };
+      }
+
+      const docVarMatch = context.matchBefore(/\$[a-zA-Z0-9_]*/);
+      if (docVarMatch) {
+        const options: Completion[] = [{ label: '$this', type: 'keyword', detail: 'identity', boost: 1 }];
+        const targetFn = findDocblockTargetScope(state.doc, localSymbols, currentLine);
+        if (targetFn) {
+          for (const v of targetFn.variables) {
+            options.push({ label: v, type: 'variable', detail: 'param', boost: 3 });
+          }
+        }
+        for (const v of visible.variables) {
+          options.push({ label: v, type: 'variable', detail: 'local', boost: 2 });
+        }
+        return {
+          from: docVarMatch.from,
+          options: dedupeCompletions(options),
+          validFor: /^\$[a-zA-Z0-9_]*$/,
+        };
+      }
+
+      const typeMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_-]*/);
+      if (typeMatch && (explicit || typeMatch.text.length >= 2)) {
+        const options: Completion[] = [];
+
+        for (const t of localSymbols.templates) {
+          options.push({ label: t, type: 'type', detail: 'template', boost: 4 });
+        }
+        for (const alias of allTypeAliases) {
+          options.push({ label: alias, type: 'type', detail: 'type alias', boost: 4 });
+        }
+        for (const cls of allClasses.values()) {
+          const detail = cls.sourceFile === activeFileName ? cls.kind : cls.sourceFile;
+          options.push({
+            label: cls.name,
+            type: cls.kind === 'interface' ? 'interface' : 'class',
+            detail,
+            boost: 3,
+          });
+        }
+
+        options.push(...PHPDOC_TYPE_COMPLETIONS, ...BUILTIN_CLASSES);
+
+        return {
+          from: typeMatch.from,
+          options: dedupeCompletions(options),
+          validFor: /^[a-zA-Z0-9_-]*$/,
+        };
+      }
+
+      return null;
+    }
+
+    const useFnMatch = context.matchBefore(/\buse\s+function\s+([a-zA-Z0-9_\\]*)/);
+    if (useFnMatch && enclosingClass === null) {
+      const prefixMatch = /^\buse\s+function\s+/.exec(useFnMatch.text);
+      const from = useFnMatch.from + (prefixMatch ? prefixMatch[0].length : 0);
+      const options: Completion[] = [];
+      for (const fn of allFunctions.values()) {
+        options.push({
+          label: fn.fqcn,
+          apply: `${fn.fqcn};`,
+          type: 'function',
+          detail: fn.sourceFile,
+          boost: 4,
+        });
+      }
+      if (options.length === 0) return null;
       return {
-        from: tagMatch.from,
-        options: PHPDOC_TAG_COMPLETIONS,
-        validFor: /^@[a-zA-Z0-9_-]*$/,
+        from,
+        options: dedupeCompletions(options),
+        validFor: /^[a-zA-Z0-9_\\]*$/,
       };
     }
 
-    const docVarMatch = context.matchBefore(/\$[a-zA-Z0-9_]*/);
-    if (docVarMatch) {
-      const options: Completion[] = [{ label: '$this', type: 'keyword', detail: 'identity', boost: 1 }];
-      const targetFn = findDocblockTargetScope(state.doc, symbols, currentLine);
-      if (targetFn) {
-        for (const v of targetFn.variables) {
-          options.push({ label: v, type: 'variable', detail: 'param', boost: 3 });
+    const useConstMatch = context.matchBefore(/\buse\s+const\s+([a-zA-Z0-9_\\]*)/);
+    if (useConstMatch && enclosingClass === null) {
+      const prefixMatch = /^\buse\s+const\s+/.exec(useConstMatch.text);
+      const from = useConstMatch.from + (prefixMatch ? prefixMatch[0].length : 0);
+      const options: Completion[] = [];
+      for (const c of allConstants.values()) {
+        options.push({
+          label: c.fqcn,
+          apply: `${c.fqcn};`,
+          type: 'constant',
+          detail: c.sourceFile,
+          boost: 4,
+        });
+      }
+      if (options.length === 0) return null;
+      return {
+        from,
+        options: dedupeCompletions(options),
+        validFor: /^[a-zA-Z0-9_\\]*$/,
+      };
+    }
+
+    const useImportMatch = context.matchBefore(/\buse\s+([a-zA-Z0-9_\\]*)/);
+    if (useImportMatch && enclosingClass === null) {
+      const spaceIdx = useImportMatch.text.search(/\s+/);
+      const from = useImportMatch.from + spaceIdx + useImportMatch.text.slice(spaceIdx).match(/^\s+/)![0].length;
+      const options: Completion[] = [
+        { label: 'TypePHP\\TypePHP', apply: 'TypePHP\\TypePHP;', type: 'class', detail: 'Core API', boost: 3 },
+        { label: 'TypePHP\\Exception\\TypeError', apply: 'TypePHP\\Exception\\TypeError;', type: 'class', detail: 'Exception', boost: 2 },
+      ];
+      for (const cls of allClasses.values()) {
+        if (cls.fqcn) {
+          options.push({
+            label: cls.fqcn,
+            apply: `${cls.fqcn};`,
+            type: cls.kind === 'interface' ? 'interface' : 'class',
+            detail: cls.sourceFile,
+            boost: 4,
+          });
         }
       }
-      for (const v of visible.variables) {
-        options.push({ label: v, type: 'variable', detail: 'local', boost: 2 });
-      }
       return {
-        from: docVarMatch.from,
+        from,
         options: dedupeCompletions(options),
+        validFor: /^[a-zA-Z0-9_\\]*$/,
+      };
+    }
+
+    const staticMatch = context.matchBefore(/([a-zA-Z_\\][a-zA-Z0-9_\\]*)::([a-zA-Z0-9_$]*)/);
+    if (staticMatch) {
+      const sepIdx = staticMatch.text.lastIndexOf('::');
+      const rawTarget = staticMatch.text.slice(0, sepIdx);
+      const targetName = rawTarget.split('\\').pop() || rawTarget;
+      const from = staticMatch.from + sepIdx + 2;
+
+      if (targetName === 'TypePHP') {
+        return { from, options: TYPEPHP_FACADE_COMPLETIONS, validFor: /^[a-zA-Z0-9_$]*$/ };
+      }
+      if (targetName === 'PDO') {
+        return { from, options: PDO_STATIC_COMPLETIONS, validFor: /^[a-zA-Z0-9_$]*$/ };
+      }
+
+      const cls =
+        targetName === 'self' || targetName === 'static'
+          ? enclosingClass
+          : allClasses.get(targetName) || null;
+
+      if (cls) {
+        const members = collectClassHierarchyMembers(cls, allClasses);
+        const options: Completion[] = [{ label: 'class', type: 'constant', detail: 'class-string' }];
+        for (const c of members.constants) options.push({ label: c.name, type: 'constant', detail: c.owner, boost: 3 });
+        for (const c of members.cases) options.push({ label: c.name, type: 'enum', detail: `${c.owner} case`, boost: 3 });
+        for (const m of members.staticMethods) options.push(methodCompletion(m.name, `${m.owner}::`, false, 3));
+        for (const p of members.staticProperties) options.push({ label: `$${p.name}`, type: 'property', detail: p.owner, boost: 2 });
+        return { from, options: dedupeCompletions(options), validFor: /^[a-zA-Z0-9_$]*$/ };
+      }
+
+      return {
+        from,
+        options: [{ label: 'class', type: 'constant', detail: 'class-string' }],
+        validFor: /^[a-zA-Z0-9_$]*$/,
+      };
+    }
+
+    const objMatch = context.matchBefore(/(\$[a-zA-Z_][a-zA-Z0-9_]*)\??->([a-zA-Z0-9_]*)/);
+    if (objMatch) {
+      const arrowIdx = objMatch.text.lastIndexOf('->');
+      const varName = objMatch.text.slice(0, arrowIdx).replace(/\?$/, '');
+      const from = objMatch.from + arrowIdx + 2;
+
+      const targetClassName = varName === '$this'
+        ? enclosingClass?.name || null
+        : visible.varTypes.get(varName) || null;
+
+      if (targetClassName === 'PDO') {
+        return { from, options: PDO_INSTANCE_COMPLETIONS, validFor: /^[a-zA-Z0-9_]*$/ };
+      }
+      if (targetClassName === 'Generator') {
+        return { from, options: GENERATOR_INSTANCE_COMPLETIONS, validFor: /^[a-zA-Z0-9_]*$/ };
+      }
+
+      const targetClass = targetClassName ? allClasses.get(targetClassName) || null : null;
+      const options: Completion[] = [];
+
+      if (targetClass) {
+        const members = collectClassHierarchyMembers(targetClass, allClasses);
+        for (const p of members.properties) {
+          options.push({ label: p.name, type: 'property', detail: p.owner, boost: 3 });
+        }
+        for (const m of members.methods) {
+          options.push(methodCompletion(m.name, `${m.owner}->`, false, 3));
+        }
+        if (targetClass.kind === 'enum') {
+          options.push({ label: 'name', type: 'property', detail: 'string', boost: 2 });
+          options.push({ label: 'value', type: 'property', detail: 'int|string', boost: 2 });
+        }
+      } else {
+        for (const cls of allClasses.values()) {
+          for (const p of cls.properties) {
+            options.push({ label: p, type: 'property', detail: cls.name, boost: 1 });
+          }
+          for (const m of cls.methods) {
+            options.push(methodCompletion(m, `${cls.name}->`, false, 1));
+          }
+        }
+      }
+
+      if (options.length === 0) return null;
+      return {
+        from,
+        options: dedupeCompletions(options),
+        validFor: /^[a-zA-Z0-9_]*$/,
+      };
+    }
+
+    const varMatch = context.matchBefore(/\$[a-zA-Z0-9_]*/);
+    if (varMatch) {
+      const options: Completion[] = [];
+      if (enclosingClass && activeScope.kind !== 'global') {
+        options.push({ label: '$this', type: 'keyword', detail: enclosingClass.name, boost: 3 });
+      }
+      for (const v of visible.variables) {
+        if (v === varMatch.text && (visible.varCounts.get(v) || 0) <= 1) {
+          continue;
+        }
+        const inferred = visible.varTypes.get(v);
+        options.push({ label: v, type: 'variable', detail: inferred || 'local', boost: 2 });
+      }
+      if (options.length === 0) return null;
+      return {
+        from: varMatch.from,
+        options,
         validFor: /^\$[a-zA-Z0-9_]*$/,
       };
     }
 
-    const typeMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_-]*/);
-    if (typeMatch && (explicit || typeMatch.text.length >= 2)) {
+    const wordMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_]*/);
+    if (wordMatch && (explicit || wordMatch.text.length >= 2)) {
       const options: Completion[] = [];
 
-      for (const t of symbols.templates) {
-        options.push({ label: t, type: 'type', detail: 'template', boost: 4 });
-      }
-      for (const alias of symbols.typeAliases) {
-        options.push({ label: alias, type: 'type', detail: 'type alias', boost: 4 });
-      }
-      for (const cls of symbols.classes.values()) {
-        options.push({ label: cls.name, type: cls.kind === 'interface' ? 'interface' : 'class', detail: cls.kind, boost: 3 });
+      for (const cls of allClasses.values()) {
+        const detail = cls.sourceFile === activeFileName ? cls.kind : cls.sourceFile;
+        options.push({
+          label: cls.name,
+          type: cls.kind === 'interface' ? 'interface' : 'class',
+          detail,
+          boost: 3,
+        });
       }
 
-      options.push(...PHPDOC_TYPE_COMPLETIONS, ...BUILTIN_CLASSES);
+      for (const fn of allFunctions.values()) {
+        const detail = fn.sourceFile === activeFileName ? 'in file' : fn.sourceFile;
+        options.push(fnCompletion(fn.name, detail, false, 3));
+      }
+
+      for (const c of allConstants.values()) {
+        const detail = c.sourceFile === activeFileName ? 'const' : c.sourceFile;
+        options.push({
+          label: c.name,
+          type: 'constant',
+          detail,
+          boost: 3,
+        });
+      }
+
+      options.push(...BUILTIN_CLASSES, ...BUILTIN_FUNCTIONS, ...PHP_KEYWORDS);
 
       return {
-        from: typeMatch.from,
+        from: wordMatch.from,
         options: dedupeCompletions(options),
-        validFor: /^[a-zA-Z0-9_-]*$/,
+        validFor: /^[a-zA-Z0-9_]*$/,
       };
     }
 
     return null;
   }
 
-  const staticMatch = context.matchBefore(/([a-zA-Z_\\][a-zA-Z0-9_\\]*)::([a-zA-Z0-9_$]*)/);
-  if (staticMatch) {
-    const sepIdx = staticMatch.text.lastIndexOf('::');
-    const rawTarget = staticMatch.text.slice(0, sepIdx);
-    const targetName = rawTarget.split('\\').pop() || rawTarget;
-    const from = staticMatch.from + sepIdx + 2;
-
-    if (targetName === 'TypePHP') {
-      return { from, options: TYPEPHP_FACADE_COMPLETIONS, validFor: /^[a-zA-Z0-9_$]*$/ };
-    }
-    if (targetName === 'PDO') {
-      return { from, options: PDO_STATIC_COMPLETIONS, validFor: /^[a-zA-Z0-9_$]*$/ };
-    }
-
-    const cls =
-      targetName === 'self' || targetName === 'static'
-        ? enclosingClass
-        : symbols.classes.get(targetName) || null;
-
-    if (cls) {
-      const options: Completion[] = [{ label: 'class', type: 'constant', detail: 'class-string' }];
-      for (const c of cls.constants) options.push({ label: c, type: 'constant', detail: cls.name, boost: 3 });
-      for (const c of cls.cases) options.push({ label: c, type: 'enum', detail: `${cls.name} case`, boost: 3 });
-      for (const m of cls.staticMethods) options.push(methodCompletion(m, `${cls.name}::`, false, 3));
-      for (const p of cls.staticProperties) options.push({ label: `$${p}`, type: 'property', detail: cls.name, boost: 2 });
-      return { from, options, validFor: /^[a-zA-Z0-9_$]*$/ };
-    }
-
-    return {
-      from,
-      options: [{ label: 'class', type: 'constant', detail: 'class-string' }],
-      validFor: /^[a-zA-Z0-9_$]*$/,
-    };
-  }
-
-  const objMatch = context.matchBefore(/(\$[a-zA-Z_][a-zA-Z0-9_]*)\??->([a-zA-Z0-9_]*)/);
-  if (objMatch) {
-    const arrowIdx = objMatch.text.lastIndexOf('->');
-    const varName = objMatch.text.slice(0, arrowIdx).replace(/\?$/, '');
-    const from = objMatch.from + arrowIdx + 2;
-
-    const targetClassName = varName === '$this'
-      ? enclosingClass?.name || null
-      : visible.varTypes.get(varName) || null;
-
-    if (targetClassName === 'PDO') {
-      return { from, options: PDO_INSTANCE_COMPLETIONS, validFor: /^[a-zA-Z0-9_]*$/ };
-    }
-    if (targetClassName === 'Generator') {
-      return { from, options: GENERATOR_INSTANCE_COMPLETIONS, validFor: /^[a-zA-Z0-9_]*$/ };
-    }
-
-    const targetClass = targetClassName ? symbols.classes.get(targetClassName) || null : null;
-    const options: Completion[] = [];
-
-    if (targetClass) {
-      for (const p of targetClass.properties) {
-        options.push({ label: p, type: 'property', detail: targetClass.name, boost: 3 });
-      }
-      for (const m of targetClass.methods) {
-        options.push(methodCompletion(m, `${targetClass.name}->`, false, 3));
-      }
-      if (targetClass.kind === 'enum') {
-        options.push({ label: 'name', type: 'property', detail: 'string', boost: 2 });
-        options.push({ label: 'value', type: 'property', detail: 'int|string', boost: 2 });
-      }
-    } else {
-      for (const cls of symbols.classes.values()) {
-        for (const p of cls.properties) {
-          options.push({ label: p, type: 'property', detail: cls.name, boost: 1 });
-        }
-        for (const m of cls.methods) {
-          options.push(methodCompletion(m, `${cls.name}->`, false, 1));
-        }
-      }
-    }
-
-    if (options.length === 0) return null;
-    return {
-      from,
-      options: dedupeCompletions(options),
-      validFor: /^[a-zA-Z0-9_]*$/,
-    };
-  }
-
-  const varMatch = context.matchBefore(/\$[a-zA-Z0-9_]*/);
-  if (varMatch) {
-    const options: Completion[] = [];
-    if (enclosingClass && activeScope.kind !== 'global') {
-      options.push({ label: '$this', type: 'keyword', detail: enclosingClass.name, boost: 3 });
-    }
-    for (const v of visible.variables) {
-      if (v === varMatch.text && (visible.varCounts.get(v) || 0) <= 1) {
-        continue;
-      }
-      const inferred = visible.varTypes.get(v);
-      options.push({ label: v, type: 'variable', detail: inferred || 'local', boost: 2 });
-    }
-    if (options.length === 0) return null;
-    return {
-      from: varMatch.from,
-      options,
-      validFor: /^\$[a-zA-Z0-9_]*$/,
-    };
-  }
-
-  const wordMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_]*/);
-  if (wordMatch && (explicit || wordMatch.text.length >= 2)) {
-    const options: Completion[] = [];
-
-    for (const cls of symbols.classes.values()) {
-      options.push({
-        label: cls.name,
-        type: cls.kind === 'interface' ? 'interface' : 'class',
-        detail: cls.kind,
-        boost: 3,
-      });
-    }
-
-    for (const fn of symbols.functions) {
-      options.push(fnCompletion(fn, 'in file', false, 3));
-    }
-
-    options.push(...BUILTIN_CLASSES, ...BUILTIN_FUNCTIONS, ...PHP_KEYWORDS);
-
-    return {
-      from: wordMatch.from,
-      options: dedupeCompletions(options),
-      validFor: /^[a-zA-Z0-9_]*$/,
-    };
-  }
-
-  return null;
+  return autocompletion({
+    override: [phpdocCompletionSource],
+    activateOnTyping: true,
+    maxRenderedOptions: 25,
+    icons: true,
+  });
 }
 
-export const phpdocAutocomplete = autocompletion({
-  override: [phpdocCompletionSource],
-  activateOnTyping: true,
-  maxRenderedOptions: 25,
-  icons: true,
-});
+export const phpdocAutocomplete = createPhpdocAutocomplete();

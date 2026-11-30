@@ -1,32 +1,83 @@
 <template>
   <div class="playground-root" :style="{ '--playground-font-size': `${fontSize}px` }">
-    <PlaygroundToolbar :presets="presets" :selected-preset-id="selectedPresetId" :snippet-title="snippetTitle"
-      :view-mode="viewMode" :font-size="fontSize" :is-ready="isReady" :is-running="isRunning" :init-error="initError"
-      :worker-status="workerStatus" :config="config" :has-custom-config="hasCustomConfig" :copied-code="copiedCode"
-      :copied-link="copiedLink" :is-sharing="isSharing" @select-preset="onSelectPreset"
-      @update:snippet-title="onTitleUpdate" @run="runCode" @update:view-mode="viewMode = $event"
-      @adjust-font-size="adjustFontSize" @copy-code="copyEditorCode" @format="formatCode" @share="shareSnippet"
-      @update:config="config = $event" @reset-config="resetConfig" />
+    <PlaygroundToolbar
+      :presets="presets"
+      :selected-preset-id="selectedPresetId"
+      :snippet-title="snippetTitle"
+      :view-mode="viewMode"
+      :font-size="fontSize"
+      :is-ready="isReady"
+      :is-running="isRunning"
+      :init-error="initError"
+      :worker-status="workerStatus"
+      :config="config"
+      :has-custom-config="hasCustomConfig"
+      :copied-code="copiedCode"
+      :copied-link="copiedLink"
+      :is-sharing="isSharing"
+      @select-preset="onSelectPreset"
+      @update:snippet-title="onTitleUpdate"
+      @run="runCode"
+      @update:view-mode="viewMode = $event"
+      @adjust-font-size="adjustFontSize"
+      @copy-code="copyEditorCode"
+      @format="formatCode"
+      @share="shareSnippet"
+      @update:config="config = $event"
+      @reset-config="resetConfig"
+    />
 
     <main :class="['playground-workspace', `layout-${effectivePosition}`]">
       <div class="editor-pane">
         <PlaygroundLoadingOverlay :is-ready="isReady" :init-error="initError" :status="workerStatus" />
 
-        <PlaygroundEditor ref="editorRef" :model-value="viewMode === 'source' ? code : transformedCode"
-          :read-only="viewMode === 'xray'" :font-size="fontSize" @update:model-value="onCodeUpdate" @run="runCode" />
+        <PlaygroundFileTabs
+          ref="fileTabsRef"
+          :file-names="fileNames"
+          :active-file="activeFile"
+          @select="onSelectFile"
+          @add="onAddFile"
+          @delete="onDeleteFile"
+          @rename="onRenameFile"
+        />
+
+        <div class="editor-surface">
+          <PlaygroundEditor
+            ref="editorRef"
+            :model-value="viewMode === 'source' ? activeCode : transformedCode"
+            :read-only="viewMode === 'xray'"
+            :font-size="fontSize"
+            :project-files="files"
+            :active-file="activeFile"
+            @update:model-value="onCodeUpdate"
+            @run="runCode"
+          />
+        </div>
       </div>
 
-      <PlaygroundOutput ref="outputDrawerRef" :position="effectivePosition" :stdout="stdout" :stderr="stderr"
-        :exit-code="exitCode" :duration="duration" :status-message="workerStatus" :is-running="isRunning"
-        :report="report" :is-report-mode-active="config.onViolation === 'report'" :report-view-mode="reportViewMode"
-        @clear="clearConsole" @clear-report="clearReport" @update:report-view-mode="onReportViewModeUpdate"
-        @toggle-position="toggleLayoutPosition" />
+      <PlaygroundOutput
+        ref="outputDrawerRef"
+        :position="effectivePosition"
+        :stdout="stdout"
+        :stderr="stderr"
+        :exit-code="exitCode"
+        :duration="duration"
+        :status-message="workerStatus"
+        :is-running="isRunning"
+        :report="report"
+        :is-report-mode-active="config.onViolation === 'report'"
+        :report-view-mode="reportViewMode"
+        @clear="clearConsole"
+        @clear-report="clearReport"
+        @update:report-view-mode="onReportViewModeUpdate"
+        @toggle-position="toggleLayoutPosition"
+      />
     </main>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useData } from 'vitepress';
 import LZString from 'lz-string';
 import {
@@ -38,6 +89,7 @@ import {
   type AuditReportDocument,
 } from '../presets';
 import PlaygroundToolbar from './PlaygroundToolbar.vue';
+import PlaygroundFileTabs from './PlaygroundFileTabs.vue';
 import PlaygroundLoadingOverlay from './PlaygroundLoadingOverlay.vue';
 import PlaygroundEditor from './PlaygroundEditor.vue';
 import PlaygroundOutput from './PlaygroundOutput.vue';
@@ -53,6 +105,8 @@ const SUPABASE_ANON_KEY =
 const SUPABASE_ENDPOINT = `${cleanBaseUrl}/rest/v1/snippets`;
 
 const DRAFT_CODE_KEY = 'typephp_playground_draft_code';
+const DRAFT_FILES_KEY = 'typephp_playground_draft_files';
+const DRAFT_ACTIVE_FILE_KEY = 'typephp_playground_draft_active_file';
 const DRAFT_TITLE_KEY = 'typephp_playground_draft_title';
 const DRAFT_PRESET_KEY = 'typephp_playground_draft_preset';
 const DRAFT_REPORT_VIEW_KEY = 'typephp_playground_report_view_mode';
@@ -60,7 +114,23 @@ const DRAFT_REPORT_VIEW_KEY = 'typephp_playground_report_view_mode';
 const presets = PLAYGROUND_PRESETS;
 const selectedPresetId = ref<string>(presets[0]?.id ?? '');
 const snippetTitle = ref<string>(presets[0]?.name ?? 'Runtime Reified Generics');
-const code = ref<string>(presets[0]?.code ?? '<?php\n');
+const files = ref<Record<string, string>>(
+  presets[0]?.files
+    ? { ...presets[0].files }
+    : { 'index.php': presets[0]?.code ?? '<?php\n' }
+);
+const activeFile = ref<string>('index.php');
+
+const fileNames = computed<string[]>(() => {
+  const keys = Object.keys(files.value);
+  return keys.sort((a, b) => {
+    if (a === 'index.php') return -1;
+    if (b === 'index.php') return 1;
+    return 0;
+  });
+});
+
+const activeCode = computed<string>(() => files.value[activeFile.value] ?? '');
 
 const viewMode = ref<'source' | 'xray'>('source');
 const reportViewMode = ref<'cards' | 'json'>('cards');
@@ -69,6 +139,7 @@ const windowWidth = ref<number>(typeof window !== 'undefined' ? window.innerWidt
 
 const outputDrawerRef = ref<InstanceType<typeof PlaygroundOutput> | null>(null);
 const editorRef = ref<InstanceType<typeof PlaygroundEditor> | null>(null);
+const fileTabsRef = ref<InstanceType<typeof PlaygroundFileTabs> | null>(null);
 
 const fontSize = ref<number>(13.5);
 
@@ -126,6 +197,22 @@ const effectivePosition = computed<'bottom' | 'side'>(() => {
   return windowWidth.value < 960 ? 'bottom' : layoutPosition.value;
 });
 
+function sanitizeFileMap(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const result: Record<string, string> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof key === 'string' && typeof val === 'string' && key.trim()) {
+      result[key.trim()] = val;
+    }
+  }
+  if (Object.keys(result).length === 0) return null;
+  if (!result['index.php']) {
+    const firstKey = Object.keys(result)[0];
+    result['index.php'] = result[firstKey];
+  }
+  return result;
+}
+
 function handleWindowResize() {
   windowWidth.value = window.innerWidth;
 }
@@ -141,10 +228,12 @@ function persistDraft() {
   if (saveDraftTimer) clearTimeout(saveDraftTimer);
   saveDraftTimer = setTimeout(() => {
     try {
-      localStorage.setItem(DRAFT_CODE_KEY, code.value);
+      localStorage.setItem(DRAFT_FILES_KEY, JSON.stringify(files.value));
+      localStorage.setItem(DRAFT_ACTIVE_FILE_KEY, activeFile.value);
+      localStorage.setItem(DRAFT_CODE_KEY, files.value['index.php'] ?? '');
       localStorage.setItem(DRAFT_TITLE_KEY, snippetTitle.value);
       localStorage.setItem(DRAFT_PRESET_KEY, selectedPresetId.value);
-    } catch { }
+    } catch {}
   }, 350);
 }
 
@@ -152,10 +241,9 @@ function onReportViewModeUpdate(mode: 'cards' | 'json') {
   reportViewMode.value = mode;
   try {
     localStorage.setItem(DRAFT_REPORT_VIEW_KEY, mode);
-  } catch { }
+  } catch {}
 }
 
-// Delta Encoding: extracts ONLY non-default settings
 function getConfigDelta(cfg: PlaygroundConfig): Partial<PlaygroundConfig> | undefined {
   const delta: any = {};
   let hasDiff = false;
@@ -195,14 +283,21 @@ function applyConfigDelta(delta?: Partial<PlaygroundConfig>): PlaygroundConfig {
     };
   }
 
+  const cleanDelta: any = { ...delta };
+  delete cleanDelta.__files;
+
   return {
     ...DEFAULT_PLAYGROUND_CONFIG,
-    ...delta,
+    ...cleanDelta,
     inlineVars: {
       ...DEFAULT_INLINE_VARS_CONFIG,
-      ...(delta.inlineVars || {}),
+      ...(cleanDelta.inlineVars || {}),
     },
   };
+}
+
+function isMultiFile(): boolean {
+  return Object.keys(files.value).length > 1;
 }
 
 onMounted(async () => {
@@ -213,7 +308,6 @@ onMounted(async () => {
   window.addEventListener('resize', handleWindowResize);
   window.addEventListener('keydown', handleGlobalKeyDown);
 
-  // 1. Restore local preferences
   try {
     const savedSize = localStorage.getItem('typephp_playground_fontsize');
     if (savedSize) {
@@ -228,14 +322,7 @@ onMounted(async () => {
     if (savedConfig) {
       const parsed = JSON.parse(savedConfig);
       if (parsed && typeof parsed === 'object') {
-        config.value = {
-          ...DEFAULT_PLAYGROUND_CONFIG,
-          ...parsed,
-          inlineVars: {
-            ...DEFAULT_INLINE_VARS_CONFIG,
-            ...(parsed.inlineVars || {})
-          }
-        };
+        config.value = applyConfigDelta(parsed);
       }
     }
 
@@ -243,7 +330,7 @@ onMounted(async () => {
     if (savedReportView === 'cards' || savedReportView === 'json') {
       reportViewMode.value = savedReportView;
     }
-  } catch { }
+  } catch {}
 
   let restoredFromHash = false;
   const hash = window.location.hash;
@@ -263,8 +350,18 @@ onMounted(async () => {
           const items = await res.json();
           if (Array.isArray(items) && items.length > 0) {
             const data = items[0];
-            if (typeof data.code === 'string') {
-              code.value = data.code;
+            const restoredFiles = sanitizeFileMap(data.config?.__files);
+            if (restoredFiles) {
+              files.value = restoredFiles;
+              activeFile.value = 'index.php';
+              restoredFromHash = true;
+            } else if (typeof data.code === 'string') {
+              files.value = { 'index.php': data.code };
+              activeFile.value = 'index.php';
+              restoredFromHash = true;
+            }
+
+            if (restoredFromHash) {
               if (data.title && typeof data.title === 'string') {
                 snippetTitle.value = data.title;
               }
@@ -273,28 +370,21 @@ onMounted(async () => {
               }
               config.value = applyConfigDelta(data.config);
               selectedPresetId.value = 'custom';
-              restoredFromHash = true;
             }
           }
-        } else {
-          console.error('[Supabase GET Error]', res.status, await res.text());
         }
       } catch (err) {
         console.error('[Playground] Failed to load snippet from Supabase:', err);
       }
     }
-  }
-
-  else if (hash.startsWith('#p=') || hash.startsWith('#preset=')) {
+  } else if (hash.startsWith('#p=') || hash.startsWith('#preset=')) {
     const presetId = decodeURIComponent(hash.startsWith('#p=') ? hash.substring(3) : hash.substring(8));
     const matched = presets.find((p) => p.id === presetId);
     if (matched) {
       onSelectPreset(matched.id);
       restoredFromHash = true;
     }
-  }
-
-  else if (hash.startsWith('#c=') || hash.startsWith('#code=')) {
+  } else if (hash.startsWith('#c=') || hash.startsWith('#code=')) {
     const isLegacy = hash.startsWith('#code=');
     const rawCompressed = hash.substring(isLegacy ? 6 : 3);
 
@@ -304,16 +394,18 @@ onMounted(async () => {
         try {
           const parsed = JSON.parse(decompressed);
 
-          if (parsed && typeof parsed === 'object' && typeof parsed.c === 'string') {
-            code.value = parsed.c;
+          if (parsed && typeof parsed === 'object' && (typeof parsed.c === 'string' || parsed.f)) {
+            const restoredFiles = sanitizeFileMap(parsed.f);
+            files.value = restoredFiles || { 'index.php': parsed.c };
+            activeFile.value = 'index.php';
             if (typeof parsed.t === 'string') snippetTitle.value = parsed.t;
             if (parsed.r === 'j') reportViewMode.value = 'json';
             config.value = applyConfigDelta(parsed.g);
             selectedPresetId.value = 'custom';
             restoredFromHash = true;
-          }
-          else if (parsed && typeof parsed === 'object' && typeof parsed.code === 'string') {
-            code.value = parsed.code;
+          } else if (parsed && typeof parsed === 'object' && typeof parsed.code === 'string') {
+            files.value = { 'index.php': parsed.code };
+            activeFile.value = 'index.php';
             if (typeof parsed.title === 'string' && parsed.title.trim()) {
               snippetTitle.value = parsed.title;
             }
@@ -321,24 +413,19 @@ onMounted(async () => {
               reportViewMode.value = parsed.reportViewMode;
             }
             if (parsed.config) {
-              config.value = {
-                ...DEFAULT_PLAYGROUND_CONFIG,
-                ...parsed.config,
-                inlineVars: {
-                  ...DEFAULT_INLINE_VARS_CONFIG,
-                  ...(parsed.config.inlineVars || {})
-                }
-              };
+              config.value = applyConfigDelta(parsed.config);
             }
             selectedPresetId.value = 'custom';
             restoredFromHash = true;
           } else {
-            code.value = decompressed;
+            files.value = { 'index.php': decompressed };
+            activeFile.value = 'index.php';
             selectedPresetId.value = 'custom';
             restoredFromHash = true;
           }
         } catch {
-          code.value = decompressed;
+          files.value = { 'index.php': decompressed };
+          activeFile.value = 'index.php';
           selectedPresetId.value = 'custom';
           restoredFromHash = true;
         }
@@ -350,13 +437,24 @@ onMounted(async () => {
 
   if (!restoredFromHash) {
     try {
-      const savedDraftCode = localStorage.getItem(DRAFT_CODE_KEY);
-      if (savedDraftCode && savedDraftCode.trim()) {
-        code.value = savedDraftCode;
+      const savedFilesRaw = localStorage.getItem(DRAFT_FILES_KEY);
+      const parsedDraftFiles = savedFilesRaw ? sanitizeFileMap(JSON.parse(savedFilesRaw)) : null;
+      if (parsedDraftFiles) {
+        files.value = parsedDraftFiles;
+        const savedActive = localStorage.getItem(DRAFT_ACTIVE_FILE_KEY);
+        activeFile.value = savedActive && parsedDraftFiles[savedActive] !== undefined ? savedActive : 'index.php';
         snippetTitle.value = localStorage.getItem(DRAFT_TITLE_KEY) || snippetTitle.value;
         selectedPresetId.value = localStorage.getItem(DRAFT_PRESET_KEY) || 'custom';
+      } else {
+        const savedDraftCode = localStorage.getItem(DRAFT_CODE_KEY);
+        if (savedDraftCode && savedDraftCode.trim()) {
+          files.value = { 'index.php': savedDraftCode };
+          activeFile.value = 'index.php';
+          snippetTitle.value = localStorage.getItem(DRAFT_TITLE_KEY) || snippetTitle.value;
+          selectedPresetId.value = localStorage.getItem(DRAFT_PRESET_KEY) || 'custom';
+        }
       }
-    } catch { }
+    } catch {}
   }
 
   try {
@@ -369,7 +467,6 @@ onMounted(async () => {
     activeWorker.onerror = (err) => {
       const errorEvent = err as ErrorEvent;
       const errorMsg = errorEvent.message || (err as any)?.error?.message || 'Worker thread failed to execute';
-      console.error('[Playground Worker Error]', errorMsg, errorEvent.filename, errorEvent.lineno);
       initError.value = true;
       workerStatus.value = `Worker Error: ${errorMsg}`;
       stderr.value = `Worker Error: ${errorMsg}\nLocation: ${errorEvent.filename || 'playground.worker.ts'}:${errorEvent.lineno || 0}\n\nCheck browser DevTools (F12) Console for details.`;
@@ -429,7 +526,7 @@ onMounted(async () => {
 watch(config, (newConf) => {
   try {
     localStorage.setItem('typephp_playground_config', JSON.stringify(newConf));
-  } catch { }
+  } catch {}
   triggerTransform();
 }, { deep: true });
 
@@ -445,7 +542,7 @@ function toggleLayoutPosition() {
   layoutPosition.value = newPos;
   try {
     localStorage.setItem('typephp_playground_dock', newPos);
-  } catch { }
+  } catch {}
 }
 
 function adjustFontSize(delta: number) {
@@ -453,19 +550,90 @@ function adjustFontSize(delta: number) {
   fontSize.value = newSize;
   try {
     localStorage.setItem('typephp_playground_fontsize', newSize.toString());
-  } catch { }
+  } catch {}
 }
 
 function formatCode() {
   (editorRef.value as any)?.autoIndent?.();
 }
 
+function onSelectFile(fileName: string) {
+  if (files.value[fileName] === undefined) return;
+  activeFile.value = fileName;
+  persistDraft();
+  triggerTransform();
+}
+
+function onAddFile() {
+  let idx = 2;
+  let candidate = `File${idx}.php`;
+  while (files.value[candidate] !== undefined) {
+    idx++;
+    candidate = `File${idx}.php`;
+  }
+
+  files.value = {
+    ...files.value,
+    [candidate]: `<?php\n\ndeclare(strict_types=1);\n\n`,
+  };
+  activeFile.value = candidate;
+  selectedPresetId.value = 'custom';
+  viewMode.value = 'source';
+  persistDraft();
+  triggerTransform();
+
+  nextTick(() => {
+    fileTabsRef.value?.startRename(candidate);
+  });
+}
+
+function onDeleteFile(fileName: string) {
+  if (fileName === 'index.php' || files.value[fileName] === undefined) return;
+  const updated = { ...files.value };
+  delete updated[fileName];
+  files.value = updated;
+  if (activeFile.value === fileName) {
+    activeFile.value = 'index.php';
+  }
+  selectedPresetId.value = 'custom';
+  persistDraft();
+  triggerTransform();
+}
+
+function onRenameFile(oldName: string, newName: string) {
+  if (oldName === 'index.php' || newName === 'index.php') return;
+  if (files.value[oldName] === undefined || files.value[newName] !== undefined) return;
+
+  const updated: Record<string, string> = {};
+  for (const [k, v] of Object.entries(files.value)) {
+    updated[k === oldName ? newName : k] = v;
+  }
+  files.value = updated;
+  if (activeFile.value === oldName) {
+    activeFile.value = newName;
+  }
+  selectedPresetId.value = 'custom';
+  persistDraft();
+  triggerTransform();
+}
+
 function onCodeUpdate(newCode: string) {
-  code.value = newCode;
+  files.value = {
+    ...files.value,
+    [activeFile.value]: newCode,
+  };
 
   const matched = presets.find((p) => p.id === selectedPresetId.value);
-  if (matched && matched.code !== newCode) {
-    selectedPresetId.value = 'custom';
+  if (matched) {
+    const expectedMap = matched.files ? matched.files : { 'index.php': matched.code };
+    const currentKeys = Object.keys(files.value);
+    const expectedKeys = Object.keys(expectedMap);
+    const isSame =
+      currentKeys.length === expectedKeys.length &&
+      expectedKeys.every((k) => files.value[k] === expectedMap[k]);
+    if (!isSame) {
+      selectedPresetId.value = 'custom';
+    }
   }
 
   persistDraft();
@@ -481,18 +649,12 @@ function onSelectPreset(presetId: string) {
   selectedPresetId.value = presetId;
   const matched = presets.find((p) => p.id === presetId);
   if (matched) {
-    code.value = matched.code;
+    files.value = matched.files
+      ? { ...matched.files }
+      : { 'index.php': matched.code };
+    activeFile.value = 'index.php';
     snippetTitle.value = matched.name;
-    if (matched.config) {
-      config.value = {
-        ...DEFAULT_PLAYGROUND_CONFIG,
-        ...matched.config,
-        inlineVars: {
-          ...DEFAULT_INLINE_VARS_CONFIG,
-          ...(matched.config.inlineVars || {})
-        }
-      };
-    }
+    config.value = applyConfigDelta(matched.config);
     viewMode.value = 'source';
 
     if (window.location.hash) {
@@ -509,19 +671,21 @@ function onSelectPreset(presetId: string) {
 
 function runCode() {
   const now = performance.now();
-  if (now - lastRunTimestamp < 250 || isRunning.value || !isReady.value) return; 
+  if (now - lastRunTimestamp < 250 || isRunning.value || !isReady.value) return;
   lastRunTimestamp = now;
 
   const activeWorker = worker;
   if (!activeWorker) return;
 
   isRunning.value = true;
-  
+
   outputDrawerRef.value?.expand();
 
   activeWorker.postMessage({
     action: 'RUN',
-    code: code.value,
+    code: files.value['index.php'] ?? '',
+    files: JSON.parse(JSON.stringify(files.value)),
+    activeFile: activeFile.value,
     config: JSON.parse(JSON.stringify(config.value))
   });
   triggerTransform();
@@ -532,7 +696,9 @@ function triggerTransform() {
   if (activeWorker && isReady.value) {
     activeWorker.postMessage({
       action: 'TRANSFORM',
-      code: code.value,
+      code: activeCode.value,
+      files: JSON.parse(JSON.stringify(files.value)),
+      activeFile: activeFile.value,
       config: JSON.parse(JSON.stringify(config.value))
     });
   }
@@ -551,7 +717,7 @@ function clearReport() {
 }
 
 function copyEditorCode() {
-  const textToCopy = viewMode.value === 'source' ? code.value : transformedCode.value;
+  const textToCopy = viewMode.value === 'source' ? activeCode.value : transformedCode.value;
   navigator.clipboard.writeText(textToCopy).then(() => {
     copiedCode.value = true;
     setTimeout(() => {
@@ -560,11 +726,14 @@ function copyEditorCode() {
   });
 }
 
-// Compact Offline Client Hash Fallback (#c=...)
 function generateClientHashUrl(): string {
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
 
-  const compactPayload: any = { c: code.value };
+  const compactPayload: any = { c: files.value['index.php'] ?? '' };
+  if (isMultiFile()) {
+    compactPayload.f = files.value;
+  }
+
   const trimmedTitle = snippetTitle.value?.trim();
   if (trimmedTitle && trimmedTitle !== 'Custom Snippet' && trimmedTitle !== 'Untitled Snippet') {
     compactPayload.t = trimmedTitle;
@@ -600,13 +769,24 @@ async function shareSnippet() {
 
     if (selectedPresetId.value && selectedPresetId.value !== 'custom') {
       const matched = presets.find((p) => p.id === selectedPresetId.value);
-      if (matched && matched.code.trim() === code.value.trim()) {
-        const configDelta = getConfigDelta(config.value);
-        if (!configDelta) {
+      if (matched) {
+        const expectedMap = matched.files ? matched.files : { 'index.php': matched.code };
+        const currentKeys = Object.keys(files.value);
+        const expectedKeys = Object.keys(expectedMap);
+        const matchesFiles =
+          currentKeys.length === expectedKeys.length &&
+          expectedKeys.every((k) => (files.value[k] || '').trim() === (expectedMap[k] || '').trim());
+
+        if (matchesFiles && !getConfigDelta(config.value)) {
           copyUrlToClipboard(`${baseUrl}#p=${encodeURIComponent(selectedPresetId.value)}`);
           return;
         }
       }
+    }
+
+    const configPayload: any = getConfigDelta(config.value) || {};
+    if (isMultiFile()) {
+      configPayload.__files = files.value;
     }
 
     try {
@@ -618,9 +798,9 @@ async function shareSnippet() {
           Prefer: 'return=representation',
         },
         body: JSON.stringify({
-          code: code.value,
+          code: files.value['index.php'] ?? '',
           title: snippetTitle.value || '',
-          config: getConfigDelta(config.value) || {},
+          config: configPayload,
           report_view_mode: reportViewMode.value,
         }),
       });
@@ -631,8 +811,6 @@ async function shareSnippet() {
           copyUrlToClipboard(`${baseUrl}#r=${data[0].id}`);
           return;
         }
-      } else {
-        console.error('[Supabase POST Error]', res.status, await res.text());
       }
     } catch (err) {
       console.error('[Playground] Supabase error, falling back to client hash:', err);
@@ -643,6 +821,7 @@ async function shareSnippet() {
     isSharing.value = false;
   }
 }
+
 onUnmounted(() => {
   if (typeof document !== 'undefined') {
     document.documentElement.classList.remove('playground-active');
@@ -690,9 +869,19 @@ onUnmounted(() => {
 }
 
 .editor-pane {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.editor-surface {
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
   position: relative;
   overflow: hidden;
 }

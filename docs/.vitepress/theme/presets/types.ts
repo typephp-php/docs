@@ -11,7 +11,7 @@ export interface InlineVarsConfig {
 
 export interface PlaygroundConfig {
   enabled: boolean;
-  eliminateStaticallyProvenChecks: boolean; 
+  eliminateStaticallyProvenChecks: boolean;
   onViolation: ViolationMode;
   redactValues: boolean;
   ignoreTraceDepth: number;
@@ -52,6 +52,7 @@ export interface PlaygroundPreset {
   badge: string;
   order: number;
   code: string;
+  files?: Record<string, string>;
   config?: Partial<PlaygroundConfig>;
 }
 
@@ -66,7 +67,7 @@ export const DEFAULT_INLINE_VARS_CONFIG: InlineVarsConfig = {
 
 export const DEFAULT_PLAYGROUND_CONFIG: PlaygroundConfig = {
   enabled: true,
-  eliminateStaticallyProvenChecks: true, 
+  eliminateStaticallyProvenChecks: true,
   onViolation: 'throw',
   redactValues: false,
   ignoreTraceDepth: 25,
