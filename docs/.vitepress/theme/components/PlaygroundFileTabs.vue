@@ -6,9 +6,24 @@
         :key="fileName"
         role="tab"
         :aria-selected="activeFile === fileName"
-        :class="['file-tab', { active: activeFile === fileName }]"
+        :draggable="fileName !== 'index.php' && editingFile !== fileName"
+        :class="[
+          'file-tab',
+          {
+            active: activeFile === fileName,
+            pinned: fileName === 'index.php',
+            dragging: draggedFile === fileName,
+            'drop-before': dropTarget === fileName && dropSide === 'before',
+            'drop-after': dropTarget === fileName && dropSide === 'after',
+          }
+        ]"
         @click="$emit('select', fileName)"
         @dblclick="startRename(fileName)"
+        @dragstart="onDragStart($event, fileName)"
+        @dragover="onDragOver($event, fileName)"
+        @dragleave="onDragLeave(fileName)"
+        @drop="onDrop($event, fileName)"
+        @dragend="resetDragState"
       >
         <span :class="['file-kind-dot', getFileKind(fileName)]"></span>
 
@@ -23,7 +38,7 @@
           @keydown.esc.prevent="cancelRename"
           @blur="commitRename"
         />
-        <span v-else class="file-tab-name" :title="fileName === 'index.php' ? 'Entry point' : 'Double-click to rename'">
+        <span v-else class="file-tab-name" :title="fileName === 'index.php' ? 'Entry point (pinned)' : 'Drag to reorder · Double-click to rename'">
           {{ fileName }}
         </span>
 
@@ -71,11 +86,16 @@ const emit = defineEmits<{
   (e: 'add'): void;
   (e: 'delete', fileName: string): void;
   (e: 'rename', oldName: string, newName: string): void;
+  (e: 'reorder', newOrder: string[]): void;
 }>();
 
 const editingFile = ref<string | null>(null);
 const renameDraft = ref<string>('');
 const renameInputRef = ref<HTMLInputElement[] | null>(null);
+
+const draggedFile = ref<string | null>(null);
+const dropTarget = ref<string | null>(null);
+const dropSide = ref<'before' | 'after' | null>(null);
 
 function isStubFile(name: string): boolean {
   return name.endsWith('.stub') || name.endsWith('.stub.php');
@@ -90,6 +110,73 @@ function getFileKind(name: string): string {
   if (isStubFile(name)) return 'stub';
   if (isVendorFile(name)) return 'vendor';
   return 'php';
+}
+
+function onDragStart(event: DragEvent, fileName: string) {
+  if (fileName === 'index.php' || editingFile.value === fileName) {
+    event.preventDefault();
+    return;
+  }
+  draggedFile.value = fileName;
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', fileName);
+  }
+}
+
+function onDragOver(event: DragEvent, targetFile: string) {
+  if (!draggedFile.value || draggedFile.value === targetFile) return;
+  event.preventDefault();
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move';
+  }
+
+  if (targetFile === 'index.php') {
+    dropTarget.value = 'index.php';
+    dropSide.value = 'after';
+    return;
+  }
+
+  const el = event.currentTarget as HTMLElement | null;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  const isLeftHalf = event.clientX < rect.left + rect.width / 2;
+  dropTarget.value = targetFile;
+  dropSide.value = isLeftHalf ? 'before' : 'after';
+}
+
+function onDragLeave(targetFile: string) {
+  if (dropTarget.value === targetFile) {
+    dropTarget.value = null;
+    dropSide.value = null;
+  }
+}
+
+function onDrop(event: DragEvent, targetFile: string) {
+  event.preventDefault();
+  const dragged = draggedFile.value;
+  const side = targetFile === 'index.php' ? 'after' : dropSide.value;
+  resetDragState();
+
+  if (!dragged || dragged === 'index.php' || dragged === targetFile || !side) {
+    return;
+  }
+
+  const without = props.fileNames.filter((n) => n !== dragged);
+  const targetIdx = without.indexOf(targetFile);
+  if (targetIdx === -1) return;
+
+  let insertIdx = side === 'before' ? targetIdx : targetIdx + 1;
+  if (insertIdx < 1) insertIdx = 1;
+  without.splice(insertIdx, 0, dragged);
+
+  emit('reorder', without);
+}
+
+function resetDragState() {
+  draggedFile.value = null;
+  dropTarget.value = null;
+  dropSide.value = null;
 }
 
 function startRename(fileName: string) {
@@ -161,6 +248,7 @@ defineExpose({ startRename });
 }
 
 .file-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -175,7 +263,15 @@ defineExpose({ startRename });
   user-select: none;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.file-tab:not(.pinned) {
+  cursor: grab;
+}
+
+.file-tab:not(.pinned):active {
+  cursor: grabbing;
 }
 
 .file-tab:hover {
@@ -188,6 +284,30 @@ defineExpose({ startRename });
   background: var(--vp-c-bg);
   font-weight: 600;
   box-shadow: inset 0 2px 0 var(--vp-c-brand-1);
+}
+
+.file-tab.dragging {
+  opacity: 0.45;
+}
+
+.file-tab.drop-before::before,
+.file-tab.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--vp-c-brand-1);
+  pointer-events: none;
+}
+
+.file-tab.drop-before::before {
+  left: -1px;
+}
+
+.file-tab.drop-after::after {
+  right: -1px;
 }
 
 .file-kind-dot {

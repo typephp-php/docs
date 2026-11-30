@@ -39,6 +39,7 @@
           @add="onAddFile"
           @delete="onDeleteFile"
           @rename="onRenameFile"
+          @reorder="onReorderFiles"
         />
 
         <div class="editor-surface">
@@ -199,7 +200,7 @@ const effectivePosition = computed<'bottom' | 'side'>(() => {
   return windowWidth.value < 960 ? 'bottom' : layoutPosition.value;
 });
 
-function sanitizeFileMap(raw: unknown): Record<string, string> | null {
+function sanitizeFileMap(raw: unknown, order?: unknown): Record<string, string> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const result: Record<string, string> = {};
   for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
@@ -207,12 +208,31 @@ function sanitizeFileMap(raw: unknown): Record<string, string> | null {
       result[key.trim()] = val;
     }
   }
-  if (Object.keys(result).length === 0) return null;
+  const keys = Object.keys(result);
+  if (keys.length === 0) return null;
   if (!result['index.php']) {
-    const firstKey = Object.keys(result)[0];
-    result['index.php'] = result[firstKey];
+    if (keys.length === 1) {
+      const onlyKey = keys[0];
+      result['index.php'] = result[onlyKey];
+      delete result[onlyKey];
+    } else {
+      result['index.php'] = `<?php\n\ndeclare(strict_types=1);\n`;
+    }
   }
-  return result;
+  const ordered: Record<string, string> = { 'index.php': result['index.php'] };
+  if (Array.isArray(order)) {
+    for (const item of order) {
+      if (typeof item === 'string' && item !== 'index.php' && result[item] !== undefined) {
+        ordered[item] = result[item];
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(result)) {
+    if (ordered[k] === undefined) {
+      ordered[k] = v;
+    }
+  }
+  return ordered;
 }
 
 function handleWindowResize() {
@@ -287,6 +307,7 @@ function applyConfigDelta(delta?: Partial<PlaygroundConfig>): PlaygroundConfig {
 
   const cleanDelta: any = { ...delta };
   delete cleanDelta.__files;
+  delete cleanDelta.__fileOrder;
 
   return {
     ...DEFAULT_PLAYGROUND_CONFIG,
@@ -352,7 +373,7 @@ onMounted(async () => {
           const items = await res.json();
           if (Array.isArray(items) && items.length > 0) {
             const data = items[0];
-            const restoredFiles = sanitizeFileMap(data.config?.__files);
+            const restoredFiles = sanitizeFileMap(data.config?.__files, data.config?.__fileOrder);
             if (restoredFiles) {
               files.value = restoredFiles;
               activeFile.value = 'index.php';
@@ -634,6 +655,25 @@ function onRenameFile(oldName: string, newName: string) {
   triggerTransform();
 }
 
+function onReorderFiles(newOrder: string[]) {
+  const ordered: Record<string, string> = {};
+  if (files.value['index.php'] !== undefined) {
+    ordered['index.php'] = files.value['index.php'];
+  }
+  for (const name of newOrder) {
+    if (name !== 'index.php' && files.value[name] !== undefined) {
+      ordered[name] = files.value[name];
+    }
+  }
+  for (const [k, v] of Object.entries(files.value)) {
+    if (ordered[k] === undefined) {
+      ordered[k] = v;
+    }
+  }
+  files.value = ordered;
+  persistDraft();
+}
+
 function onCodeUpdate(newCode: string) {
   files.value = {
     ...files.value,
@@ -804,6 +844,7 @@ async function shareSnippet() {
     const configPayload: any = getConfigDelta(config.value) || {};
     if (isMultiFile()) {
       configPayload.__files = files.value;
+      configPayload.__fileOrder = fileNames.value;
     }
 
     try {
