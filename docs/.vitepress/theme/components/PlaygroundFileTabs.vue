@@ -1,0 +1,300 @@
+<template>
+  <div class="file-tabs-bar" role="tablist" aria-label="Workspace files">
+    <div class="file-tabs-scroll">
+      <div
+        v-for="fileName in fileNames"
+        :key="fileName"
+        role="tab"
+        :aria-selected="activeFile === fileName"
+        :class="['file-tab', { active: activeFile === fileName }]"
+        @click="$emit('select', fileName)"
+        @dblclick="startRename(fileName)"
+      >
+        <span :class="['file-kind-dot', getFileKind(fileName)]"></span>
+
+        <input
+          v-if="editingFile === fileName"
+          ref="renameInputRef"
+          v-model="renameDraft"
+          type="text"
+          class="file-rename-input"
+          @click.stop
+          @keydown.enter.prevent="commitRename"
+          @keydown.esc.prevent="cancelRename"
+          @blur="commitRename"
+        />
+        <span v-else class="file-tab-name" :title="fileName === 'index.php' ? 'Entry point' : 'Double-click to rename'">
+          {{ fileName }}
+        </span>
+
+        <span v-if="isStubFile(fileName)" class="file-tag stub">stub</span>
+        <span v-else-if="isVendorFile(fileName)" class="file-tag vendor">vendor</span>
+
+        <button
+          v-if="fileName !== 'index.php' && editingFile !== fileName"
+          type="button"
+          class="file-close-btn"
+          title="Delete file"
+          aria-label="Delete file"
+          @click.stop="$emit('delete', fileName)"
+        >
+          &times;
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="add-file-btn"
+        title="Add new PHP or .stub file"
+        @click="$emit('add')"
+      >
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+          <line x1="12" y1="5" x2="12" y2="19" />
+          <line x1="5" y1="12" x2="19" y2="12" />
+        </svg>
+        <span class="add-file-label">New File</span>
+      </button>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, nextTick } from 'vue';
+
+const props = defineProps<{
+  fileNames: string[];
+  activeFile: string;
+}>();
+
+const emit = defineEmits<{
+  (e: 'select', fileName: string): void;
+  (e: 'add'): void;
+  (e: 'delete', fileName: string): void;
+  (e: 'rename', oldName: string, newName: string): void;
+}>();
+
+const editingFile = ref<string | null>(null);
+const renameDraft = ref<string>('');
+const renameInputRef = ref<HTMLInputElement[] | null>(null);
+
+function isStubFile(name: string): boolean {
+  return name.endsWith('.stub') || name.endsWith('.stub.php');
+}
+
+function isVendorFile(name: string): boolean {
+  return name.startsWith('vendor/');
+}
+
+function getFileKind(name: string): string {
+  if (name === 'index.php') return 'entry';
+  if (isStubFile(name)) return 'stub';
+  if (isVendorFile(name)) return 'vendor';
+  return 'php';
+}
+
+function startRename(fileName: string) {
+  if (fileName === 'index.php') return;
+  editingFile.value = fileName;
+  renameDraft.value = fileName;
+  nextTick(() => {
+    const input = renameInputRef.value?.[0];
+    if (input) {
+      input.focus();
+      const dotIdx = fileName.lastIndexOf('.');
+      input.setSelectionRange(0, dotIdx > 0 ? dotIdx : fileName.length);
+    }
+  });
+}
+
+function commitRename() {
+  const oldName = editingFile.value;
+  if (!oldName) return;
+  editingFile.value = null;
+
+  let next = renameDraft.value
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/\.\.\//g, '')
+    .replace(/\/+/g, '/');
+
+  if (!next || next === oldName || next === 'index.php') return;
+  if (!next.endsWith('.php') && !next.endsWith('.stub')) {
+    next += '.php';
+  }
+  if (props.fileNames.includes(next)) return;
+
+  emit('rename', oldName, next);
+}
+
+function cancelRename() {
+  editingFile.value = null;
+}
+
+defineExpose({ startRename });
+</script>
+
+<style scoped>
+.file-tabs-bar {
+  display: flex;
+  align-items: stretch;
+  height: 33px;
+  min-height: 33px;
+  background: var(--vp-c-bg-alt);
+  border-bottom: 1px solid var(--vp-c-divider);
+  padding: 0 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.file-tabs-scroll {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  width: 100%;
+}
+
+.file-tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--vp-c-text-2);
+  background: transparent;
+  border-right: 1px solid var(--vp-c-divider);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.file-tab:hover {
+  color: var(--vp-c-text-1);
+  background: var(--vp-c-bg-soft);
+}
+
+.file-tab.active {
+  color: var(--vp-c-text-1);
+  background: var(--vp-c-bg);
+  font-weight: 600;
+  box-shadow: inset 0 2px 0 var(--vp-c-brand-1);
+}
+
+.file-kind-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.file-kind-dot.entry {
+  background: var(--vp-c-brand-1);
+}
+
+.file-kind-dot.php {
+  background: #818cf8;
+}
+
+.file-kind-dot.stub {
+  background: #a855f7;
+}
+
+.file-kind-dot.vendor {
+  background: #64748b;
+}
+
+.file-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.file-tag.stub {
+  background: rgba(168, 85, 247, 0.15);
+  color: #a855f7;
+}
+
+.file-tag.vendor {
+  background: rgba(100, 116, 139, 0.18);
+  color: var(--vp-c-text-3);
+}
+
+.file-rename-input {
+  width: 130px;
+  padding: 1px 5px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  color: var(--vp-c-text-1);
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-brand-1);
+  border-radius: 4px;
+  outline: none;
+}
+
+.file-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 2px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vp-c-text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.file-close-btn:hover {
+  background: var(--vp-c-bg-mute);
+  color: #ef4444;
+}
+
+.add-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 4px 6px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.add-file-btn:hover {
+  color: var(--vp-c-brand-1);
+  border-color: var(--vp-c-brand-1);
+}
+
+@media (max-width: 640px) {
+  .add-file-label {
+    display: none;
+  }
+
+  .add-file-btn {
+    padding: 0 6px;
+  }
+}
+</style>

@@ -26,6 +26,11 @@ use TypePHP\\Internal\\Io\\StreamWrapper;
 
 function sanitizePath(string $path): string {
     $normalized = str_replace('\\\\', '/', $path);
+    foreach (['/workspace/transformed/', '/workspace/files/'] as $prefix) {
+        if (str_starts_with($normalized, $prefix)) {
+            return substr($normalized, strlen($prefix));
+        }
+    }
     if (str_ends_with($normalized, 'transformed.php') || str_ends_with($normalized, 'playground.php')) {
         return 'playground.php';
     }
@@ -35,11 +40,19 @@ function sanitizePath(string $path): string {
 function sanitizeText(string $text): string {
     return str_replace(
         [
+            '/workspace/transformed/',
+            '/workspace/files/',
             '/workspace/transformed.php',
             '/workspace/playground.php',
             'transformed.php',
         ],
-        'playground.php',
+        [
+            '',
+            '',
+            'playground.php',
+            'playground.php',
+            'playground.php',
+        ],
         $text
     );
 }
@@ -140,6 +153,93 @@ function formatExceptionTrace(\\Throwable $e): string {
     return $output;
 }
 
+function scanPhpFileSymbols(string $source): array {
+    $tokens = \\PhpToken::tokenize($source);
+    $count = count($tokens);
+    $namespace = '';
+    $classes = [];
+    $hasTopLevelFunction = false;
+    $hasTopLevelConst = false;
+    $braceDepth = 0;
+    $inClassLike = false;
+    $classBraceStart = 0;
+    $prevSigId = null;
+
+    for ($i = 0; $i < $count; $i++) {
+        $tok = $tokens[$i];
+        if ($tok->id === T_WHITESPACE || $tok->id === T_COMMENT || $tok->id === T_DOC_COMMENT) {
+            continue;
+        }
+
+        if ($tok->text === '{' || $tok->id === T_CURLY_OPEN || $tok->id === T_DOLLAR_OPEN_CURLY_BRACES) {
+            $braceDepth++;
+        } elseif ($tok->text === '}') {
+            $braceDepth = max(0, $braceDepth - 1);
+            if ($inClassLike && $braceDepth <= $classBraceStart) {
+                $inClassLike = false;
+            }
+        } elseif ($tok->id === T_NAMESPACE && $prevSigId !== T_DOUBLE_COLON) {
+            $ns = '';
+            for ($j = $i + 1; $j < $count; $j++) {
+                $t = $tokens[$j];
+                if ($t->id === T_WHITESPACE || $t->id === T_COMMENT || $t->id === T_DOC_COMMENT) {
+                    continue;
+                }
+                if ($t->id === T_STRING || $t->id === T_NAME_QUALIFIED || $t->id === T_NAME_FULLY_QUALIFIED) {
+                    $ns = ltrim($t->text, '\\\\');
+                    break;
+                }
+                if ($t->text === ';' || $t->text === '{') {
+                    $ns = '';
+                    break;
+                }
+            }
+            $namespace = $ns;
+        } elseif (
+            ($tok->id === T_CLASS && $prevSigId !== T_DOUBLE_COLON && $prevSigId !== T_NEW) ||
+            $tok->id === T_INTERFACE ||
+            $tok->id === T_TRAIT ||
+            $tok->id === T_ENUM
+        ) {
+            for ($j = $i + 1; $j < $count; $j++) {
+                $t = $tokens[$j];
+                if ($t->id === T_WHITESPACE || $t->id === T_COMMENT || $t->id === T_DOC_COMMENT) {
+                    continue;
+                }
+                if ($t->id === T_STRING) {
+                    $fqcn = $namespace !== '' ? $namespace . '\\\\' . $t->text : $t->text;
+                    $classes[] = $fqcn;
+                    $inClassLike = true;
+                    $classBraceStart = $braceDepth;
+                    break;
+                }
+                break;
+            }
+        } elseif ($tok->id === T_FUNCTION && !$inClassLike) {
+            for ($j = $i + 1; $j < $count; $j++) {
+                $t = $tokens[$j];
+                if ($t->id === T_WHITESPACE || $t->id === T_COMMENT || $t->id === T_DOC_COMMENT || $t->text === '&') {
+                    continue;
+                }
+                if ($t->id === T_STRING) {
+                    $hasTopLevelFunction = true;
+                }
+                break;
+            }
+        } elseif ($tok->id === T_CONST && !$inClassLike) {
+            $hasTopLevelConst = true;
+        }
+
+        $prevSigId = $tok->id;
+    }
+
+    return [
+        'classes' => $classes,
+        'hasTopLevelFunction' => $hasTopLevelFunction,
+        'hasTopLevelConst' => $hasTopLevelConst,
+    ];
+}
+
 $userConfig = [];
 if (file_exists('/workspace/config.json')) {
     $raw = file_get_contents('/workspace/config.json');
@@ -148,6 +248,30 @@ if (file_exists('/workspace/config.json')) {
         if (is_array($decoded)) {
             $userConfig = $decoded;
         }
+    }
+}
+
+$manifest = ['entryFile' => 'playground.php', 'files' => []];
+if (file_exists('/workspace/manifest.json')) {
+    $rawManifest = file_get_contents('/workspace/manifest.json');
+    if ($rawManifest !== false) {
+        $decodedManifest = json_decode($rawManifest, true);
+        if (is_array($decodedManifest)) {
+            $manifest = $decodedManifest;
+        }
+    }
+}
+
+$entryFile = (string) ($manifest['entryFile'] ?? 'playground.php');
+$allFiles = is_array($manifest['files'] ?? null) ? $manifest['files'] : [];
+
+$stubPaths = [];
+$phpFiles = [];
+foreach ($allFiles as $relPath) {
+    if (str_ends_with($relPath, '.stub') || str_ends_with($relPath, '.stub.php')) {
+        $stubPaths[] = '/workspace/files/' . $relPath;
+    } elseif (str_ends_with($relPath, '.php')) {
+        $phpFiles[] = $relPath;
     }
 }
 
@@ -168,8 +292,9 @@ Config::set([
     'redact_values' => $redactValues,
     'ignore_trace_depth' => $ignoreDepth,
     'cache' => false,
-    'include' => ['/workspace/playground.php', '/workspace/transformed.php'],
-    'exclude' => ['/typephp/**'],
+    'include' => ['/workspace/files/**', '/workspace/transformed/**', '/workspace/playground.php', '/workspace/transformed.php'],
+    'exclude' => ['/typephp/**', '/workspace/files/vendor/**', '/workspace/transformed/vendor/**'],
+    'stubs' => $stubPaths,
     'vendor_boundary_only' => false,
     'magic_properties' => [
         'write' => true,
@@ -189,48 +314,83 @@ Config::set([
     ],
 ]);
 
-$source = file_get_contents('/workspace/playground.php');
-if ($source === false || trim($source) === '') {
-    exit(0);
-}
+$classMap = [];
+$functionHelperFiles = [];
 
-if (!str_starts_with(trim($source), '<?php')) {
-    $source = "<?php\\n" . $source;
-}
-
-if (!$isEnabled) {
-    try {
-        ob_start('sanitizeText');
-        require '/workspace/playground.php';
-        while (ob_get_level() > 0) {
-            ob_end_flush();
-        }
-    } catch (\\Throwable $e) {
-        while (ob_get_level() > 0) {
-            ob_end_flush();
-        }
-        file_put_contents('php://stderr', formatExceptionTrace($e));
-        exit(255);
+foreach ($phpFiles as $relPath) {
+    $srcPath = '/workspace/files/' . $relPath;
+    $rawSource = file_get_contents($srcPath);
+    if ($rawSource === false) {
+        continue;
     }
+    if (trim($rawSource) !== '' && !str_starts_with(trim($rawSource), '<?php')) {
+        $rawSource = "<?php\\n" . $rawSource;
+        file_put_contents($srcPath, $rawSource);
+    }
+
+    $transformedPath = '/workspace/transformed/' . $relPath;
+    $dir = dirname($transformedPath);
+    if (!is_dir($dir)) {
+        mkdir($dir, 0777, true);
+    }
+
+    $isVendorFile = str_starts_with($relPath, 'vendor/');
+    if (!$isEnabled || $isVendorFile || trim($rawSource) === '') {
+        file_put_contents($transformedPath, $rawSource);
+    } else {
+        try {
+            $transformed = StreamWrapper::transformSource($rawSource, $transformedPath);
+            file_put_contents($transformedPath, $transformed);
+        } catch (\\PhpParser\\Error $e) {
+            $line = $e->getStartLine();
+            $rawMsg = $e->getRawMessage();
+            file_put_contents('php://stderr', "Parse error: syntax error, {$rawMsg} in {$relPath} on line {$line}\\n");
+            exit(255);
+        } catch (\\Throwable $e) {
+            file_put_contents('php://stderr', formatExceptionTrace($e));
+            exit(255);
+        }
+    }
+
+    if ($relPath !== $entryFile) {
+        $meta = scanPhpFileSymbols($rawSource);
+        foreach ($meta['classes'] as $fqcn) {
+            $classMap[strtolower($fqcn)] = $transformedPath;
+        }
+        if ($meta['hasTopLevelFunction'] || $meta['hasTopLevelConst']) {
+            $functionHelperFiles[] = $transformedPath;
+        }
+    }
+}
+
+spl_autoload_register(function (string $class) use ($classMap): void {
+    $key = strtolower(ltrim($class, '\\\\'));
+    if (isset($classMap[$key])) {
+        require_once $classMap[$key];
+    }
+});
+
+$entryTarget = '/workspace/transformed/' . $entryFile;
+if (!file_exists($entryTarget)) {
     exit(0);
 }
 
-try {
-    $transformed = StreamWrapper::transformSource($source, '/workspace/playground.php');
-    file_put_contents('/workspace/transformed.php', $transformed);
-} catch (\\PhpParser\\Error $e) {
-    $line = $e->getStartLine();
-    $rawMsg = $e->getRawMessage();
-    file_put_contents('php://stderr', "Parse error: syntax error, {$rawMsg} in playground.php on line {$line}\\n");
-    exit(255);
-} catch (\\Throwable $e) {
-    file_put_contents('php://stderr', formatExceptionTrace($e));
-    exit(255);
+$entryContent = file_get_contents($entryTarget);
+if ($entryContent === false || trim($entryContent) === '') {
+    exit(0);
+}
+
+set_include_path('/workspace/transformed' . PATH_SEPARATOR . get_include_path());
+if (is_dir('/workspace/transformed')) {
+    chdir('/workspace/transformed');
 }
 
 try {
     ob_start('sanitizeText');
-    require '/workspace/transformed.php';
+    foreach ($functionHelperFiles as $helperFile) {
+        require_once $helperFile;
+    }
+    require $entryTarget;
     while (ob_get_level() > 0) {
         ob_end_flush();
     }
@@ -265,17 +425,41 @@ if (file_exists('/workspace/config.json')) {
     }
 }
 
-$isEnabled = (bool) ($userConfig['enabled'] ?? true);
-$source = file_get_contents('/workspace/playground.php');
+$manifest = ['activeFile' => 'playground.php', 'files' => []];
+if (file_exists('/workspace/manifest.json')) {
+    $rawManifest = file_get_contents('/workspace/manifest.json');
+    if ($rawManifest !== false) {
+        $decodedManifest = json_decode($rawManifest, true);
+        if (is_array($decodedManifest)) {
+            $manifest = $decodedManifest;
+        }
+    }
+}
+
+$activeFile = (string) ($manifest['activeFile'] ?? 'playground.php');
+$allFiles = is_array($manifest['files'] ?? null) ? $manifest['files'] : [];
+$stubPaths = [];
+foreach ($allFiles as $relPath) {
+    if (str_ends_with($relPath, '.stub') || str_ends_with($relPath, '.stub.php')) {
+        $stubPaths[] = '/workspace/files/' . $relPath;
+    }
+}
+
+$srcPath = '/workspace/files/' . $activeFile;
+$source = file_exists($srcPath) ? file_get_contents($srcPath) : false;
 if ($source === false || trim($source) === '') {
     exit(0);
 }
+
+$isEnabled = (bool) ($userConfig['enabled'] ?? true);
+$isStub = str_ends_with($activeFile, '.stub') || str_ends_with($activeFile, '.stub.php');
+$isVendor = str_starts_with($activeFile, 'vendor/');
 
 if (!str_starts_with(trim($source), '<?php')) {
     $source = "<?php\\n" . $source;
 }
 
-if (!$isEnabled) {
+if (!$isEnabled || $isStub || $isVendor) {
     echo $source;
     exit(0);
 }
@@ -290,6 +474,7 @@ Config::set([
     'eliminate_statically_proven_checks' => $eliminateProven,
     'strict_return_generic_invariance' => $strictReturnGenericInvariance,
     'array_validation' => $userConfig['arrayValidation'] ?? $userConfig['array_validation'] ?? 'full',
+    'stubs' => $stubPaths,
     'magic_properties' => [
         'write' => true,
         'read' => $magicPropertyReads,
@@ -306,7 +491,7 @@ Config::set([
 ]);
 
 try {
-    echo StreamWrapper::transformSource($source, '/workspace/playground.php');
+    echo StreamWrapper::transformSource($source, '/workspace/transformed/' . $activeFile);
 } catch (\\Throwable $e) {
     echo $source;
 }
@@ -316,6 +501,8 @@ function sanitizeOutput(text: string): string {
   if (!text) return '';
   return text
     .replace(/\s+in \/typephp\/[^\r\n]+ on line \d+/g, '')
+    .replace(/\/workspace\/transformed\//g, '')
+    .replace(/\/workspace\/files\//g, '')
     .replace(/\/workspace\/transformed\.php/g, 'playground.php')
     .replace(/\/workspace\/playground\.php/g, 'playground.php')
     .replace(/transformed\.php/g, 'playground.php');
@@ -329,10 +516,78 @@ function makeDirectory(targetPhp: PHP, dirPath: string) {
     current += '/' + part;
     try {
       targetPhp.mkdir(current);
-    } catch {
-      // Directory exists
-    }
+    } catch {}
   }
+}
+
+function removeDirectoryRecursive(targetPhp: PHP, dirPath: string) {
+  try {
+    if (!targetPhp.fileExists(dirPath)) return;
+    const entries = targetPhp.listFiles(dirPath);
+    for (const entry of entries) {
+      const fullPath = `${dirPath}/${entry}`;
+      if (targetPhp.isDir(fullPath)) {
+        removeDirectoryRecursive(targetPhp, fullPath);
+      } else {
+        targetPhp.unlink(fullPath);
+      }
+    }
+    targetPhp.rmdir(dirPath);
+  } catch {}
+}
+
+function normalizeRelPath(name: string): string {
+  return name
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/\.\.\//g, '')
+    .replace(/\/+/g, '/');
+}
+
+function mountWorkspaceFiles(
+  targetPhp: PHP,
+  code: string,
+  files?: Record<string, string>,
+  activeFile?: string
+) {
+  removeDirectoryRecursive(targetPhp, '/workspace/files');
+  removeDirectoryRecursive(targetPhp, '/workspace/transformed');
+  makeDirectory(targetPhp, '/workspace/files');
+  makeDirectory(targetPhp, '/workspace/transformed');
+
+  const isMultiPayload = files && typeof files === 'object' && Object.keys(files).length > 0;
+  const sourceMap: Record<string, string> = isMultiPayload
+    ? files
+    : { 'playground.php': code };
+
+  const normalizedNames: string[] = [];
+  for (const [rawName, content] of Object.entries(sourceMap)) {
+    const cleanName = normalizeRelPath(rawName);
+    if (!cleanName) continue;
+    normalizedNames.push(cleanName);
+    const fullPath = `/workspace/files/${cleanName}`;
+    const lastSlash = fullPath.lastIndexOf('/');
+    if (lastSlash > 0) {
+      makeDirectory(targetPhp, fullPath.slice(0, lastSlash));
+    }
+    targetPhp.writeFile(fullPath, content ?? '');
+  }
+
+  const entryFile = isMultiPayload
+    ? (normalizedNames.includes('index.php') ? 'index.php' : normalizedNames[0] || 'index.php')
+    : 'playground.php';
+
+  const resolvedActive = activeFile ? normalizeRelPath(activeFile) : entryFile;
+  const manifestActive = normalizedNames.includes(resolvedActive) ? resolvedActive : entryFile;
+
+  targetPhp.writeFile(
+    '/workspace/manifest.json',
+    JSON.stringify({
+      entryFile,
+      activeFile: manifestActive,
+      files: normalizedNames,
+    })
+  );
 }
 
 async function fetchBundle(baseUrl: string): Promise<{ dirs: string[]; files: Record<string, string> }> {
@@ -347,9 +602,7 @@ async function fetchBundle(baseUrl: string): Promise<{ dirs: string[]; files: Re
       const text = await new Response(stream).text();
       return JSON.parse(text);
     }
-  } catch {
-    // Fall back to raw JSON if decompression or gzip fails
-  }
+  } catch {}
 
   const res = await fetch(fallbackUrl);
   if (!res.ok) {
@@ -380,9 +633,7 @@ async function initRuntime(baseUrl: string) {
     for (const dir of bundle.dirs) {
       try {
         php.mkdir(dir);
-      } catch {
-        // Safe ignore
-      }
+      } catch {}
     }
 
     for (const [filePath, content] of Object.entries(bundle.files)) {
@@ -404,7 +655,12 @@ async function initRuntime(baseUrl: string) {
   }
 }
 
-async function runCode(code: string, config?: any) {
+async function runCode(
+  code: string,
+  config?: any,
+  files?: Record<string, string>,
+  activeFile?: string
+) {
   if (!php || !isReady) return;
 
   try {
@@ -417,7 +673,7 @@ async function runCode(code: string, config?: any) {
     if (config) {
       php.writeFile('/workspace/config.json', JSON.stringify(config));
     }
-    php.writeFile('/workspace/playground.php', code);
+    mountWorkspaceFiles(php, code, files, activeFile);
 
     const startTime = performance.now();
     const runResult = await php.runStream({
@@ -462,14 +718,19 @@ async function runCode(code: string, config?: any) {
   }
 }
 
-async function transformCode(code: string, config?: any) {
+async function transformCode(
+  code: string,
+  config?: any,
+  files?: Record<string, string>,
+  activeFile?: string
+) {
   if (!php || !isReady) return;
 
   try {
     if (config) {
       php.writeFile('/workspace/config.json', JSON.stringify(config));
     }
-    php.writeFile('/workspace/playground.php', code);
+    mountWorkspaceFiles(php, code, files, activeFile);
 
     const runResult = await php.runStream({
       scriptPath: '/workspace/transformer.php',
@@ -481,10 +742,10 @@ async function transformCode(code: string, config?: any) {
       type: 'TRANSFORM_RESULT',
       transformedCode,
     });
-  } catch (error: any) {
+  } catch {
     self.postMessage({
       type: 'TRANSFORM_RESULT',
-      transformedCode: code,
+      transformedCode: activeFile && files?.[activeFile] !== undefined ? files[activeFile] : code,
     });
   }
 }
@@ -504,17 +765,17 @@ async function clearReport() {
 }
 
 self.onmessage = async (event: MessageEvent) => {
-  const { action, code, baseUrl, config } = event.data;
+  const { action, code, files, activeFile, baseUrl, config } = event.data;
 
   switch (action) {
     case 'INIT':
       await initRuntime(baseUrl || '/docs/');
       break;
     case 'RUN':
-      await runCode(code || '', config);
+      await runCode(code || '', config, files, activeFile);
       break;
     case 'TRANSFORM':
-      await transformCode(code || '', config);
+      await transformCode(code || '', config, files, activeFile);
       break;
     case 'CLEAR_REPORT':
       await clearReport();
