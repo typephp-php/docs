@@ -51,6 +51,7 @@
             :active-file="activeFile"
             @update:model-value="onCodeUpdate"
             @run="runCode"
+            @navigate="onNavigateToDefinition"
           />
         </div>
       </div>
@@ -92,6 +93,7 @@ import PlaygroundToolbar from './PlaygroundToolbar.vue';
 import PlaygroundFileTabs from './PlaygroundFileTabs.vue';
 import PlaygroundLoadingOverlay from './PlaygroundLoadingOverlay.vue';
 import PlaygroundEditor from './PlaygroundEditor.vue';
+import type { DefinitionTarget } from './scripts/phpdoc-goto-definition';
 import PlaygroundOutput from './PlaygroundOutput.vue';
 
 const isSharing = ref<boolean>(false);
@@ -562,6 +564,21 @@ function onSelectFile(fileName: string) {
   activeFile.value = fileName;
   persistDraft();
   triggerTransform();
+}
+
+function onNavigateToDefinition(target: DefinitionTarget) {
+  if (files.value[target.file] === undefined) return;
+  if (viewMode.value !== 'source') {
+    viewMode.value = 'source';
+  }
+  if (activeFile.value !== target.file) {
+    activeFile.value = target.file;
+    persistDraft();
+    triggerTransform();
+  }
+  nextTick(() => {
+    (editorRef.value as any)?.jumpToLine?.(target.line);
+  });
 }
 
 function onAddFile() {

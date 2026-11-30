@@ -19,6 +19,11 @@ import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
 import { createPhpdocAutocomplete } from './scripts/phpdoc-autocomplete';
+import {
+  createPhpdocGotoDefinition,
+  flashLineEffect,
+  type DefinitionTarget,
+} from './scripts/phpdoc-goto-definition';
 import { formatPhpCode } from './scripts/php-formatter';
 import { indentUnit } from '@codemirror/language';
 
@@ -38,10 +43,12 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void;
   (e: 'run'): void;
+  (e: 'navigate', target: DefinitionTarget): void;
 }>();
 
 const editorContainer = ref<HTMLDivElement | null>(null);
 let view: EditorView | null = null;
+let flashTimer: ReturnType<typeof setTimeout> | null = null;
 const themeCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
 const { isDark } = useData();
@@ -103,6 +110,13 @@ onMounted(() => {
         files: props.projectFiles,
         activeFile: props.activeFile,
       })),
+      createPhpdocGotoDefinition(
+        () => ({
+          files: props.projectFiles,
+          activeFile: props.activeFile,
+        }),
+        handleGotoTarget
+      ),
       baseTheme,
       themeCompartment.of(isDark.value ? oneDark : oneLight),
       readOnlyCompartment.of([
@@ -156,7 +170,39 @@ watch(() => props.modelValue, (newVal) => {
   }
 });
 
+function jumpToLine(lineNumber: number) {
+  if (!view) return;
+  const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+  const line = view.state.doc.line(clamped);
+  const firstNonSpace = line.text.search(/\S/);
+  const anchor = line.from + (firstNonSpace > 0 ? firstNonSpace : 0);
+
+  view.dispatch({
+    selection: { anchor },
+    effects: [
+      EditorView.scrollIntoView(anchor, { y: 'center' }),
+      flashLineEffect.of(clamped),
+    ],
+  });
+  view.focus();
+
+  if (flashTimer) clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    view?.dispatch({ effects: flashLineEffect.of(null) });
+  }, 1100);
+}
+
+function handleGotoTarget(target: DefinitionTarget) {
+  const currentFile = props.activeFile || 'index.php';
+  if (!props.projectFiles || target.file === currentFile) {
+    jumpToLine(target.line);
+    return;
+  }
+  emit('navigate', target);
+}
+
 onUnmounted(() => {
+  if (flashTimer) clearTimeout(flashTimer);
   if (view) {
     view.destroy();
   }
@@ -173,7 +219,8 @@ function autoIndent() {
 }
 
 defineExpose({
-  autoIndent
+  autoIndent,
+  jumpToLine,
 });
 </script>
 
@@ -393,5 +440,105 @@ defineExpose({
 .playground-editor-wrapper :deep(.cm-completionIcon) {
   width: 14px;
   opacity: 0.75;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-link) {
+  text-decoration: underline;
+  text-decoration-color: var(--vp-c-brand-1, #38bdf8);
+  text-underline-offset: 2px;
+  cursor: pointer !important;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-flash-line) {
+  background-color: rgba(56, 189, 248, 0.16) !important;
+  transition: background-color 0.4s ease;
+}
+
+.playground-editor-wrapper :deep(.cm-tooltip.cm-tooltip-hover) {
+  background: transparent;
+  border: none;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-tooltip) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 440px;
+  padding: 8px 11px;
+  background: var(--vp-c-bg-elv, #111827);
+  border: 1px solid var(--vp-c-divider, #1e293b);
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36);
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  z-index: 55;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-tooltip-top) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-kind) {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--vp-c-brand-soft, rgba(56, 189, 248, 0.14));
+  color: var(--vp-c-brand-1, #38bdf8);
+}
+
+.playground-editor-wrapper :deep(.cm-goto-kind.kind-interface),
+.playground-editor-wrapper :deep(.cm-goto-kind.kind-trait),
+.playground-editor-wrapper :deep(.cm-goto-kind.kind-type) {
+  background: rgba(168, 85, 247, 0.15);
+  color: #a855f7;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-kind.kind-function),
+.playground-editor-wrapper :deep(.cm-goto-kind.kind-method) {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-sig) {
+  color: var(--vp-c-text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-tooltip-bottom) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 5px;
+  border-top: 1px solid var(--vp-c-divider, #1e293b);
+}
+
+.playground-editor-wrapper :deep(.cm-goto-loc) {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vp-c-brand-1, #38bdf8);
+  cursor: pointer;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-loc:hover) {
+  text-decoration: underline;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-hint) {
+  font-family: var(--vp-font-family-base);
+  font-size: 10.5px;
+  color: var(--vp-c-text-3);
 }
 </style>
