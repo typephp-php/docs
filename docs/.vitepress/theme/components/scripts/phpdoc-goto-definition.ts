@@ -970,8 +970,8 @@ export function createPhpdocGotoDefinition(
           const locBtn = document.createElement('button');
           locBtn.type = 'button';
           locBtn.className = 'cm-goto-loc';
-          locBtn.textContent = `${hit.target.file}:${hit.target.line}`;
-          locBtn.addEventListener('mousedown', (e) => {
+          locBtn.textContent = `${hit.target.file}:${hit.target.line} ↗`;
+          locBtn.addEventListener('pointerdown', (e) => {
             e.preventDefault();
             e.stopPropagation();
             onNavigate(hit.target);

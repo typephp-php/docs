@@ -96,7 +96,49 @@
       </div>
     </section>
 
-    <section class="tp-section">
+    <section class="tp-section tp-section-first">
+      <div class="tp-container">
+        <div class="tp-section-head">
+          <span class="tp-kicker">A First for PHP</span>
+          <h2 class="tp-section-title">
+            The first pure userland library to enforce PHPDoc types at runtime and bring true reified generics.
+          </h2>
+          <p class="tp-section-sub">
+            For years, PHPDoc annotations were treated as passive comments while PHP developers waited on engine-level generics.
+            TypePHP enforces your existing contracts during execution and keeps generic types alive in memory, all in 100% pure PHP userland.
+          </p>
+        </div>
+
+        <div class="tp-first-grid">
+          <article class="tp-first-card">
+            <span class="tp-first-index">01 · Runtime PHPDoc Enforcement</span>
+            <h3 class="tp-first-title">Comments Become Live Guard Rails</h3>
+            <p class="tp-first-desc">
+              Uses Load-Time Weaving through PHP's native stream wrapper to turn your existing
+              <code>@param</code>, <code>@return</code>, <code>@var</code>, and array shape annotations into real runtime checks with zero manual assertion boilerplate.
+            </p>
+          </article>
+
+          <article class="tp-first-card">
+            <span class="tp-first-index">02 · True Reified Generics</span>
+            <h3 class="tp-first-title">Real Memory State, Not Type Erasure</h3>
+            <p class="tp-first-desc">
+              Preserves generic template bindings per object instance in native <code>\WeakMap</code> memory, enabling runtime introspection, variance enforcement, cloning, and in-place <code>@self-out</code> typestates.
+            </p>
+          </article>
+
+          <article class="tp-first-card">
+            <span class="tp-first-index">03 · 100% Pure Userland PHP</span>
+            <h3 class="tp-first-title">No C-Extensions or Custom Runtimes</h3>
+            <p class="tp-first-desc">
+              Installs via Composer and runs directly on standard PHP 8.1+ across Linux, macOS, and Windows with no custom binaries, no FFI extensions, and no ahead-of-time build step.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="tp-section tp-section-alt">
       <div class="tp-container">
         <div class="tp-section-head">
           <span class="tp-kicker">Interactive Demo</span>
@@ -1046,6 +1088,63 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
   margin: 0 !important;
 }
 
+.tp-first-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.tp-first-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+  padding: 24px;
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.tp-first-card:hover {
+  border-color: rgba(56, 189, 248, 0.4);
+  transform: translateY(-2px);
+}
+
+.tp-first-index {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--vp-c-brand-1);
+  margin-bottom: 12px;
+}
+
+.tp-first-title {
+  margin: 0 0 10px;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--vp-c-text-1);
+}
+
+.tp-first-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--vp-c-text-2);
+}
+
+.tp-first-desc code {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--vp-c-bg-mute);
+  color: var(--vp-c-brand-1);
+}
+
 /* ==========================================================================
    3.5. End-to-End Type Safety Comparison
    ========================================================================== */
@@ -1590,6 +1689,11 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
    ========================================================================== */
 
 @media (max-width: 1024px) {
+  .tp-first-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
   .tp-e2e-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
@@ -1654,6 +1758,10 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
   }
 
   .tp-e2e-card {
+    padding: 20px 16px;
+  }
+
+  .tp-first-card {
     padding: 20px 16px;
   }
 

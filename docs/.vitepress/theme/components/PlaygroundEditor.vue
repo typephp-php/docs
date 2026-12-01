@@ -457,13 +457,17 @@ defineExpose({
 .playground-editor-wrapper :deep(.cm-tooltip.cm-tooltip-hover) {
   background: transparent;
   border: none;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
 }
 
 .playground-editor-wrapper :deep(.cm-goto-tooltip) {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 440px;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
+  box-sizing: border-box;
   padding: 8px 11px;
   background: var(--vp-c-bg-elv, #111827);
   border: 1px solid var(--vp-c-divider, #1e293b);
@@ -472,6 +476,7 @@ defineExpose({
   font-family: var(--vp-font-family-mono);
   font-size: 11.5px;
   z-index: 55;
+  overflow: hidden;
 }
 
 .playground-editor-wrapper :deep(.cm-goto-tooltip-top) {
@@ -479,6 +484,7 @@ defineExpose({
   align-items: center;
   gap: 7px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .playground-editor-wrapper :deep(.cm-goto-kind) {
@@ -506,6 +512,8 @@ defineExpose({
 }
 
 .playground-editor-wrapper :deep(.cm-goto-sig) {
+  min-width: 0;
+  flex: 1 1 auto;
   color: var(--vp-c-text-1);
   white-space: nowrap;
   overflow: hidden;
@@ -516,12 +524,15 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
   padding-top: 5px;
   border-top: 1px solid var(--vp-c-divider, #1e293b);
 }
 
 .playground-editor-wrapper :deep(.cm-goto-loc) {
+  min-width: 0;
+  flex: 0 1 auto;
   padding: 0;
   border: none;
   background: transparent;
@@ -529,6 +540,10 @@ defineExpose({
   font-size: 11px;
   font-weight: 600;
   color: var(--vp-c-brand-1, #38bdf8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -537,8 +552,28 @@ defineExpose({
 }
 
 .playground-editor-wrapper :deep(.cm-goto-hint) {
+  flex-shrink: 0;
   font-family: var(--vp-font-family-base);
   font-size: 10.5px;
   color: var(--vp-c-text-3);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .playground-editor-wrapper :deep(.cm-goto-tooltip) {
+    max-width: calc(100vw - 16px);
+    padding: 6px 9px;
+    gap: 4px;
+    font-size: 11px;
+  }
+
+  .playground-editor-wrapper :deep(.cm-goto-kind) {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+
+  .playground-editor-wrapper :deep(.cm-goto-hint) {
+    display: none;
+  }
 }
 </style>
