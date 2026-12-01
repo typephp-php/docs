@@ -497,6 +497,208 @@ try {
 }
 `;
 
+const LINTER_PHP = `<?php
+declare(strict_types=1);
+
+ini_set('html_errors', '0');
+ini_set('display_errors', '0');
+
+require_once '/typephp/vendor/autoload.php';
+
+function utf8ToUtf16Len(string $str): int {
+    $len = strlen($str);
+    $utf16 = 0;
+    for ($i = 0; $i < $len; $i++) {
+        $b = ord($str[$i]);
+        if ($b < 0x80) {
+            $utf16 += 1;
+        } elseif (($b & 0xE0) === 0xC0) {
+            $utf16 += 1;
+            $i += 1;
+        } elseif (($b & 0xF0) === 0xE0) {
+            $utf16 += 1;
+            $i += 2;
+        } elseif (($b & 0xF8) === 0xF0) {
+            $utf16 += 2;
+            $i += 3;
+        }
+    }
+    return $utf16;
+}
+
+function lineBoundsByte(string $source, int $targetLine): array {
+    $lines = explode("\\n", $source);
+    $idx = max(0, min(count($lines) - 1, $targetLine - 1));
+    $offset = 0;
+    for ($i = 0; $i < $idx; $i++) {
+        $offset += strlen($lines[$i]) + 1;
+    }
+    $lineText = $lines[$idx];
+    $trimmed = ltrim($lineText);
+    $lead = strlen($lineText) - strlen($trimmed);
+    $start = $offset + $lead;
+    $end = $offset + strlen(rtrim($lineText));
+    if ($end <= $start) {
+        $end = min(strlen($source), $offset + max(1, strlen($lineText)));
+    }
+    return [$start, $end];
+}
+
+$source = file_exists('/workspace/lint_target.php')
+    ? file_get_contents('/workspace/lint_target.php')
+    : false;
+
+if ($source === false || trim($source) === '') {
+    echo '[]';
+    exit(0);
+}
+
+$source = str_replace(["\\r\\n", "\\r"], "\\n", $source);
+$totalUtf16 = utf8ToUtf16Len($source);
+$diagnostics = [];
+
+try {
+    $factory = new \\PhpParser\\ParserFactory();
+    if (method_exists($factory, 'createForHostVersion')) {
+        $parser = $factory->createForHostVersion();
+    } elseif (method_exists($factory, 'createForNewestSupportedVersion')) {
+        $parser = $factory->createForNewestSupportedVersion();
+    } else {
+        $parser = $factory->create(\\PhpParser\\ParserFactory::PREFER_PHP7);
+    }
+
+    $errorHandler = new \\PhpParser\\ErrorHandler\\Collecting();
+    $parser->parse($source, $errorHandler);
+
+    foreach ($errorHandler->getErrors() as $err) {
+        $attrs = $err->getAttributes();
+        $startByte = isset($attrs['startFilePos']) && is_int($attrs['startFilePos'])
+            ? $attrs['startFilePos']
+            : -1;
+        $endByte = isset($attrs['endFilePos']) && is_int($attrs['endFilePos'])
+            ? $attrs['endFilePos']
+            : -1;
+
+        if ($startByte >= 0) {
+            $from = utf8ToUtf16Len(substr($source, 0, $startByte));
+            $endInclusive = $endByte >= $startByte ? $endByte + 1 : $startByte + 1;
+            $to = utf8ToUtf16Len(substr($source, 0, min(strlen($source), $endInclusive)));
+        } else {
+            [$sb, $eb] = lineBoundsByte($source, max(1, $err->getStartLine()));
+            $from = utf8ToUtf16Len(substr($source, 0, $sb));
+            $to = utf8ToUtf16Len(substr($source, 0, $eb));
+        }
+
+        if ($to <= $from) {
+            $to = min($totalUtf16, $from + 1);
+            if ($to <= $from && $from > 0) {
+                $from = $from - 1;
+            }
+        }
+
+        $diagnostics[] = [
+            'from' => $from,
+            'to' => $to,
+            'severity' => 'error',
+            'source' => 'PHP 8.5',
+            'message' => $err->getRawMessage(),
+        ];
+    }
+} catch (\\Throwable $e) {
+}
+
+$checkedTags = [
+    '@param' => true, '@phpstan-param' => true, '@psalm-param' => true,
+    '@return' => true, '@phpstan-return' => true, '@psalm-return' => true,
+    '@var' => true, '@phpstan-var' => true, '@psalm-var' => true,
+    '@template' => true, '@phpstan-template' => true, '@psalm-template' => true,
+    '@template-covariant' => true, '@phpstan-template-covariant' => true, '@psalm-template-covariant' => true,
+    '@template-contravariant' => true, '@phpstan-template-contravariant' => true, '@psalm-template-contravariant' => true,
+    '@extends' => true, '@template-extends' => true, '@phpstan-extends' => true, '@psalm-extends' => true,
+    '@implements' => true, '@template-implements' => true, '@phpstan-implements' => true, '@psalm-implements' => true,
+    '@use' => true, '@template-use' => true, '@phpstan-use' => true, '@psalm-use' => true,
+    '@self-out' => true, '@phpstan-self-out' => true, '@psalm-self-out' => true,
+    '@this-out' => true, '@phpstan-this-out' => true, '@psalm-this-out' => true,
+    '@param-out' => true, '@phpstan-param-out' => true, '@psalm-param-out' => true,
+    '@phpstan-type' => true, '@psalm-type' => true,
+    '@phpstan-import-type' => true, '@psalm-import-type' => true,
+    '@property' => true, '@phpstan-property' => true, '@psalm-property' => true,
+    '@property-read' => true, '@phpstan-property-read' => true, '@psalm-property-read' => true,
+    '@property-write' => true, '@phpstan-property-write' => true, '@psalm-property-write' => true,
+    '@method' => true, '@phpstan-method' => true, '@psalm-method' => true,
+];
+
+try {
+    if (class_exists(\\PHPStan\\PhpDocParser\\ParserConfig::class)) {
+        $parserConfig = new \\PHPStan\\PhpDocParser\\ParserConfig(['lines' => true, 'indexes' => true]);
+        $docLexer = new \\PHPStan\\PhpDocParser\\Lexer\\Lexer($parserConfig);
+        $constExprParser = new \\PHPStan\\PhpDocParser\\Parser\\ConstExprParser($parserConfig);
+        $typeParser = new \\PHPStan\\PhpDocParser\\Parser\\TypeParser($parserConfig, $constExprParser);
+        $phpDocParser = new \\PHPStan\\PhpDocParser\\Parser\\PhpDocParser($parserConfig, $typeParser, $constExprParser);
+    } else {
+        $usedAttrs = ['lines' => true, 'indexes' => true];
+        $docLexer = new \\PHPStan\\PhpDocParser\\Lexer\\Lexer();
+        $constExprParser = new \\PHPStan\\PhpDocParser\\Parser\\ConstExprParser(true, true, $usedAttrs);
+        $typeParser = new \\PHPStan\\PhpDocParser\\Parser\\TypeParser($constExprParser, true, $usedAttrs);
+        $phpDocParser = new \\PHPStan\\PhpDocParser\\Parser\\PhpDocParser($typeParser, $constExprParser, true, true, $usedAttrs);
+    }
+
+    $tokens = \\PhpToken::tokenize($source);
+    foreach ($tokens as $tok) {
+        if ($tok->id !== T_DOC_COMMENT) {
+            continue;
+        }
+        $docText = $tok->text;
+        $docTokens = new \\PHPStan\\PhpDocParser\\Parser\\TokenIterator($docLexer->tokenize($docText));
+        $docNode = $phpDocParser->parse($docTokens);
+        $docLines = explode("\\n", $docText);
+
+        foreach ($docNode->getTags() as $tag) {
+            if (!isset($checkedTags[$tag->name])) {
+                continue;
+            }
+            if (!($tag->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\InvalidTagValueNode)) {
+                continue;
+            }
+
+            $relLine = (int) ($tag->getAttribute('startLine') ?? 1);
+            $relIdx = max(0, min(count($docLines) - 1, $relLine - 1));
+
+            $lineByteOffset = $tok->pos;
+            for ($i = 0; $i < $relIdx; $i++) {
+                $lineByteOffset += strlen($docLines[$i]) + 1;
+            }
+
+            $rawDocLine = $docLines[$relIdx];
+            $tagPos = strpos($rawDocLine, $tag->name);
+            $startByte = $tagPos !== false ? $lineByteOffset + $tagPos : $lineByteOffset;
+            $cleanEnd = rtrim(preg_replace('/\\*\\/\\s*$/', '', $rawDocLine));
+            $endByte = $lineByteOffset + strlen($cleanEnd);
+            if ($endByte <= $startByte) {
+                $endByte = $startByte + strlen($tag->name);
+            }
+
+            $from = utf8ToUtf16Len(substr($source, 0, $startByte));
+            $to = utf8ToUtf16Len(substr($source, 0, min(strlen($source), $endByte)));
+            if ($to <= $from) {
+                $to = min($totalUtf16, $from + 1);
+            }
+
+            $diagnostics[] = [
+                'from' => $from,
+                'to' => $to,
+                'severity' => 'warning',
+                'source' => 'PHPDoc',
+                'message' => "Invalid {$tag->name} syntax: " . $tag->value->exception->getMessage(),
+            ];
+        }
+    }
+} catch (\\Throwable $e) {
+}
+
+echo json_encode($diagnostics);
+`;
+
 function sanitizeOutput(text: string): string {
   if (!text) return '';
   return text
@@ -643,6 +845,7 @@ async function initRuntime(baseUrl: string) {
     makeDirectory(php, '/workspace');
     php.writeFile('/workspace/runner.php', RUNNER_PHP);
     php.writeFile('/workspace/transformer.php', TRANSFORMER_PHP);
+    php.writeFile('/workspace/linter.php', LINTER_PHP);
 
     isReady = true;
     self.postMessage({ type: 'READY', version: 'PHP 8.5 (WebAssembly)' });
@@ -764,8 +967,42 @@ async function clearReport() {
   });
 }
 
+async function lintCode(code: string, activeFile: string, revision: number) {
+  if (!php || !isReady) return;
+
+  try {
+    php.writeFile('/workspace/lint_target.php', code || '');
+    const runResult = await php.runStream({
+      scriptPath: '/workspace/linter.php',
+    });
+
+    const rawJson = await runResult.stdoutText;
+    let diagnostics = [];
+    try {
+      const parsed = JSON.parse(rawJson || '[]');
+      if (Array.isArray(parsed)) {
+        diagnostics = parsed;
+      }
+    } catch {}
+
+    self.postMessage({
+      type: 'LINT_RESULT',
+      file: activeFile,
+      revision,
+      diagnostics,
+    });
+  } catch {
+    self.postMessage({
+      type: 'LINT_RESULT',
+      file: activeFile,
+      revision,
+      diagnostics: [],
+    });
+  }
+}
+
 self.onmessage = async (event: MessageEvent) => {
-  const { action, code, files, activeFile, baseUrl, config } = event.data;
+  const { action, code, files, activeFile, revision, baseUrl, config } = event.data;
 
   switch (action) {
     case 'INIT':
@@ -776,6 +1013,9 @@ self.onmessage = async (event: MessageEvent) => {
       break;
     case 'TRANSFORM':
       await transformCode(code || '', config, files, activeFile);
+      break;
+    case 'LINT':
+      await lintCode(code || '', activeFile || 'index.php', revision ?? 0);
       break;
     case 'CLEAR_REPORT':
       await clearReport();

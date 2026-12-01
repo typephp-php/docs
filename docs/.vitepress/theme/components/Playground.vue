@@ -50,6 +50,7 @@
             :font-size="fontSize"
             :project-files="files"
             :active-file="activeFile"
+            :diagnostics="viewMode === 'source' ? diagnostics : []"
             @update:model-value="onCodeUpdate"
             @run="runCode"
             @navigate="onNavigateToDefinition"
@@ -93,7 +94,7 @@ import {
 import PlaygroundToolbar from './PlaygroundToolbar.vue';
 import PlaygroundFileTabs from './PlaygroundFileTabs.vue';
 import PlaygroundLoadingOverlay from './PlaygroundLoadingOverlay.vue';
-import PlaygroundEditor from './PlaygroundEditor.vue';
+import PlaygroundEditor, { type EditorDiagnostic } from './PlaygroundEditor.vue';
 import type { DefinitionTarget } from './scripts/phpdoc-goto-definition';
 import PlaygroundOutput from './PlaygroundOutput.vue';
 
@@ -157,6 +158,7 @@ const exitCode = ref<number | null>(null);
 const duration = ref<string>('');
 const transformedCode = ref<string>('');
 const report = ref<AuditReportDocument | null>(null);
+const diagnostics = ref<EditorDiagnostic[]>([]);
 
 const copiedLink = ref<boolean>(false);
 const copiedCode = ref<boolean>(false);
@@ -194,6 +196,8 @@ const hasCustomConfig = computed<boolean>(() => {
 const { site } = useData();
 let worker: Worker | null = null;
 let saveDraftTimer: ReturnType<typeof setTimeout> | null = null;
+let lintTimer: ReturnType<typeof setTimeout> | null = null;
+let lintRevision = 0;
 let lastRunTimestamp = 0;
 
 const effectivePosition = computed<'bottom' | 'side'>(() => {
@@ -507,6 +511,7 @@ onMounted(async () => {
           isReady.value = true;
           workerStatus.value = `Ready (${data.version})`;
           triggerTransform();
+          scheduleLint(true);
           runCode();
           break;
 
@@ -531,6 +536,12 @@ onMounted(async () => {
 
         case 'TRANSFORM_RESULT':
           transformedCode.value = data.transformedCode;
+          break;
+
+        case 'LINT_RESULT':
+          if (data.file === activeFile.value && data.revision === lintRevision) {
+            diagnostics.value = Array.isArray(data.diagnostics) ? data.diagnostics : [];
+          }
           break;
       }
     };
@@ -583,8 +594,10 @@ function formatCode() {
 function onSelectFile(fileName: string) {
   if (files.value[fileName] === undefined) return;
   activeFile.value = fileName;
+  diagnostics.value = [];
   persistDraft();
   triggerTransform();
+  scheduleLint(true);
 }
 
 function onNavigateToDefinition(target: DefinitionTarget) {
@@ -594,8 +607,10 @@ function onNavigateToDefinition(target: DefinitionTarget) {
   }
   if (activeFile.value !== target.file) {
     activeFile.value = target.file;
+    diagnostics.value = [];
     persistDraft();
     triggerTransform();
+    scheduleLint(true);
   }
   nextTick(() => {
     (editorRef.value as any)?.jumpToLine?.(target.line);
@@ -619,6 +634,7 @@ function onAddFile() {
   viewMode.value = 'source';
   persistDraft();
   triggerTransform();
+  scheduleLint(true);
 
   nextTick(() => {
     fileTabsRef.value?.startRename(candidate);
@@ -636,6 +652,7 @@ function onDeleteFile(fileName: string) {
   selectedPresetId.value = 'custom';
   persistDraft();
   triggerTransform();
+  scheduleLint(true);
 }
 
 function onRenameFile(oldName: string, newName: string) {
@@ -653,6 +670,7 @@ function onRenameFile(oldName: string, newName: string) {
   selectedPresetId.value = 'custom';
   persistDraft();
   triggerTransform();
+  scheduleLint(true);
 }
 
 function onReorderFiles(newOrder: string[]) {
@@ -695,6 +713,7 @@ function onCodeUpdate(newCode: string) {
 
   persistDraft();
   triggerTransform();
+  scheduleLint(false);
 }
 
 function onTitleUpdate(newTitle: string) {
@@ -721,7 +740,9 @@ function onSelectPreset(presetId: string) {
     persistDraft();
     clearConsole();
     report.value = null;
+    diagnostics.value = [];
     triggerTransform();
+    scheduleLint(true);
     runCode();
   }
 }
@@ -750,7 +771,7 @@ function runCode() {
 
 function triggerTransform() {
   const activeWorker = worker;
-  if (activeWorker && isReady.value) {
+  if (activeWorker && isReady.value && viewMode.value === 'xray') {
     activeWorker.postMessage({
       action: 'TRANSFORM',
       code: activeCode.value,
@@ -760,6 +781,34 @@ function triggerTransform() {
     });
   }
 }
+
+function scheduleLint(immediate = false) {
+  if (lintTimer) clearTimeout(lintTimer);
+  const run = () => {
+    const activeWorker = worker;
+    if (!activeWorker || !isReady.value) return;
+    lintRevision++;
+    activeWorker.postMessage({
+      action: 'LINT',
+      code: activeCode.value,
+      activeFile: activeFile.value,
+      revision: lintRevision,
+    });
+  };
+  if (immediate) {
+    run();
+  } else {
+    lintTimer = setTimeout(run, 450);
+  }
+}
+
+watch(viewMode, (mode) => {
+  if (mode === 'xray') {
+    triggerTransform();
+  } else {
+    scheduleLint(true);
+  }
+});
 
 function clearConsole() {
   stdout.value = '';
@@ -886,6 +935,7 @@ onUnmounted(() => {
   }
 
   if (saveDraftTimer) clearTimeout(saveDraftTimer);
+  if (lintTimer) clearTimeout(lintTimer);
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', handleWindowResize);
     window.removeEventListener('keydown', handleGlobalKeyDown);
