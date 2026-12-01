@@ -12,7 +12,7 @@ declare(strict_types=1);
 use TypePHP\\TypePHP;
 
 /**
- * @template TState of 'unauthenticated'|'authenticated'
+ * @template TState of 'unauthenticated'|'authenticated' = 'unauthenticated'
  */
 class Session {
     /**
@@ -33,7 +33,6 @@ function viewSecretDashboard(Session $session): void {
     echo "✓ Access GRANTED to secret dashboard!\\n";
 }
 
-/** @var Session<'unauthenticated'> $session */
 $session = new Session();
 echo "Initial State: " . TypePHP::getGenericType($session) . "\\n";
 
