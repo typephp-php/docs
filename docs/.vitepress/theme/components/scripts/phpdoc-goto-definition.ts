@@ -867,16 +867,16 @@ function resolveSymbolAtPos(
     }
   }
 
-  const arrowBefore = /(\$[A-Za-z_][A-Za-z0-9_]*)\??->\s*$/.exec(beforeWord);
+  const arrowBefore = /(\$[A-Za-z_][A-Za-z0-9_]*(?:(?:\??->[A-Za-z_][A-Za-z0-9_]*(?:\([^()]*\))?)|(?:\[[^\]]*\]))*)\??->\s*$/.exec(beforeWord);
   if (arrowBefore) {
-    const varName = arrowBefore[1];
+    const chainExpr = arrowBefore[1];
     let cls: IndexedClass | null = null;
 
-    if (varName === '$this') {
+    if (chainExpr === '$this') {
       const enc = activeIndex.classRanges.find((r) => line.number >= r.startLine && line.number <= r.endLine);
       if (enc) cls = activeIndex.classesByFqcn.get(enc.fqcn.toLowerCase()) || null;
-    } else {
-      const typeName = activeIndex.varTypes.get(varName);
+    } else if (/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(chainExpr)) {
+      const typeName = activeIndex.varTypes.get(chainExpr);
       if (typeName) cls = findClassByName(typeName, activeIndex, allIndexes);
     }
 

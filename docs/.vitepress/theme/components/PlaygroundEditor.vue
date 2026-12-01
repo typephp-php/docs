@@ -18,7 +18,6 @@ import { oneLight } from './scripts/theme-one-light';
 import { keymap } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
-import { rainbowBrackets } from './scripts/rainbow-brackets';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
 import { createPhpdocAutocomplete } from './scripts/phpdoc-autocomplete';
 import {
@@ -120,7 +119,6 @@ onMounted(() => {
       lintGutter(),
       php(),
       phpdocHighlighter,
-      rainbowBrackets,
       createPhpdocAutocomplete(() => ({
         files: props.projectFiles,
         activeFile: props.activeFile,
@@ -687,59 +685,15 @@ defineExpose({
   color: var(--vp-c-text-3);
 }
 
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-0),
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-0) * {
-  color: #94a3b8 !important;
-  font-weight: 500 !important;
+.playground-editor-wrapper :deep(.cm-matchingBracket) {
+  background-color: rgba(56, 189, 248, 0.18) !important;
+  outline: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 2px;
 }
 
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-1),
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-1) * {
-  color: #38bdf8 !important;
-  font-weight: 600 !important;
-}
-
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-2),
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-2) * {
-  color: #f472b6 !important;
-  font-weight: 600 !important;
-}
-
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-3),
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-3) * {
-  color: #34d399 !important;
-  font-weight: 600 !important;
-}
-
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-unmatched),
-.playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-unmatched) * {
-  color: #ef4444 !important;
-  font-weight: 700 !important;
-  text-decoration: underline wavy #ef4444;
-}
-
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-0),
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-0) * {
-  color: #64748b !important;
-}
-
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-1),
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-1) * {
-  color: #0284c7 !important;
-}
-
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-2),
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-2) * {
-  color: #db2777 !important;
-}
-
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-3),
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-3) * {
-  color: #059669 !important;
-}
-
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-unmatched),
-:root:not(.dark) .playground-editor-wrapper :deep(.cm-line .cm-rainbow-bracket-unmatched) * {
-  color: #dc2626 !important;
+.playground-editor-wrapper :deep(.cm-nonmatchingBracket) {
+  background-color: rgba(239, 68, 68, 0.22) !important;
+  outline: 1px solid rgba(239, 68, 68, 0.55);
+  border-radius: 2px;
 }
 </style>

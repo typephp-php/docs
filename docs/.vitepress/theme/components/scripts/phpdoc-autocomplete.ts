@@ -24,12 +24,14 @@ interface SymbolEntry {
 interface PropertyMemberInfo {
   name: string;
   detail: string;
+  rawType?: string;
 }
 
 interface MethodMemberInfo {
   name: string;
   detail: string;
   zeroArgs: boolean;
+  returnType?: string;
 }
 
 interface NamespaceBlock {
@@ -53,6 +55,7 @@ interface ClassInfo {
   namespace: string;
   sourceFile: string;
   kind: 'class' | 'interface' | 'trait' | 'enum';
+  templateParams: string[];
   parents: string[];
   traits: string[];
   startLine: number;
@@ -118,6 +121,137 @@ const CALLABLE_TYPE_NAMES = new Set([
   'static-closure',
   'static-Closure',
 ]);
+
+function splitTopLevelCommas(input: string): string[] {
+  const parts: string[] = [];
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+  let start = 0;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '<') angle++;
+    else if (ch === '>') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === ',' && angle === 0 && brace === 0 && paren === 0) {
+      parts.push(input.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+
+  const tail = input.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function stripNullable(typeExpr: string): string {
+  let clean = typeExpr.trim();
+  if (clean.startsWith('?')) clean = clean.slice(1).trim();
+  if (clean.startsWith('(') && clean.endsWith(')')) clean = clean.slice(1, -1).trim();
+  if (clean.includes('|')) {
+    const branches = clean
+      .split('|')
+      .map((b) => b.trim())
+      .filter((b) => b !== '' && b.toLowerCase() !== 'null');
+    if (branches.length > 0) clean = branches[0];
+  }
+  return clean;
+}
+
+function parseGenericTypeExpr(typeExpr: string): { base: string; args: string[] } {
+  const clean = stripNullable(typeExpr);
+  const ltIdx = clean.indexOf('<');
+  if (ltIdx !== -1 && clean.endsWith('>')) {
+    const base = clean.slice(0, ltIdx).trim();
+    const inner = clean.slice(ltIdx + 1, -1).trim();
+    return { base, args: splitTopLevelCommas(inner) };
+  }
+  return { base: clean, args: [] };
+}
+
+function substituteTemplateExpr(typeExpr: string, subs: Map<string, string>): string {
+  if (subs.size === 0) return typeExpr;
+  return typeExpr.replace(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g, (m) => subs.get(m) ?? m);
+}
+
+function unwrapArrayElementType(typeExpr: string, keyExpr?: string): string | null {
+  const clean = stripNullable(typeExpr);
+  if (!clean) return null;
+
+  if (clean.endsWith('[]')) {
+    return clean.slice(0, -2).trim();
+  }
+
+  const shapeMatch = /^(?:array|non-empty-array)\{([\s\S]+)\}$/.exec(clean);
+  if (shapeMatch && keyExpr) {
+    const litKey = /^['"]([^'"]+)['"]$/.exec(keyExpr.trim())?.[1] || keyExpr.trim();
+    const fields = splitTopLevelCommas(shapeMatch[1]);
+    for (const field of fields) {
+      const fm = /^([a-zA-Z0-9_-]+)\??\s*:\s*([\s\S]+)$/.exec(field);
+      if (fm && fm[1] === litKey) {
+        return fm[2].trim();
+      }
+    }
+  }
+
+  const { base, args } = parseGenericTypeExpr(clean);
+  const lowerBase = base.toLowerCase();
+  if (
+    lowerBase === 'list' ||
+    lowerBase === 'non-empty-list' ||
+    lowerBase === 'array' ||
+    lowerBase === 'non-empty-array' ||
+    lowerBase === 'iterable' ||
+    lowerBase === 'traversable' ||
+    lowerBase === 'iterator' ||
+    lowerBase === 'generator'
+  ) {
+    if (args.length === 1) return args[0];
+    if (args.length >= 2) return args[1];
+  }
+
+  return null;
+}
+
+function extractInlineVarType(line: string): { typeExpr: string; varName: string | null } | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?var\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+  const body = tagMatch[1].replace(/\*\/\s*$/, '').trim();
+
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+  let varIndex = -1;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angle++;
+    else if (ch === '>') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '$' && angle === 0 && brace === 0 && paren === 0) {
+      varIndex = i;
+      break;
+    }
+  }
+
+  if (varIndex !== -1) {
+    const vm = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
+    const typeExpr = body.slice(0, varIndex).trim();
+    if (vm && typeExpr) {
+      return { typeExpr, varName: `$${vm[1]}` };
+    }
+    return null;
+  }
+
+  return body ? { typeExpr: body, varName: null } : null;
+}
 
 function parseMagicPropertyLine(line: string): ParsedMagicProperty | null {
   const tagMatch = /@(?:phpstan-|psalm-)?property(?:-(read|write))?\s+(.+)/.exec(line);
@@ -826,12 +960,45 @@ function getCursorZone(doc: Text, pos: number): CursorZone {
   const start = Math.max(0, pos - 24000);
   const text = doc.sliceString(start, pos);
   let state: CursorZone = 'code';
+  let inDoubleString = false;
+  let interpBraceDepth = 0;
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     const next = text[i + 1];
 
+    if (inDoubleString && interpBraceDepth === 0) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '{' && next === '$') {
+        interpBraceDepth = 1;
+        state = 'code';
+        continue;
+      }
+      if (ch === '"') {
+        inDoubleString = false;
+        state = 'code';
+      }
+      continue;
+    }
+
     if (state === 'code') {
+      if (inDoubleString && interpBraceDepth > 0) {
+        if (ch === '{') {
+          interpBraceDepth++;
+          continue;
+        }
+        if (ch === '}') {
+          interpBraceDepth--;
+          if (interpBraceDepth === 0) {
+            state = 'string';
+          }
+          continue;
+        }
+      }
+
       if (ch === "'") {
         state = 'string';
         i++;
@@ -850,19 +1017,8 @@ function getCursorZone(doc: Text, pos: number): CursorZone {
       }
 
       if (ch === '"') {
+        inDoubleString = true;
         state = 'string';
-        i++;
-        while (i < text.length) {
-          if (text[i] === '\\') {
-            i += 2;
-            continue;
-          }
-          if (text[i] === '"') {
-            state = 'code';
-            break;
-          }
-          i++;
-        }
         continue;
       }
 
@@ -997,6 +1153,7 @@ function stripLineNonCode(line: string, blockState: { inBlock: boolean }): strin
 function cloneClassInfo(cls: ClassInfo): ClassInfo {
   return {
     ...cls,
+    templateParams: [...cls.templateParams],
     parents: [...cls.parents],
     traits: [...cls.traits],
     methods: new Map(cls.methods),
@@ -1063,10 +1220,10 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
       const importAliasMatch = /@(?:phpstan-|psalm-)?import-type\s+([A-Za-z_][a-zA-Z0-9_]*)(?:.*?\bas\s+([A-Za-z_][a-zA-Z0-9_]*))?/.exec(text);
       if (importAliasMatch) symbols.typeAliases.add(importAliasMatch[2] || importAliasMatch[1]);
 
-      const varDocMatch = /@var\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)(?:<[^>]*>)?\s+(\$[a-zA-Z_][a-zA-Z0-9_]*)/.exec(text);
-      if (varDocMatch) {
+      const parsedVarDoc = extractInlineVarType(text);
+      if (parsedVarDoc && parsedVarDoc.varName) {
         const current = scopeStack[scopeStack.length - 1];
-        current.varTypes.set(varDocMatch[2], varDocMatch[1]);
+        current.varTypes.set(parsedVarDoc.varName, parsedVarDoc.typeExpr);
       }
 
       if (trimmed.includes('*/')) {
@@ -1141,6 +1298,12 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
       const parents: string[] = [];
       extractHeritageTargets(tail, activeNs, parents);
 
+      const templateParams: string[] = [];
+      for (const docLine of pendingDocblockLines) {
+        const classTmpl = /@(?:phpstan-|psalm-)?template(?:-covariant|-contravariant)?\s+([A-Z][a-zA-Z0-9_]*)/.exec(docLine);
+        if (classTmpl) templateParams.push(classTmpl[1]);
+      }
+
       const fqcn = currentNamespace ? `${currentNamespace}\\${name}` : name;
       pendingClass = {
         name,
@@ -1148,6 +1311,7 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
         namespace: currentNamespace,
         sourceFile,
         kind,
+        templateParams,
         parents,
         traits: [],
         startLine: lineNum,
@@ -1169,6 +1333,7 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
           pendingClass.properties.set(magicProp.name, {
             name: magicProp.name,
             detail: formatMagicPropDetail(magicProp, name),
+            rawType: magicProp.type,
           });
         }
 
@@ -1178,19 +1343,24 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
             name: magicMethod.name,
             detail: formatMagicMethodDetail(magicMethod),
             zeroArgs: magicMethod.zeroArgs,
+            returnType: magicMethod.returnType,
           };
           if (magicMethod.isStatic) pendingClass.staticMethods.set(magicMethod.name, info);
           else pendingClass.methods.set(magicMethod.name, info);
         }
       }
       pendingDocblockLines = [];
-    } else if (trimmed !== '' && !trimmed.startsWith('#[') && pendingDocblockLines.length > 0) {
+    }
+
+    let memberDocLines: string[] = [];
+    if (!classDeclMatch && trimmed !== '' && !trimmed.startsWith('#[') && pendingDocblockLines.length > 0) {
+      memberDocLines = pendingDocblockLines;
       const assignMatch = /^\s*(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=/.exec(codeText);
       if (assignMatch) {
         for (const docLine of pendingDocblockLines) {
-          const unnamedVar = /@var\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)/.exec(docLine);
+          const unnamedVar = extractInlineVarType(docLine);
           if (unnamedVar) {
-            currentScope.varTypes.set(assignMatch[1], unnamedVar[1]);
+            currentScope.varTypes.set(assignMatch[1], unnamedVar.typeExpr);
             break;
           }
         }
@@ -1209,10 +1379,23 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
         if (!fnName.startsWith('__')) {
           const beforeFn = codeText.slice(0, fnDeclMatch.index);
           const isStatic = /\bstatic\b/.test(beforeFn);
+          let returnType: string | undefined;
+          for (const docLine of memberDocLines) {
+            const retDoc = /@(?:phpstan-|psalm-)?return\s+(.+)/.exec(docLine);
+            if (retDoc) {
+              returnType = retDoc[1].replace(/\*\/\s*$/, '').trim();
+              break;
+            }
+          }
+          if (!returnType) {
+            const nativeRet = /\)\s*:\s*([?\\A-Za-z0-9_|&]+)/.exec(codeText);
+            if (nativeRet) returnType = nativeRet[1];
+          }
           const info: MethodMemberInfo = {
             name: fnName,
             detail: isStatic ? `${activeClass.name}::` : `${activeClass.name}->`,
             zeroArgs,
+            returnType,
           };
           if (isStatic) activeClass.staticMethods.set(fnName, info);
           else activeClass.methods.set(fnName, info);
@@ -1269,12 +1452,22 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
     let isClassPropertyLine = false;
 
     if (classForMembers) {
+      let docPropType: string | undefined;
+      for (const docLine of memberDocLines) {
+        const parsed = extractInlineVarType(docLine);
+        if (parsed) {
+          docPropType = parsed.typeExpr;
+          break;
+        }
+      }
+
       const propRegex = /\b(?:public|protected|private)\s+(?:(?:static|readonly|private\(set\)|protected\(set\))\s+)*(?:([?\\a-zA-Z0-9_|&]+)\s+)?\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
       let pm: RegExpExecArray | null;
       while ((pm = propRegex.exec(codeText)) !== null) {
         if (inClassDirectBody) isClassPropertyLine = true;
-        const propType = pm[1] ? `${pm[1]} · ${classForMembers.name}` : classForMembers.name;
-        const propInfo: PropertyMemberInfo = { name: pm[2], detail: propType };
+        const rawType = (inClassDirectBody && docPropType) ? docPropType : pm[1];
+        const propType = rawType ? `${rawType} · ${classForMembers.name}` : classForMembers.name;
+        const propInfo: PropertyMemberInfo = { name: pm[2], detail: propType, rawType };
         if (/\bstatic\b/.test(pm[0])) {
           classForMembers.staticProperties.set(pm[2], propInfo);
         } else {
@@ -1331,7 +1524,20 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
     if (!isClassPropertyLine && !inClassDirectBody) {
       const newMatch = /(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*new\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)/.exec(codeText);
       if (newMatch) {
-        targetVarScope.varTypes.set(newMatch[1], newMatch[2]);
+        const existingType = targetVarScope.varTypes.get(newMatch[1]);
+        if (!existingType || !existingType.includes('<')) {
+          targetVarScope.varTypes.set(newMatch[1], newMatch[2]);
+        }
+      }
+
+      const arrLiteralNew = /(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*\[\s*(?:[^,\]]+=>\s*)?new\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)/.exec(codeText);
+      if (arrLiteralNew && !targetVarScope.varTypes.has(arrLiteralNew[1])) {
+        targetVarScope.varTypes.set(arrLiteralNew[1], `list<${arrLiteralNew[2]}>`);
+      }
+
+      const arrPushNew = /(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*\[[^\]]*\]\s*=\s*new\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)/.exec(codeText);
+      if (arrPushNew && !targetVarScope.varTypes.has(arrPushNew[1])) {
+        targetVarScope.varTypes.set(arrPushNew[1], `list<${arrPushNew[2]}>`);
       }
 
       const typedParamRegex = /\??\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)\s+(\$[a-zA-Z_][a-zA-Z0-9_]*)/g;
@@ -1592,6 +1798,77 @@ function collectClassHierarchyMembers(
   return { methods, properties, staticMethods, staticProperties, constants, cases };
 }
 
+function resolveExpressionType(
+  chainExpr: string,
+  enclosingClass: ClassInfo | null,
+  activeBlock: NamespaceBlock,
+  varTypes: Map<string, string>,
+  allClassesByFqcn: Map<string, ClassInfo>,
+  allClassesByShort: Map<string, ClassInfo>
+): string | null {
+  const rootMatch = /^(\$[a-zA-Z_][a-zA-Z0-9_]*)/.exec(chainExpr);
+  if (!rootMatch) return null;
+
+  const rootVar = rootMatch[1];
+  let currentType: string | null =
+    rootVar === '$this'
+      ? enclosingClass?.fqcn || null
+      : varTypes.get(rootVar) || null;
+
+  if (!currentType) return null;
+
+  let rest = chainExpr.slice(rootVar.length);
+
+  while (rest.length > 0 && currentType) {
+    const bracketStep = /^\[([^\]]*)\]/.exec(rest);
+    if (bracketStep) {
+      currentType = unwrapArrayElementType(currentType, bracketStep[1]);
+      rest = rest.slice(bracketStep[0].length);
+      continue;
+    }
+
+    const memberStep = /^\??->([a-zA-Z_][a-zA-Z0-9_]*)(\([^()]*\))?/.exec(rest);
+    if (memberStep) {
+      const memberName = memberStep[1];
+      const isCall = Boolean(memberStep[2]);
+      const { base, args } = parseGenericTypeExpr(currentType);
+      const cls = resolveClassInfo(base, activeBlock, allClassesByFqcn, allClassesByShort);
+      if (!cls) return null;
+
+      const subs = new Map<string, string>();
+      for (let i = 0; i < cls.templateParams.length && i < args.length; i++) {
+        subs.set(cls.templateParams[i], args[i]);
+      }
+
+      const members = collectClassHierarchyMembers(cls, activeBlock, allClassesByFqcn, allClassesByShort);
+      let nextType: string | null = null;
+
+      if (isCall) {
+        const hit = members.methods.find((m) => m.name === memberName);
+        nextType = hit?.returnType || null;
+      } else {
+        const hit = members.properties.find((p) => p.name === memberName);
+        nextType = hit?.rawType || null;
+      }
+
+      if (!nextType) return null;
+      if (nextType === 'self' || nextType === 'static' || nextType === '$this') {
+        nextType = currentType;
+      } else {
+        nextType = substituteTemplateExpr(nextType, subs);
+      }
+
+      currentType = nextType;
+      rest = rest.slice(memberStep[0].length);
+      continue;
+    }
+
+    break;
+  }
+
+  return currentType;
+}
+
 function findEnclosingClass(symbols: FileSymbols, lineNumber: number): ClassInfo | null {
   for (const cls of symbols.classesByFqcn.values()) {
     if (lineNumber >= cls.startLine && lineNumber <= cls.endLine) {
@@ -1705,7 +1982,9 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       allTypeAliases,
     } = mergeProjectSymbols(localSymbols, projectCtx);
 
-    const currentLine = state.doc.lineAt(pos).number;
+    const lineObj = state.doc.lineAt(pos);
+    const currentLine = lineObj.number;
+    const lineBeforeCursor = lineObj.text.slice(0, pos - lineObj.from);
     const rawEnclosing = findEnclosingClass(localSymbols, currentLine);
     const enclosingClass = rawEnclosing
       ? allClassesByFqcn.get(rawEnclosing.fqcn.toLowerCase()) || rawEnclosing
@@ -1907,25 +2186,34 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       };
     }
 
-    const objMatch = context.matchBefore(/(\$[a-zA-Z_][a-zA-Z0-9_]*)\??->([a-zA-Z0-9_]*)/);
-    if (objMatch) {
-      const arrowIdx = objMatch.text.lastIndexOf('->');
-      const varName = objMatch.text.slice(0, arrowIdx).replace(/\?$/, '');
-      const from = objMatch.from + arrowIdx + 2;
+    const anyArrowBefore = /\??->([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor);
+    if (anyArrowBefore) {
+      const from = pos - anyArrowBefore[1].length;
+      const chainMatch = /((?:\$[a-zA-Z_][a-zA-Z0-9_]*)(?:(?:\??->[a-zA-Z_][a-zA-Z0-9_]*(?:\([^()]*\))?)|(?:\[[^\]]*\]))*)\??->([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor);
+      const chainExpr = chainMatch ? chainMatch[1] : null;
 
-      const targetClassName = varName === '$this'
-        ? enclosingClass?.fqcn || null
-        : visible.varTypes.get(varName) || null;
+      const resolvedExpr = chainExpr
+        ? resolveExpressionType(
+            chainExpr,
+            enclosingClass,
+            activeBlock,
+            visible.varTypes,
+            allClassesByFqcn,
+            allClassesByShort
+          )
+        : null;
 
-      if (targetClassName === 'PDO') {
+      const targetBase = resolvedExpr ? parseGenericTypeExpr(resolvedExpr).base : null;
+
+      if (targetBase === 'PDO') {
         return { from, options: PDO_INSTANCE_COMPLETIONS, validFor: /^[a-zA-Z0-9_]*$/ };
       }
-      if (targetClassName === 'Generator') {
+      if (targetBase === 'Generator') {
         return { from, options: GENERATOR_INSTANCE_COMPLETIONS, validFor: /^[a-zA-Z0-9_]*$/ };
       }
 
-      const targetClass = targetClassName
-        ? resolveClassInfo(targetClassName, activeBlock, allClassesByFqcn, allClassesByShort)
+      const targetClass = targetBase
+        ? resolveClassInfo(targetBase, activeBlock, allClassesByFqcn, allClassesByShort)
         : null;
       const options: Completion[] = [];
 
@@ -1983,7 +2271,6 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
 
     const wordMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_]*/);
     if (wordMatch) {
-      const lineObj = state.doc.lineAt(pos);
       const beforeWord = lineObj.text.slice(0, wordMatch.from - lineObj.from);
       const afterFunctionKeyword = /\bfunction\s+&?$/.test(beforeWord);
 
