@@ -792,16 +792,37 @@ function mountWorkspaceFiles(
   );
 }
 
-async function fetchBundle(baseUrl: string): Promise<{ dirs: string[]; files: Record<string, string> }> {
+function formatMb(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+async function fetchBundle(
+  baseUrl: string,
+  onProgress: (ratio: number) => void
+): Promise<{ dirs: string[]; files: Record<string, string> }> {
   const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
   const gzUrl = `${cleanBaseUrl}wasm/typephp-runtime.json.gz`;
   const fallbackUrl = `${cleanBaseUrl}wasm/typephp-runtime.json`;
 
   try {
     const res = await fetch(gzUrl);
-    if (res.ok && typeof DecompressionStream !== 'undefined') {
-      const stream = res.body!.pipeThrough(new DecompressionStream('gzip'));
+    if (res.ok && res.body && typeof DecompressionStream !== 'undefined') {
+      const contentLen = Number(res.headers.get('content-length')) || 450000;
+      let loaded = 0;
+
+      const monitor = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          loaded += chunk.byteLength;
+          onProgress(Math.min(1, loaded / contentLen));
+          controller.enqueue(chunk);
+        },
+      });
+
+      const stream = res.body
+        .pipeThrough(monitor)
+        .pipeThrough(new DecompressionStream('gzip'));
       const text = await new Response(stream).text();
+      onProgress(1);
       return JSON.parse(text);
     }
   } catch {}
@@ -810,7 +831,25 @@ async function fetchBundle(baseUrl: string): Promise<{ dirs: string[]; files: Re
   if (!res.ok) {
     throw new Error(`Failed to load runtime bundle (${fallbackUrl})`);
   }
+
+  if (res.body) {
+    const contentLen = Number(res.headers.get('content-length')) || 4000000;
+    let loaded = 0;
+    const monitor = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        loaded += chunk.byteLength;
+        onProgress(Math.min(1, loaded / contentLen));
+        controller.enqueue(chunk);
+      },
+    });
+    const text = await new Response(res.body.pipeThrough(monitor)).text();
+    onProgress(1);
+    const data = JSON.parse(text);
+    return data.dirs && data.files ? data : { dirs: [], files: data };
+  }
+
   const data = await res.json();
+  onProgress(1);
   if (data.dirs && data.files) {
     return data;
   }
@@ -819,18 +858,116 @@ async function fetchBundle(baseUrl: string): Promise<{ dirs: string[]; files: Re
 }
 
 async function initRuntime(baseUrl: string) {
+  let lastPercent = 0;
+  let lastEmitTime = 0;
+
+  let wasmRatio = 0;
+  let bundleRatio = 0;
+  let wasmCompiled = false;
+  let mountRatio = 0;
+
+  const emitProgress = (message: string, force = false) => {
+    const raw =
+      3 +
+      wasmRatio * 67 +
+      bundleRatio * 15 +
+      (wasmCompiled ? 5 : 0) +
+      mountRatio * 10;
+    const percent = Math.max(lastPercent, Math.min(100, Math.round(raw)));
+    const now = performance.now();
+
+    if (!force && percent === lastPercent && now - lastEmitTime < 80) {
+      return;
+    }
+
+    lastPercent = percent;
+    lastEmitTime = now;
+    self.postMessage({ type: 'STATUS', message, progress: percent });
+  };
+
   try {
-    self.postMessage({ type: 'STATUS', message: 'Loading PHP 8.5 WebAssembly engine...' });
+    emitProgress('Loading PHP 8.5 WebAssembly loader...', true);
 
-    const bundlePromise = fetchBundle(baseUrl);
+    const bundlePromise = fetchBundle(baseUrl, (ratio) => {
+      bundleRatio = ratio;
+      if (wasmRatio === 0) {
+        emitProgress('Downloading TypePHP runtime bundle...');
+      }
+    });
 
-    const loaderModule = await getPHPLoaderModule('asyncify');
-    const runtimeId = await loadPHPRuntime(loaderModule);
+    const loaderModule: any = await getPHPLoaderModule('asyncify');
+    const knownWasmBytes =
+      typeof loaderModule?.dependenciesTotalSize === 'number' && loaderModule.dependenciesTotalSize > 0
+        ? loaderModule.dependenciesTotalSize
+        : 0;
+
+    const nativeFetch = self.fetch.bind(self);
+    self.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const response = await nativeFetch(input, init);
+      const url = typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+
+      if (!url.includes('.wasm') || !response.ok || !response.body) {
+        return response;
+      }
+
+      const encoding = response.headers.get('content-encoding');
+      const headerLen = Number(response.headers.get('content-length')) || 0;
+      const totalBytes = encoding
+        ? (knownWasmBytes || headerLen)
+        : (headerLen || knownWasmBytes);
+
+      let loadedBytes = 0;
+      const monitor = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          loadedBytes += chunk.byteLength;
+          if (totalBytes > 0) {
+            wasmRatio = Math.min(1, loadedBytes / totalBytes);
+            emitProgress(
+              `Downloading PHP 8.5 WebAssembly (${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MB)...`
+            );
+          } else {
+            wasmRatio = Math.min(0.95, loadedBytes / 10000000);
+            emitProgress(`Downloading PHP 8.5 WebAssembly (${formatMb(loadedBytes)} MB)...`);
+          }
+          controller.enqueue(chunk);
+        },
+      });
+
+      const headers = new Headers(response.headers);
+      headers.delete('content-encoding');
+      headers.delete('content-length');
+      if (!headers.get('content-type')) {
+        headers.set('content-type', 'application/wasm');
+      }
+
+      return new Response(response.body.pipeThrough(monitor), {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    };
+
+    let runtimeId: number;
+    try {
+      emitProgress('Downloading PHP 8.5 WebAssembly...', true);
+      runtimeId = await loadPHPRuntime(loaderModule);
+    } finally {
+      self.fetch = nativeFetch;
+    }
+
+    wasmRatio = 1;
+    wasmCompiled = true;
+    emitProgress('Compiling WebAssembly & preparing TypePHP...', true);
+
     php = new PHP(runtimeId);
-
-    self.postMessage({ type: 'STATUS', message: 'Mounting virtual filesystem...' });
-
     const bundle = await bundlePromise;
+    bundleRatio = 1;
+
+    emitProgress('Mounting virtual filesystem...', true);
 
     for (const dir of bundle.dirs) {
       try {
@@ -838,8 +975,15 @@ async function initRuntime(baseUrl: string) {
       } catch {}
     }
 
-    for (const [filePath, content] of Object.entries(bundle.files)) {
+    const entries = Object.entries(bundle.files);
+    const totalFiles = entries.length || 1;
+    for (let i = 0; i < entries.length; i++) {
+      const [filePath, content] = entries[i];
       php.writeFile(filePath, content);
+      if ((i + 1) % 25 === 0 || i === entries.length - 1) {
+        mountRatio = (i + 1) / totalFiles;
+        emitProgress(`Mounting virtual filesystem (${i + 1} / ${totalFiles} files)...`);
+      }
     }
 
     makeDirectory(php, '/workspace');
@@ -847,8 +991,11 @@ async function initRuntime(baseUrl: string) {
     php.writeFile('/workspace/transformer.php', TRANSFORMER_PHP);
     php.writeFile('/workspace/linter.php', LINTER_PHP);
 
+    mountRatio = 1;
+    emitProgress('Ready (PHP 8.5 WebAssembly)', true);
+
     isReady = true;
-    self.postMessage({ type: 'READY', version: 'PHP 8.5 (WebAssembly)' });
+    self.postMessage({ type: 'READY', version: 'PHP 8.5 (WebAssembly)', progress: 100 });
   } catch (error: any) {
     console.error('[Playground Worker Error]', error);
     self.postMessage({

@@ -137,6 +137,7 @@
           <div class="transform-loading-text">
             <span v-if="isWasmSettingUp" class="transform-status-text">
               {{ statusMessage || 'Initializing PHP 8.5 WebAssembly...' }}
+              <strong class="boot-percent">{{ bootProgress }}%</strong>
               <span class="cold-start-tag">(one-time browser setup)</span>
             </span>
             <span v-else class="transform-status-text">
@@ -151,7 +152,7 @@
     </div>
 
     <PlaygroundOutput v-if="hasRun" mode="embedded" :stdout="stdout" :stderr="stderr" :exit-code="exitCode"
-      :duration="duration" :status-message="statusMessage" :is-running="isRunning" :report="report"
+      :duration="duration" :status-message="statusMessage" :boot-progress="bootProgress" :is-running="isRunning" :report="report"
       :is-report-mode-active="localConfig.onViolation === 'report'" :report-view-mode="snippetReportViewMode"
       @run="runSnippet" @clear="clearConsole" @clear-report="report = null"
       @update:report-view-mode="snippetReportViewMode = $event" @close="hasRun = false" />
@@ -257,6 +258,7 @@ const hasRun = ref<boolean>(false);
 const copied = ref<boolean>(false);
 
 const statusMessage = ref<string>('');
+const bootProgress = ref<number>(0);
 const isEngineReady = ref<boolean>(false);
 
 const stdout = ref<string>('');
@@ -404,9 +406,11 @@ onMounted(() => {
   const engine = getTypePHPEngine(site.value.base || '/');
   isEngineReady.value = engine.isEngineReady();
   statusMessage.value = engine.getStatus();
+  bootProgress.value = engine.getProgress();
 
-  engine.onStatus((status) => {
+  engine.onStatus((status, progress) => {
     statusMessage.value = status;
+    bootProgress.value = progress;
     isEngineReady.value = engine.isEngineReady();
   });
 
@@ -927,6 +931,12 @@ function copyCode() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.boot-percent {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  color: var(--vp-c-brand-1);
 }
 
 .cold-start-tag {

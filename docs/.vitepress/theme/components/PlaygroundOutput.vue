@@ -170,25 +170,24 @@
       <!-- 1. Console Stream Tab View -->
       <div v-if="activeTab === 'console'" class="console-view"
         :class="{ 'is-executing': isRunning && (stdout || stderr) }">
-        <!-- Only show the big block indicator if console is completely empty on first run -->
-        <div v-if="isRunning && !stdout && !stderr" class="running-indicator">
-          <span class="spinner"></span>
+        <div v-if="isRunning && !stdout && !stderr" class="running-indicator-wrap">
+          <div class="running-indicator">
+            <span class="spinner"></span>
 
-          <!-- 1. Cold start: Downloading / Mounting Wasm bundle -->
-          <span v-if="statusMessage && statusMessage.toLowerCase().includes('webassembly')">
-            {{ statusMessage }}
-            <span class="cold-start-tag">(one-time browser setup)</span>
-          </span>
+            <span v-if="bootProgress < 100" class="running-label">
+              {{ statusMessage || 'Initializing PHP 8.5 WebAssembly...' }}
+              <strong class="running-percent">{{ bootProgress }}%</strong>
+              <span class="cold-start-tag">(one-time browser setup)</span>
+            </span>
 
-          <span v-else-if="statusMessage && statusMessage.toLowerCase().includes('mounting')">
-            Mounting virtual filesystem...
-            <span class="cold-start-tag">(one-time browser setup)</span>
-          </span>
+            <span v-else>
+              Executing code in PHP 8.5...
+            </span>
+          </div>
 
-          <!-- 2. Warm run: Actually executing PHP -->
-          <span v-else>
-            Executing code in PHP 8.5...
-          </span>
+          <div v-if="bootProgress < 100" class="console-boot-track">
+            <div class="console-boot-fill" :style="{ width: `${bootProgress}%` }"></div>
+          </div>
         </div>
 
         <pre v-if="stdout" class="stdout-stream">{{ stdout }}</pre>
@@ -320,6 +319,7 @@ const props = withDefaults(defineProps<{
   exitCode: number | null;
   duration: string;
   statusMessage: string;
+  bootProgress?: number;
   isRunning: boolean;
   position?: 'bottom' | 'side';
   report?: AuditReportDocument | null;
@@ -328,6 +328,7 @@ const props = withDefaults(defineProps<{
   mode?: 'drawer' | 'embedded';
 }>(), {
   position: 'bottom',
+  bootProgress: 100,
   report: null,
   isReportModeActive: false,
   reportViewMode: 'cards',
@@ -1044,6 +1045,41 @@ defineExpose({
   font-size: 12px;
   color: var(--vp-c-brand-1);
   margin-bottom: 8px;
+}
+
+.running-indicator-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.running-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.running-percent {
+  font-family: var(--vp-font-family-mono);
+  color: var(--vp-c-brand-1);
+}
+
+.console-boot-track {
+  width: 100%;
+  max-width: 340px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--vp-c-bg-mute);
+  overflow: hidden;
+}
+
+.console-boot-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--vp-c-brand-1);
+  transition: width 0.14s ease-out;
 }
 
 .spinner {

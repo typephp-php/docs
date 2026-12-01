@@ -18,7 +18,7 @@ interface QueueItem {
   reject: (err: any) => void;
 }
 
-export type StatusListener = (status: string) => void;
+export type StatusListener = (status: string, progress: number) => void;
 
 class TypePHPEngine {
   private worker: Worker | null = null;
@@ -30,6 +30,7 @@ class TypePHPEngine {
   private activeItem: QueueItem | null = null;
 
   private currentStatus: string = 'Initializing PHP 8.5 WebAssembly...';
+  private currentProgress: number = 0;
   private statusListeners: StatusListener[] = [];
 
   public isEngineReady(): boolean {
@@ -40,20 +41,27 @@ class TypePHPEngine {
     return this.currentStatus;
   }
 
+  public getProgress(): number {
+    return this.currentProgress;
+  }
+
   public onStatus(listener: StatusListener): () => void {
     this.statusListeners.push(listener);
-    listener(this.currentStatus);
+    listener(this.currentStatus, this.currentProgress);
 
     return () => {
       this.statusListeners = this.statusListeners.filter((l) => l !== listener);
     };
   }
 
-  private notifyStatus(status: string): void {
+  private notifyStatus(status: string, progress?: number): void {
     this.currentStatus = status;
+    if (typeof progress === 'number') {
+      this.currentProgress = progress;
+    }
     for (const listener of this.statusListeners) {
       try {
-        listener(status);
+        listener(status, this.currentProgress);
       } catch (err) {
         console.error('[TypePHPEngine StatusListener Error]', err);
       }
@@ -83,12 +91,12 @@ class TypePHPEngine {
 
           switch (data.type) {
             case 'STATUS':
-              this.notifyStatus(data.message);
+              this.notifyStatus(data.message, data.progress);
               break;
 
             case 'READY':
               this.isReady = true;
-              this.notifyStatus(`Ready (${data.version})`);
+              this.notifyStatus(`Ready (${data.version})`, 100);
               resolve();
               this.processNext();
               break;

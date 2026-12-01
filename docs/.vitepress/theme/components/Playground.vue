@@ -29,7 +29,12 @@
 
     <main :class="['playground-workspace', `layout-${effectivePosition}`]">
       <div class="editor-pane">
-        <PlaygroundLoadingOverlay :is-ready="isReady" :init-error="initError" :status="workerStatus" />
+        <PlaygroundLoadingOverlay
+          :is-ready="isReady"
+          :init-error="initError"
+          :status="workerStatus"
+          :progress="workerProgress"
+        />
 
         <PlaygroundFileTabs
           ref="fileTabsRef"
@@ -151,6 +156,7 @@ const isReady = ref<boolean>(false);
 const isRunning = ref<boolean>(false);
 const initError = ref<boolean>(false);
 const workerStatus = ref<string>('Initializing PHP 8.5 WebAssembly...');
+const workerProgress = ref<number>(0);
 
 const stdout = ref<string>('');
 const stderr = ref<string>('');
@@ -505,10 +511,14 @@ onMounted(async () => {
       switch (data.type) {
         case 'STATUS':
           workerStatus.value = data.message;
+          if (typeof data.progress === 'number') {
+            workerProgress.value = data.progress;
+          }
           break;
 
         case 'READY':
           isReady.value = true;
+          workerProgress.value = 100;
           workerStatus.value = `Ready (${data.version})`;
           triggerTransform();
           scheduleLint(true);
