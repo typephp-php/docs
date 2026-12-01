@@ -5,13 +5,46 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete';
 import { EditorView } from '@codemirror/view';
-import { Text } from '@codemirror/state';
+import { Text, type ChangeSpec } from '@codemirror/state';
 
 type CursorZone = 'docblock' | 'blockComment' | 'lineComment' | 'string' | 'code';
 
 export interface ProjectContextProvider {
   files?: Record<string, string>;
   activeFile?: string;
+}
+
+interface SymbolEntry {
+  name: string;
+  fqcn: string;
+  namespace: string;
+  sourceFile: string;
+}
+
+interface PropertyMemberInfo {
+  name: string;
+  detail: string;
+}
+
+interface MethodMemberInfo {
+  name: string;
+  detail: string;
+  zeroArgs: boolean;
+}
+
+interface NamespaceBlock {
+  name: string;
+  bracketed: boolean;
+  startLine: number;
+  openLine: number;
+  endLine: number;
+  enterBraceDepth: number;
+  indent: string;
+  lastUseLine: number | null;
+  lastUseIndent: string;
+  imports: Map<string, string>;
+  functionImports: Map<string, string>;
+  constImports: Map<string, string>;
 }
 
 interface ClassInfo {
@@ -25,10 +58,10 @@ interface ClassInfo {
   startLine: number;
   endLine: number;
   enterBraceDepth: number;
-  methods: Set<string>;
-  staticMethods: Set<string>;
-  properties: Set<string>;
-  staticProperties: Set<string>;
+  methods: Map<string, MethodMemberInfo>;
+  staticMethods: Map<string, MethodMemberInfo>;
+  properties: Map<string, PropertyMemberInfo>;
+  staticProperties: Map<string, PropertyMemberInfo>;
   constants: Set<string>;
   cases: Set<string>;
 }
@@ -44,15 +77,12 @@ interface VariableScope {
   varTypes: Map<string, string>;
 }
 
-interface SymbolEntry {
-  name: string;
-  fqcn: string;
-  sourceFile: string;
-}
-
 interface FileSymbols {
-  namespace: string;
+  phpOpenLine: number;
+  declareLine: number | null;
+  namespaceBlocks: NamespaceBlock[];
   classes: Map<string, ClassInfo>;
+  classesByFqcn: Map<string, ClassInfo>;
   functions: Map<string, SymbolEntry>;
   constants: Map<string, SymbolEntry>;
   scopes: VariableScope[];
@@ -61,14 +91,197 @@ interface FileSymbols {
   typeAliases: Set<string>;
 }
 
+interface ParsedMagicProperty {
+  name: string;
+  type: string;
+  access: 'property' | 'read' | 'write';
+}
+
+interface ParsedMagicMethod {
+  name: string;
+  isStatic: boolean;
+  returnType: string;
+  params: string;
+  zeroArgs: boolean;
+}
+
 const docSymbolCache = new WeakMap<Text, FileSymbols>();
 const siblingSymbolCache = new Map<string, { content: string; symbols: FileSymbols }>();
+
+const CALLABLE_TYPE_NAMES = new Set([
+  'callable',
+  'Closure',
+  'closure',
+  'pure-callable',
+  'pure-Closure',
+  'pure-closure',
+  'static-closure',
+  'static-Closure',
+]);
+
+function parseMagicPropertyLine(line: string): ParsedMagicProperty | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?property(?:-(read|write))?\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+
+  const access = (tagMatch[1] as 'read' | 'write' | undefined) || 'property';
+  const body = tagMatch[2].replace(/\*\/\s*$/, '').trim();
+
+  let angleDepth = 0;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let varIndex = -1;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angleDepth++;
+    else if (ch === '>') angleDepth = Math.max(0, angleDepth - 1);
+    else if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '(') parenDepth++;
+    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === '$' && angleDepth === 0 && braceDepth === 0 && parenDepth === 0) {
+      varIndex = i;
+      break;
+    }
+  }
+
+  if (varIndex === -1) return null;
+  const varMatch = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
+  if (!varMatch) return null;
+
+  return {
+    name: varMatch[1],
+    type: body.slice(0, varIndex).trim() || 'mixed',
+    access,
+  };
+}
+
+function parseMagicMethodLine(line: string): ParsedMagicMethod | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?method\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+
+  let body = tagMatch[1].replace(/\*\/\s*$/, '').trim();
+  let isStatic = false;
+  if (/^static\s+/.test(body)) {
+    isStatic = true;
+    body = body.replace(/^static\s+/, '');
+  }
+
+  let angleDepth = 0;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let methodMatch: { name: string; nameStart: number; openParen: number } | null = null;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angleDepth++;
+    else if (ch === '>') angleDepth = Math.max(0, angleDepth - 1);
+    else if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '(') {
+      if (angleDepth === 0 && braceDepth === 0 && parenDepth === 0) {
+        const before = body.slice(0, i).trimEnd();
+        const identMatch = /([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(before);
+        if (identMatch && !CALLABLE_TYPE_NAMES.has(identMatch[1])) {
+          methodMatch = {
+            name: identMatch[1],
+            nameStart: before.length - identMatch[1].length,
+            openParen: i,
+          };
+          break;
+        }
+      }
+      parenDepth++;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    }
+  }
+
+  if (!methodMatch) return null;
+
+  let closeParen = -1;
+  let pDepth = 0;
+  for (let i = methodMatch.openParen; i < body.length; i++) {
+    if (body[i] === '(') pDepth++;
+    else if (body[i] === ')') {
+      pDepth--;
+      if (pDepth === 0) {
+        closeParen = i;
+        break;
+      }
+    }
+  }
+
+  const returnType = body.slice(0, methodMatch.nameStart).trim() || 'mixed';
+  const params = closeParen !== -1
+    ? body.slice(methodMatch.openParen + 1, closeParen).trim()
+    : '';
+
+  return {
+    name: methodMatch.name,
+    isStatic,
+    returnType,
+    params,
+    zeroArgs: params.length === 0,
+  };
+}
+
+function formatMagicPropDetail(prop: ParsedMagicProperty, owner: string): string {
+  const shortType = prop.type.length > 28 ? `${prop.type.slice(0, 25)}...` : prop.type;
+  if (prop.access === 'read') return `read-only · ${shortType}`;
+  if (prop.access === 'write') return `write-only · ${shortType}`;
+  return `${shortType} · ${owner}`;
+}
+
+function formatMagicMethodDetail(method: ParsedMagicMethod): string {
+  const shortParams = method.params.length > 26 ? `${method.params.slice(0, 23)}...` : method.params;
+  const shortRet = method.returnType.length > 20 ? `${method.returnType.slice(0, 17)}...` : method.returnType;
+  return `(${shortParams}): ${shortRet}`;
+}
+
+function resolveNameInBlock(rawName: string, block: NamespaceBlock): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('\\')) return trimmed.replace(/^\\+/, '');
+
+  const parts = trimmed.split('\\');
+  const imported = block.imports.get(parts[0]);
+  if (imported) {
+    return parts.length > 1 ? `${imported}\\${parts.slice(1).join('\\')}` : imported;
+  }
+
+  return block.name ? `${block.name}\\${trimmed}` : trimmed;
+}
+
+function extractHeritageTargets(tail: string, block: NamespaceBlock, out: string[]): void {
+  const extMatch = /\bextends\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
+  if (extMatch) {
+    const beforeImpl = extMatch[1].split(/\bimplements\b/)[0] || '';
+    for (const raw of beforeImpl.split(',')) {
+      const token = raw.trim().split(/\s+/)[0];
+      if (token && /^[\\A-Za-z_][\\A-Za-z0-9_]*$/.test(token)) {
+        out.push(resolveNameInBlock(token, block));
+      }
+    }
+  }
+
+  const implMatch = /\bimplements\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
+  if (implMatch) {
+    for (const raw of implMatch[1].split(',')) {
+      const token = raw.trim().split(/\s+/)[0];
+      if (token && /^[\\A-Za-z_][\\A-Za-z0-9_]*$/.test(token)) {
+        out.push(resolveNameInBlock(token, block));
+      }
+    }
+  }
+}
 
 function insertBracketed(prefix: string, suffix: string, nextCharGuard: string) {
   return (view: EditorView, _completion: Completion, from: number, to: number) => {
     const nextChar = view.state.doc.sliceString(to, to + 1);
     if (nextChar === nextCharGuard) {
-      const plain = prefix.endsWith(nextCharGuard) ? prefix.slice(0, -1) : prefix;
+      const guardIdx = prefix.indexOf(nextCharGuard);
+      const plain = guardIdx !== -1 ? prefix.slice(0, guardIdx) : prefix;
       view.dispatch({
         changes: { from, to, insert: plain },
         selection: { anchor: from + plain.length },
@@ -108,6 +321,151 @@ function methodCompletion(name: string, detail: string, zeroArgs = false, boost 
   };
 }
 
+function computeAutoImportChange(
+  doc: Text,
+  localSymbols: FileSymbols,
+  activeBlock: NamespaceBlock,
+  importKind: 'class' | 'function' | 'const',
+  shortName: string,
+  fqcn: string,
+  targetNamespace: string,
+  cursorFrom: number
+): { change: ChangeSpec | null; useFqcnInline: boolean } {
+  if (!targetNamespace) {
+    return { change: null, useFqcnInline: false };
+  }
+
+  if (targetNamespace.toLowerCase() === activeBlock.name.toLowerCase()) {
+    return { change: null, useFqcnInline: false };
+  }
+
+  const charBefore = cursorFrom > 0 ? doc.sliceString(cursorFrom - 1, cursorFrom) : '';
+  if (charBefore === '\\') {
+    return { change: null, useFqcnInline: false };
+  }
+
+  const importMap =
+    importKind === 'function'
+      ? activeBlock.functionImports
+      : importKind === 'const'
+        ? activeBlock.constImports
+        : activeBlock.imports;
+
+  const existing = importMap.get(shortName);
+  if (existing) {
+    if (existing.toLowerCase() === fqcn.toLowerCase()) {
+      return { change: null, useFqcnInline: false };
+    }
+    return { change: null, useFqcnInline: true };
+  }
+
+  const usePrefix =
+    importKind === 'function'
+      ? 'use function '
+      : importKind === 'const'
+        ? 'use const '
+        : 'use ';
+  const useStatement = `${usePrefix}${fqcn};`;
+
+  let anchorLineNum: number;
+  let indent: string;
+  let leadingNewlines: string;
+  let trailingNewline: string;
+
+  if (activeBlock.lastUseLine !== null) {
+    anchorLineNum = activeBlock.lastUseLine;
+    indent = activeBlock.lastUseIndent;
+    leadingNewlines = '\n';
+    trailingNewline = '';
+  } else if (activeBlock.bracketed) {
+    anchorLineNum = activeBlock.openLine;
+    indent = activeBlock.indent || '    ';
+    leadingNewlines = '\n';
+    const nextLineBlank =
+      anchorLineNum < doc.lines && doc.line(anchorLineNum + 1).text.trim() === '';
+    trailingNewline = nextLineBlank ? '' : '\n';
+  } else if (activeBlock.name !== '') {
+    anchorLineNum = activeBlock.openLine;
+    indent = '';
+    leadingNewlines = '\n\n';
+    const nextLineBlank =
+      anchorLineNum < doc.lines && doc.line(anchorLineNum + 1).text.trim() === '';
+    trailingNewline = nextLineBlank ? '' : '\n';
+  } else {
+    anchorLineNum = localSymbols.declareLine ?? localSymbols.phpOpenLine;
+    indent = '';
+    leadingNewlines = '\n\n';
+    const nextLineBlank =
+      anchorLineNum < doc.lines && doc.line(anchorLineNum + 1).text.trim() === '';
+    trailingNewline = nextLineBlank ? '' : '\n';
+  }
+
+  if (anchorLineNum < 1 || anchorLineNum > doc.lines) {
+    return { change: null, useFqcnInline: false };
+  }
+
+  const insertPos = doc.line(anchorLineNum).to;
+  if (insertPos > cursorFrom) {
+    return { change: null, useFqcnInline: false };
+  }
+
+  return {
+    change: {
+      from: insertPos,
+      to: insertPos,
+      insert: `${leadingNewlines}${indent}${useStatement}${trailingNewline}`,
+    },
+    useFqcnInline: false,
+  };
+}
+
+function makeAutoImportApply(
+  localSymbols: FileSymbols,
+  activeBlock: NamespaceBlock,
+  importKind: 'class' | 'function' | 'const',
+  shortName: string,
+  fqcn: string,
+  targetNamespace: string,
+  withParens: boolean
+) {
+  return (view: EditorView, _completion: Completion, from: number, to: number) => {
+    const doc = view.state.doc;
+    const { change, useFqcnInline } = computeAutoImportChange(
+      doc,
+      localSymbols,
+      activeBlock,
+      importKind,
+      shortName,
+      fqcn,
+      targetNamespace,
+      from
+    );
+
+    const insertedName = useFqcnInline ? `\\${fqcn}` : shortName;
+    const nextChar = doc.sliceString(to, to + 1);
+    const appendParens = withParens && nextChar !== '(';
+    const wordInsert = appendParens ? `${insertedName}()` : insertedName;
+    const cursorOffset = appendParens ? insertedName.length + 1 : wordInsert.length;
+
+    const changes: ChangeSpec[] = [];
+    let shift = 0;
+
+    if (change) {
+      changes.push(change);
+      shift = typeof (change as { insert?: string }).insert === 'string'
+        ? (change as { insert: string }).insert.length
+        : 0;
+    }
+
+    changes.push({ from, to, insert: wordInsert });
+
+    view.dispatch({
+      changes,
+      selection: { anchor: from + shift + cursorOffset },
+    });
+  };
+}
+
 const PHPDOC_TAG_COMPLETIONS: Completion[] = [
   { label: '@param', apply: '@param ', type: 'keyword', detail: 'Parameter contract', boost: 3 },
   { label: '@return', apply: '@return ', type: 'keyword', detail: 'Return contract', boost: 3 },
@@ -140,10 +498,18 @@ const PHPDOC_TAG_COMPLETIONS: Completion[] = [
   { label: '@phpstan-import-type', apply: '@phpstan-import-type ', type: 'keyword', detail: 'Import type alias', boost: 2 },
   { label: '@psalm-type', apply: '@psalm-type ', type: 'keyword', detail: 'Psalm type alias', boost: 1 },
   { label: '@psalm-import-type', apply: '@psalm-import-type ', type: 'keyword', detail: 'Psalm import alias', boost: 1 },
-  { label: '@property', apply: '@property ', type: 'keyword', detail: 'Magic property', boost: 1 },
-  { label: '@property-read', apply: '@property-read ', type: 'keyword', detail: 'Magic __get property', boost: 1 },
-  { label: '@property-write', apply: '@property-write ', type: 'keyword', detail: 'Magic __set property', boost: 1 },
-  { label: '@method', apply: '@method ', type: 'keyword', detail: 'Magic __call method', boost: 1 },
+  { label: '@property', apply: '@property ', type: 'keyword', detail: 'Magic property', boost: 2 },
+  { label: '@property-read', apply: '@property-read ', type: 'keyword', detail: 'Magic __get property', boost: 2 },
+  { label: '@property-write', apply: '@property-write ', type: 'keyword', detail: 'Magic __set property', boost: 2 },
+  { label: '@method', apply: '@method ', type: 'keyword', detail: 'Magic __call method', boost: 2 },
+  { label: '@phpstan-property', apply: '@phpstan-property ', type: 'keyword', detail: 'PHPStan magic property', boost: 0 },
+  { label: '@phpstan-property-read', apply: '@phpstan-property-read ', type: 'keyword', detail: 'PHPStan magic __get', boost: 0 },
+  { label: '@phpstan-property-write', apply: '@phpstan-property-write ', type: 'keyword', detail: 'PHPStan magic __set', boost: 0 },
+  { label: '@phpstan-method', apply: '@phpstan-method ', type: 'keyword', detail: 'PHPStan magic method', boost: 0 },
+  { label: '@psalm-property', apply: '@psalm-property ', type: 'keyword', detail: 'Psalm magic property', boost: 0 },
+  { label: '@psalm-property-read', apply: '@psalm-property-read ', type: 'keyword', detail: 'Psalm magic __get', boost: 0 },
+  { label: '@psalm-property-write', apply: '@psalm-property-write ', type: 'keyword', detail: 'Psalm magic __set', boost: 0 },
+  { label: '@psalm-method', apply: '@psalm-method ', type: 'keyword', detail: 'Psalm magic method', boost: 0 },
   { label: '@typephp-ignore', apply: '@typephp-ignore', type: 'keyword', detail: 'Skip check on target', boost: 1 },
   { label: '@typephp-ignore-file', apply: '@typephp-ignore-file', type: 'keyword', detail: 'Skip checks in file', boost: 1 },
   { label: '@typephp-disable', apply: '@typephp-disable', type: 'keyword', detail: 'Alias for @typephp-ignore', boost: 0 },
@@ -354,32 +720,103 @@ const BUILTIN_FUNCTIONS: Completion[] = [
   fnCompletion('fclose', '(resource $stream): bool'),
 ];
 
+const PHP_MAGIC_METHODS: Completion[] = [
+  { label: '__construct', type: 'method', detail: 'Constructor', boost: 4, apply: insertBracketed('__construct(', ')', '(') },
+  { label: '__destruct', type: 'method', detail: '(): void', boost: 1, apply: insertBracketed('__destruct(): void', '', '(') },
+  { label: '__call', type: 'method', detail: '(string $name, array $arguments): mixed', boost: 3, apply: insertBracketed('__call(string $name, array $arguments): mixed', '', '(') },
+  { label: '__callStatic', type: 'method', detail: '(string $name, array $arguments): mixed', boost: 2, apply: insertBracketed('__callStatic(string $name, array $arguments): mixed', '', '(') },
+  { label: '__get', type: 'method', detail: '(string $name): mixed', boost: 3, apply: insertBracketed('__get(string $name): mixed', '', '(') },
+  { label: '__set', type: 'method', detail: '(string $name, mixed $value): void', boost: 3, apply: insertBracketed('__set(string $name, mixed $value): void', '', '(') },
+  { label: '__isset', type: 'method', detail: '(string $name): bool', boost: 2, apply: insertBracketed('__isset(string $name): bool', '', '(') },
+  { label: '__unset', type: 'method', detail: '(string $name): void', boost: 2, apply: insertBracketed('__unset(string $name): void', '', '(') },
+  { label: '__toString', type: 'method', detail: '(): string', boost: 2, apply: insertBracketed('__toString(): string', '', '(') },
+  { label: '__invoke', type: 'method', detail: '(...): mixed', boost: 2, apply: insertBracketed('__invoke(', ')', '(') },
+  { label: '__clone', type: 'method', detail: '(): void', boost: 3, apply: insertBracketed('__clone(): void', '', '(') },
+  { label: '__debugInfo', type: 'method', detail: '(): array', boost: 1, apply: insertBracketed('__debugInfo(): array', '', '(') },
+  { label: '__serialize', type: 'method', detail: '(): array', boost: 1, apply: insertBracketed('__serialize(): array', '', '(') },
+  { label: '__unserialize', type: 'method', detail: '(array $data): void', boost: 1, apply: insertBracketed('__unserialize(array $data): void', '', '(') },
+  { label: '__sleep', type: 'method', detail: '(): array', boost: 0, apply: insertBracketed('__sleep(): array', '', '(') },
+  { label: '__wakeup', type: 'method', detail: '(): void', boost: 0, apply: insertBracketed('__wakeup(): void', '', '(') },
+  { label: '__set_state', type: 'method', detail: '(array $properties): object', boost: 0, apply: insertBracketed('__set_state(array $properties): object', '', '(') },
+];
+
+const PHP_MAGIC_CONSTANTS: Completion[] = [
+  { label: '__CLASS__', type: 'constant', detail: 'Current class FQCN', boost: 0 },
+  { label: '__METHOD__', type: 'constant', detail: 'Current method name', boost: 0 },
+  { label: '__FUNCTION__', type: 'constant', detail: 'Current function name', boost: 0 },
+  { label: '__NAMESPACE__', type: 'constant', detail: 'Current namespace', boost: 0 },
+  { label: '__TRAIT__', type: 'constant', detail: 'Current trait name', boost: 0 },
+  { label: '__FILE__', type: 'constant', detail: 'Current file path', boost: 0 },
+  { label: '__DIR__', type: 'constant', detail: 'Current directory', boost: 0 },
+  { label: '__LINE__', type: 'constant', detail: 'Current line number', boost: 0 },
+];
+
 const PHP_KEYWORDS: Completion[] = [
   { label: 'declare(strict_types=1);', type: 'keyword', detail: 'Strict types', boost: -1 },
-  { label: 'function', apply: 'function ', type: 'keyword', boost: -1 },
-  { label: 'class', apply: 'class ', type: 'keyword', boost: -1 },
+  { label: 'new', apply: 'new ', type: 'keyword', boost: 1 },
+  { label: 'return', apply: 'return ', type: 'keyword', boost: 0 },
+  { label: 'function', apply: 'function ', type: 'keyword', boost: 0 },
+  { label: 'class', apply: 'class ', type: 'keyword', boost: 0 },
+  { label: 'public', apply: 'public ', type: 'keyword', boost: 0 },
+  { label: 'protected', apply: 'protected ', type: 'keyword', boost: 0 },
+  { label: 'private', apply: 'private ', type: 'keyword', boost: 0 },
+  { label: 'static', apply: 'static ', type: 'keyword', boost: 0 },
+  { label: 'readonly', apply: 'readonly ', type: 'keyword', boost: 0 },
+  { label: 'const', apply: 'const ', type: 'keyword', boost: 0 },
   { label: 'interface', apply: 'interface ', type: 'keyword', boost: -1 },
   { label: 'trait', apply: 'trait ', type: 'keyword', boost: -1 },
   { label: 'enum', apply: 'enum ', type: 'keyword', boost: -1 },
   { label: 'abstract', apply: 'abstract ', type: 'keyword', boost: -1 },
   { label: 'final', apply: 'final ', type: 'keyword', boost: -1 },
-  { label: 'readonly', apply: 'readonly ', type: 'keyword', boost: -1 },
-  { label: 'public', apply: 'public ', type: 'keyword', boost: -1 },
-  { label: 'protected', apply: 'protected ', type: 'keyword', boost: -1 },
-  { label: 'private', apply: 'private ', type: 'keyword', boost: -1 },
-  { label: 'static', apply: 'static ', type: 'keyword', boost: -1 },
   { label: 'extends', apply: 'extends ', type: 'keyword', boost: -1 },
   { label: 'implements', apply: 'implements ', type: 'keyword', boost: -1 },
   { label: 'namespace', apply: 'namespace ', type: 'keyword', boost: -1 },
   { label: 'use', apply: 'use ', type: 'keyword', boost: -1 },
-  { label: 'return', apply: 'return ', type: 'keyword', boost: -1 },
   { label: 'throw', apply: 'throw new ', type: 'keyword', boost: -1 },
+  { label: 'try', apply: 'try {\n    ', type: 'keyword', boost: -1 },
+  { label: 'catch', apply: 'catch (', type: 'keyword', boost: -1 },
+  { label: 'finally', apply: 'finally {\n    ', type: 'keyword', boost: -1 },
+  { label: 'if', apply: 'if (', type: 'keyword', boost: -1 },
+  { label: 'elseif', apply: 'elseif (', type: 'keyword', boost: -1 },
+  { label: 'else', apply: 'else ', type: 'keyword', boost: -1 },
+  { label: 'switch', apply: 'switch (', type: 'keyword', boost: -1 },
+  { label: 'case', apply: 'case ', type: 'keyword', boost: -1 },
+  { label: 'default', apply: 'default', type: 'keyword', boost: -1 },
+  { label: 'break', apply: 'break;', type: 'keyword', boost: -1 },
+  { label: 'continue', apply: 'continue;', type: 'keyword', boost: -1 },
+  { label: 'for', apply: 'for (', type: 'keyword', boost: -1 },
   { label: 'foreach', apply: 'foreach (', type: 'keyword', boost: -1 },
+  { label: 'while', apply: 'while (', type: 'keyword', boost: -1 },
+  { label: 'do', apply: 'do {\n    ', type: 'keyword', boost: -1 },
   { label: 'match', apply: 'match (', type: 'keyword', boost: -1 },
+  { label: 'fn', apply: 'fn (', type: 'keyword', boost: -1 },
+  { label: 'echo', apply: 'echo ', type: 'keyword', boost: -1 },
+  { label: 'print', apply: 'print ', type: 'keyword', boost: -1 },
+  { label: 'isset', type: 'keyword', boost: -1, apply: insertBracketed('isset(', ')', '(') },
+  { label: 'empty', type: 'keyword', boost: -1, apply: insertBracketed('empty(', ')', '(') },
+  { label: 'unset', type: 'keyword', boost: -1, apply: insertBracketed('unset(', ')', '(') },
   { label: 'yield', apply: 'yield ', type: 'keyword', boost: -1 },
   { label: 'yield from', apply: 'yield from ', type: 'keyword', boost: -1 },
   { label: 'clone', apply: 'clone ', type: 'keyword', boost: -1 },
   { label: 'instanceof', apply: 'instanceof ', type: 'keyword', boost: -1 },
+  { label: 'self', type: 'keyword', boost: -1 },
+  { label: 'parent', type: 'keyword', boost: -1 },
+  { label: 'as', apply: 'as ', type: 'keyword', boost: -1 },
+  { label: 'require', apply: 'require ', type: 'keyword', boost: -1 },
+  { label: 'require_once', apply: 'require_once ', type: 'keyword', boost: -1 },
+  { label: 'include', apply: 'include ', type: 'keyword', boost: -1 },
+  { label: 'include_once', apply: 'include_once ', type: 'keyword', boost: -1 },
+  { label: 'int', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'string', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'float', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'bool', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'array', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'object', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'mixed', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'void', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'never', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'callable', type: 'type', detail: 'native type', boost: -1 },
+  { label: 'iterable', type: 'type', detail: 'native type', boost: -1 },
   { label: 'true', type: 'keyword', boost: -1 },
   { label: 'false', type: 'keyword', boost: -1 },
   { label: 'null', type: 'keyword', boost: -1 },
@@ -484,6 +921,30 @@ function createScope(
   };
 }
 
+function createNamespaceBlock(
+  name: string,
+  bracketed: boolean,
+  startLine: number,
+  openLine: number,
+  endLine: number,
+  enterBraceDepth: number
+): NamespaceBlock {
+  return {
+    name,
+    bracketed,
+    startLine,
+    openLine,
+    endLine,
+    enterBraceDepth,
+    indent: bracketed ? '    ' : '',
+    lastUseLine: null,
+    lastUseIndent: bracketed ? '    ' : '',
+    imports: new Map(),
+    functionImports: new Map(),
+    constImports: new Map(),
+  };
+}
+
 function recordVar(scope: VariableScope, varName: string): void {
   if (varName === '$this') return;
   scope.variables.add(varName);
@@ -533,11 +994,30 @@ function stripLineNonCode(line: string, blockState: { inBlock: boolean }): strin
   return out;
 }
 
+function cloneClassInfo(cls: ClassInfo): ClassInfo {
+  return {
+    ...cls,
+    parents: [...cls.parents],
+    traits: [...cls.traits],
+    methods: new Map(cls.methods),
+    staticMethods: new Map(cls.staticMethods),
+    properties: new Map(cls.properties),
+    staticProperties: new Map(cls.staticProperties),
+    constants: new Set(cls.constants),
+    cases: new Set(cls.cases),
+  };
+}
+
 function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
   const globalScope = createScope('global', 1, lines.length, -1, null);
+  const implicitNs = createNamespaceBlock('', false, 1, 1, lines.length, -1);
+
   const symbols: FileSymbols = {
-    namespace: '',
+    phpOpenLine: 1,
+    declareLine: null,
+    namespaceBlocks: [implicitNs],
     classes: new Map(),
+    classesByFqcn: new Map(),
     functions: new Map(),
     constants: new Map(),
     scopes: [globalScope],
@@ -546,7 +1026,8 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
     typeAliases: new Set(),
   };
 
-  let currentNamespace = '';
+  let activeNs: NamespaceBlock = implicitNs;
+  let pendingBracketNs: NamespaceBlock | null = null;
   let braceDepth = 0;
   const blockState = { inBlock: false };
   const scopeStack: VariableScope[] = [globalScope];
@@ -560,6 +1041,10 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
     const lineNum = idx + 1;
     const text = lines[idx];
     const trimmed = text.trim();
+
+    if (trimmed.startsWith('<?php')) {
+      symbols.phpOpenLine = lineNum;
+    }
 
     if (trimmed.startsWith('/**')) {
       inDocblock = true;
@@ -594,10 +1079,58 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
     const codeText = stripLineNonCode(text, blockState);
     const currentScope = scopeStack[scopeStack.length - 1];
 
-    const nsMatch = /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_\\]*)\s*[;{]/.exec(codeText);
-    if (nsMatch) {
-      currentNamespace = nsMatch[1].replace(/^\\+/, '');
-      symbols.namespace = currentNamespace;
+    if (symbols.declareLine === null && /^\s*declare\s*\(/.test(codeText)) {
+      symbols.declareLine = lineNum;
+    }
+
+    if (!activeClass && scopeStack.length === 1) {
+      const nsDeclMatch = /^\s*namespace(?:\s+([A-Za-z_][A-Za-z0-9_\\]*))?\s*([;{])?\s*$/.exec(codeText);
+      if (nsDeclMatch && !/^\s*namespace\\/.test(codeText)) {
+        const nsName = (nsDeclMatch[1] || '').replace(/^\\+/, '');
+        const delimiter = nsDeclMatch[2] || '';
+
+        if (!activeNs.bracketed && activeNs !== implicitNs) {
+          activeNs.endLine = lineNum - 1;
+        } else if (activeNs === implicitNs && symbols.namespaceBlocks.length === 1) {
+          implicitNs.endLine = lineNum - 1;
+        }
+
+        if (delimiter === ';') {
+          const block = createNamespaceBlock(nsName, false, lineNum, lineNum, lines.length, -1);
+          symbols.namespaceBlocks.push(block);
+          activeNs = block;
+          pendingBracketNs = null;
+        } else {
+          const block = createNamespaceBlock(nsName, true, lineNum, lineNum, lines.length, braceDepth);
+          symbols.namespaceBlocks.push(block);
+          pendingBracketNs = block;
+          activeNs = block;
+        }
+      }
+
+      const useStmtMatch = /^([ \t]*)use\s+(?:(function|const)\s+)?\\?([A-Za-z_][A-Za-z0-9_\\]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*;/.exec(codeText);
+      if (useStmtMatch) {
+        const useIndent = useStmtMatch[1];
+        const useKind = useStmtMatch[2] || 'class';
+        const fqcn = useStmtMatch[3];
+        const alias = useStmtMatch[4] || fqcn.split('\\').pop() || fqcn;
+
+        activeNs.lastUseLine = lineNum;
+        activeNs.lastUseIndent = useIndent;
+        if (useKind === 'function') {
+          activeNs.functionImports.set(alias, fqcn);
+        } else if (useKind === 'const') {
+          activeNs.constImports.set(alias, fqcn);
+        } else {
+          activeNs.imports.set(alias, fqcn);
+        }
+      }
+    }
+
+    const currentNamespace = activeNs.name;
+
+    if (pendingClass && !codeText.trimStart().startsWith('{')) {
+      extractHeritageTargets(codeText, activeNs, pendingClass.parents);
     }
 
     const classDeclMatch = /^\s*(?:(?:abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+([A-Za-z_][a-zA-Z0-9_]*)(.*)/.exec(codeText);
@@ -606,22 +1139,7 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
       const name = classDeclMatch[2];
       const tail = classDeclMatch[3] || '';
       const parents: string[] = [];
-
-      const extMatch = /\bextends\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
-      if (extMatch) {
-        for (const raw of extMatch[1].split(',')) {
-          const clean = raw.trim().split(/\s+/)[0]?.split('\\').pop();
-          if (clean && clean !== 'implements') parents.push(clean);
-        }
-      }
-
-      const implMatch = /\bimplements\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
-      if (implMatch) {
-        for (const raw of implMatch[1].split(',')) {
-          const clean = raw.trim().split(/\s+/)[0]?.split('\\').pop();
-          if (clean) parents.push(clean);
-        }
-      }
+      extractHeritageTargets(tail, activeNs, parents);
 
       const fqcn = currentNamespace ? `${currentNamespace}\\${name}` : name;
       pendingClass = {
@@ -635,27 +1153,38 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
         startLine: lineNum,
         endLine: lines.length,
         enterBraceDepth: braceDepth,
-        methods: new Set(),
-        staticMethods: new Set(),
-        properties: new Set(),
-        staticProperties: new Set(),
+        methods: new Map(),
+        staticMethods: new Map(),
+        properties: new Map(),
+        staticProperties: new Map(),
         constants: new Set(),
         cases: new Set(),
       };
       symbols.classes.set(name, pendingClass);
+      symbols.classesByFqcn.set(fqcn.toLowerCase(), pendingClass);
 
       for (const docLine of pendingDocblockLines) {
-        const magicProp = /@property(?:-read|-write)?\s+.*?\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(docLine);
-        if (magicProp) pendingClass.properties.add(magicProp[1]);
+        const magicProp = parseMagicPropertyLine(docLine);
+        if (magicProp) {
+          pendingClass.properties.set(magicProp.name, {
+            name: magicProp.name,
+            detail: formatMagicPropDetail(magicProp, name),
+          });
+        }
 
-        const magicMethod = /@method\s+(static\s+)?(?:[^\s(]+\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/.exec(docLine);
+        const magicMethod = parseMagicMethodLine(docLine);
         if (magicMethod) {
-          if (magicMethod[1]) pendingClass.staticMethods.add(magicMethod[2]);
-          else pendingClass.methods.add(magicMethod[2]);
+          const info: MethodMemberInfo = {
+            name: magicMethod.name,
+            detail: formatMagicMethodDetail(magicMethod),
+            zeroArgs: magicMethod.zeroArgs,
+          };
+          if (magicMethod.isStatic) pendingClass.staticMethods.set(magicMethod.name, info);
+          else pendingClass.methods.set(magicMethod.name, info);
         }
       }
       pendingDocblockLines = [];
-    } else if (trimmed !== '' && pendingDocblockLines.length > 0) {
+    } else if (trimmed !== '' && !trimmed.startsWith('#[') && pendingDocblockLines.length > 0) {
       const assignMatch = /^\s*(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=/.exec(codeText);
       if (assignMatch) {
         for (const docLine of pendingDocblockLines) {
@@ -669,20 +1198,33 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
       pendingDocblockLines = [];
     }
 
-    const fnDeclMatch = /\bfunction\s*(?:&?\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s*\(/.exec(codeText);
+    const fnDeclMatch = /\bfunction\s*(?:&?\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s*\(([^)]*)/.exec(codeText);
     if (fnDeclMatch) {
       const fnName = fnDeclMatch[1] || '';
+      const rawParamList = fnDeclMatch[2] || '';
       const isClosure = fnName === '';
+      const zeroArgs = codeText.includes(')') && rawParamList.trim() === '';
 
       if (activeClass && fnName) {
         if (!fnName.startsWith('__')) {
           const beforeFn = codeText.slice(0, fnDeclMatch.index);
-          if (/\bstatic\b/.test(beforeFn)) activeClass.staticMethods.add(fnName);
-          else activeClass.methods.add(fnName);
+          const isStatic = /\bstatic\b/.test(beforeFn);
+          const info: MethodMemberInfo = {
+            name: fnName,
+            detail: isStatic ? `${activeClass.name}::` : `${activeClass.name}->`,
+            zeroArgs,
+          };
+          if (isStatic) activeClass.staticMethods.set(fnName, info);
+          else activeClass.methods.set(fnName, info);
         }
       } else if (!activeClass && fnName) {
         const fnFqcn = currentNamespace ? `${currentNamespace}\\${fnName}` : fnName;
-        symbols.functions.set(fnName, { name: fnName, fqcn: fnFqcn, sourceFile });
+        symbols.functions.set(fnFqcn.toLowerCase(), {
+          name: fnName,
+          fqcn: fnFqcn,
+          namespace: currentNamespace,
+          sourceFile,
+        });
       }
 
       pendingFnScope = createScope(
@@ -715,8 +1257,10 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
       const traitUseMatch = /^\s*use\s+([A-Za-z0-9_\\,\s]+)[;{]/.exec(codeText);
       if (traitUseMatch) {
         for (const raw of traitUseMatch[1].split(',')) {
-          const clean = raw.trim().split('\\').pop();
-          if (clean) activeClass.traits.push(clean);
+          const token = raw.trim();
+          if (token && /^[\\A-Za-z_][\\A-Za-z0-9_]*$/.test(token)) {
+            activeClass.traits.push(resolveNameInBlock(token, activeNs));
+          }
         }
       }
     }
@@ -725,14 +1269,16 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
     let isClassPropertyLine = false;
 
     if (classForMembers) {
-      const propRegex = /\b(?:public|protected|private)\s+(?:(?:static|readonly|private\(set\)|protected\(set\))\s+)*(?:[?\\a-zA-Z0-9_|&]+\s+)?\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
+      const propRegex = /\b(?:public|protected|private)\s+(?:(?:static|readonly|private\(set\)|protected\(set\))\s+)*(?:([?\\a-zA-Z0-9_|&]+)\s+)?\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
       let pm: RegExpExecArray | null;
       while ((pm = propRegex.exec(codeText)) !== null) {
         if (inClassDirectBody) isClassPropertyLine = true;
+        const propType = pm[1] ? `${pm[1]} · ${classForMembers.name}` : classForMembers.name;
+        const propInfo: PropertyMemberInfo = { name: pm[2], detail: propType };
         if (/\bstatic\b/.test(pm[0])) {
-          classForMembers.staticProperties.add(pm[1]);
+          classForMembers.staticProperties.set(pm[2], propInfo);
         } else {
-          classForMembers.properties.add(pm[1]);
+          classForMembers.properties.set(pm[2], propInfo);
         }
       }
 
@@ -750,7 +1296,12 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
       if (topConstMatch) {
         const cName = topConstMatch[1];
         const cFqcn = currentNamespace ? `${currentNamespace}\\${cName}` : cName;
-        symbols.constants.set(cName, { name: cName, fqcn: cFqcn, sourceFile });
+        symbols.constants.set(cFqcn.toLowerCase(), {
+          name: cName,
+          fqcn: cFqcn,
+          namespace: currentNamespace,
+          sourceFile,
+        });
       }
     }
 
@@ -808,7 +1359,13 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
         pendingFnScope.endLine = lineNum;
         pendingFnScope = null;
       } else if (ch === '{') {
-        if (pendingClass) {
+        if (pendingBracketNs) {
+          pendingBracketNs.openLine = lineNum;
+          pendingBracketNs.enterBraceDepth = braceDepth;
+          const lineIndent = /^([ \t]*)/.exec(text)?.[1] || '';
+          pendingBracketNs.indent = `${lineIndent}    `;
+          pendingBracketNs = null;
+        } else if (pendingClass) {
           pendingClass.enterBraceDepth = braceDepth;
           activeClass = pendingClass;
           pendingClass = null;
@@ -833,6 +1390,11 @@ function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbols {
         if (activeClass && braceDepth <= activeClass.enterBraceDepth) {
           activeClass.endLine = lineNum;
           activeClass = null;
+        }
+
+        if (activeNs.bracketed && braceDepth <= activeNs.enterBraceDepth) {
+          activeNs.endLine = lineNum;
+          activeNs = implicitNs;
         }
       }
     }
@@ -868,12 +1430,20 @@ function mergeProjectSymbols(
   local: FileSymbols,
   ctx?: ProjectContextProvider
 ): {
-  allClasses: Map<string, ClassInfo>;
+  allClassesByFqcn: Map<string, ClassInfo>;
+  allClassesByShort: Map<string, ClassInfo>;
   allFunctions: Map<string, SymbolEntry>;
   allConstants: Map<string, SymbolEntry>;
   allTypeAliases: Set<string>;
 } {
-  const allClasses = new Map<string, ClassInfo>(local.classes);
+  const allClassesByFqcn = new Map<string, ClassInfo>();
+  const allClassesByShort = new Map<string, ClassInfo>();
+  for (const [k, cls] of local.classesByFqcn) {
+    const copy = cloneClassInfo(cls);
+    allClassesByFqcn.set(k, copy);
+    allClassesByShort.set(copy.name, copy);
+  }
+
   const allFunctions = new Map<string, SymbolEntry>(local.functions);
   const allConstants = new Map<string, SymbolEntry>(local.constants);
   const allTypeAliases = new Set<string>(local.typeAliases);
@@ -881,27 +1451,36 @@ function mergeProjectSymbols(
   const files = ctx?.files;
   const activeFile = ctx?.activeFile;
   if (!files) {
-    return { allClasses, allFunctions, allConstants, allTypeAliases };
+    return { allClassesByFqcn, allClassesByShort, allFunctions, allConstants, allTypeAliases };
   }
+
+  const stubEntries: Array<{ fileName: string; content: string }> = [];
 
   for (const [fileName, content] of Object.entries(files)) {
     if (fileName === activeFile || !content) continue;
-    if (fileName.endsWith('.stub') || fileName.endsWith('.stub.php')) continue;
+    if (fileName.endsWith('.stub') || fileName.endsWith('.stub.php')) {
+      stubEntries.push({ fileName, content });
+      continue;
+    }
 
     const sib = getSiblingSymbols(fileName, content);
-    for (const [name, cls] of sib.classes) {
-      if (!allClasses.has(name)) {
-        allClasses.set(name, cls);
+    for (const [fqcnKey, cls] of sib.classesByFqcn) {
+      if (!allClassesByFqcn.has(fqcnKey)) {
+        const copy = cloneClassInfo(cls);
+        allClassesByFqcn.set(fqcnKey, copy);
+        if (!allClassesByShort.has(copy.name)) {
+          allClassesByShort.set(copy.name, copy);
+        }
       }
     }
-    for (const [fn, entry] of sib.functions) {
-      if (!allFunctions.has(fn)) {
-        allFunctions.set(fn, entry);
+    for (const [fnKey, entry] of sib.functions) {
+      if (!allFunctions.has(fnKey)) {
+        allFunctions.set(fnKey, entry);
       }
     }
-    for (const [cName, entry] of sib.constants) {
-      if (!allConstants.has(cName)) {
-        allConstants.set(cName, entry);
+    for (const [cKey, entry] of sib.constants) {
+      if (!allConstants.has(cKey)) {
+        allConstants.set(cKey, entry);
       }
     }
     for (const alias of sib.typeAliases) {
@@ -909,24 +1488,81 @@ function mergeProjectSymbols(
     }
   }
 
-  return { allClasses, allFunctions, allConstants, allTypeAliases };
+  for (const { fileName, content } of stubEntries) {
+    const stubSym = getSiblingSymbols(fileName, content);
+    for (const alias of stubSym.typeAliases) {
+      allTypeAliases.add(alias);
+    }
+    for (const [fqcnKey, stubCls] of stubSym.classesByFqcn) {
+      const target = allClassesByFqcn.get(fqcnKey);
+      if (target) {
+        for (const [k, v] of stubCls.methods) target.methods.set(k, v);
+        for (const [k, v] of stubCls.staticMethods) target.staticMethods.set(k, v);
+        for (const [k, v] of stubCls.properties) target.properties.set(k, v);
+        for (const [k, v] of stubCls.staticProperties) target.staticProperties.set(k, v);
+        for (const c of stubCls.constants) target.constants.add(c);
+        for (const p of stubCls.parents) {
+          if (!target.parents.includes(p)) target.parents.push(p);
+        }
+      }
+    }
+  }
+
+  return { allClassesByFqcn, allClassesByShort, allFunctions, allConstants, allTypeAliases };
+}
+
+function findActiveNamespaceBlock(symbols: FileSymbols, lineNumber: number): NamespaceBlock {
+  for (let i = symbols.namespaceBlocks.length - 1; i >= 0; i--) {
+    const block = symbols.namespaceBlocks[i];
+    if (lineNumber >= block.startLine && lineNumber <= block.endLine) {
+      return block;
+    }
+  }
+  return symbols.namespaceBlocks[0];
+}
+
+function resolveClassInfo(
+  name: string,
+  activeBlock: NamespaceBlock,
+  allClassesByFqcn: Map<string, ClassInfo>,
+  allClassesByShort: Map<string, ClassInfo>
+): ClassInfo | null {
+  const cleaned = name.replace(/^\\+/, '');
+  const byFqcn = allClassesByFqcn.get(cleaned.toLowerCase());
+  if (byFqcn) return byFqcn;
+
+  const imported = activeBlock.imports.get(cleaned);
+  if (imported) {
+    const byImp = allClassesByFqcn.get(imported.toLowerCase());
+    if (byImp) return byImp;
+  }
+
+  if (activeBlock.name) {
+    const sameNs = allClassesByFqcn.get(`${activeBlock.name}\\${cleaned}`.toLowerCase());
+    if (sameNs) return sameNs;
+  }
+
+  const short = cleaned.split('\\').pop() || cleaned;
+  return allClassesByShort.get(short) || null;
 }
 
 function collectClassHierarchyMembers(
   startClass: ClassInfo,
-  allClasses: Map<string, ClassInfo>
+  activeBlock: NamespaceBlock,
+  allClassesByFqcn: Map<string, ClassInfo>,
+  allClassesByShort: Map<string, ClassInfo>
 ): {
-  methods: Array<{ name: string; owner: string }>;
-  properties: Array<{ name: string; owner: string }>;
-  staticMethods: Array<{ name: string; owner: string }>;
-  staticProperties: Array<{ name: string; owner: string }>;
+  methods: MethodMemberInfo[];
+  properties: PropertyMemberInfo[];
+  staticMethods: MethodMemberInfo[];
+  staticProperties: PropertyMemberInfo[];
   constants: Array<{ name: string; owner: string }>;
   cases: Array<{ name: string; owner: string }>;
 } {
-  const methods: Array<{ name: string; owner: string }> = [];
-  const properties: Array<{ name: string; owner: string }> = [];
-  const staticMethods: Array<{ name: string; owner: string }> = [];
-  const staticProperties: Array<{ name: string; owner: string }> = [];
+  const methods: MethodMemberInfo[] = [];
+  const properties: PropertyMemberInfo[] = [];
+  const staticMethods: MethodMemberInfo[] = [];
+  const staticProperties: PropertyMemberInfo[] = [];
   const constants: Array<{ name: string; owner: string }> = [];
   const cases: Array<{ name: string; owner: string }> = [];
 
@@ -935,19 +1571,19 @@ function collectClassHierarchyMembers(
 
   while (queue.length > 0) {
     const cls = queue.shift()!;
-    if (visited.has(cls.name)) continue;
-    visited.add(cls.name);
+    if (visited.has(cls.fqcn)) continue;
+    visited.add(cls.fqcn);
 
-    for (const m of cls.methods) methods.push({ name: m, owner: cls.name });
-    for (const p of cls.properties) properties.push({ name: p, owner: cls.name });
-    for (const sm of cls.staticMethods) staticMethods.push({ name: sm, owner: cls.name });
-    for (const sp of cls.staticProperties) staticProperties.push({ name: sp, owner: cls.name });
+    for (const m of cls.methods.values()) methods.push(m);
+    for (const p of cls.properties.values()) properties.push(p);
+    for (const sm of cls.staticMethods.values()) staticMethods.push(sm);
+    for (const sp of cls.staticProperties.values()) staticProperties.push(sp);
     for (const c of cls.constants) constants.push({ name: c, owner: cls.name });
     for (const ec of cls.cases) cases.push({ name: ec, owner: cls.name });
 
-    for (const parentName of [...cls.parents, ...cls.traits]) {
-      const parentCls = allClasses.get(parentName);
-      if (parentCls && !visited.has(parentCls.name)) {
+    for (const parentRef of [...cls.parents, ...cls.traits]) {
+      const parentCls = resolveClassInfo(parentRef, activeBlock, allClassesByFqcn, allClassesByShort);
+      if (parentCls && !visited.has(parentCls.fqcn)) {
         queue.push(parentCls);
       }
     }
@@ -957,7 +1593,7 @@ function collectClassHierarchyMembers(
 }
 
 function findEnclosingClass(symbols: FileSymbols, lineNumber: number): ClassInfo | null {
-  for (const cls of symbols.classes.values()) {
+  for (const cls of symbols.classesByFqcn.values()) {
     if (lineNumber >= cls.startLine && lineNumber <= cls.endLine) {
       return cls;
     }
@@ -1034,11 +1670,13 @@ function findDocblockTargetScope(doc: Text, symbols: FileSymbols, lineNumber: nu
   return null;
 }
 
-function dedupeCompletions(items: Completion[]): Completion[] {
+function dedupeCompletions(items: Completion[], byNameOnly = false): Completion[] {
   const seen = new Set<string>();
   const result: Completion[] = [];
   for (const item of items) {
-    const key = `${item.type || ''}:${item.label}`;
+    const key = byNameOnly
+      ? `${item.type || ''}:${item.label}`
+      : `${item.type || ''}:${item.label}:${item.detail || ''}`;
     if (!seen.has(key)) {
       seen.add(key);
       result.push(item);
@@ -1059,9 +1697,20 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
     const projectCtx = getProjectContext ? getProjectContext() : undefined;
     const activeFileName = projectCtx?.activeFile || 'index.php';
     const localSymbols = getDocSymbols(state.doc, activeFileName);
-    const { allClasses, allFunctions, allConstants, allTypeAliases } = mergeProjectSymbols(localSymbols, projectCtx);
+    const {
+      allClassesByFqcn,
+      allClassesByShort,
+      allFunctions,
+      allConstants,
+      allTypeAliases,
+    } = mergeProjectSymbols(localSymbols, projectCtx);
+
     const currentLine = state.doc.lineAt(pos).number;
-    const enclosingClass = findEnclosingClass(localSymbols, currentLine);
+    const rawEnclosing = findEnclosingClass(localSymbols, currentLine);
+    const enclosingClass = rawEnclosing
+      ? allClassesByFqcn.get(rawEnclosing.fqcn.toLowerCase()) || rawEnclosing
+      : null;
+    const activeBlock = findActiveNamespaceBlock(localSymbols, currentLine);
     const activeScope = findActiveScope(localSymbols, currentLine);
     const visible = collectScopeVariables(activeScope);
 
@@ -1089,7 +1738,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         }
         return {
           from: docVarMatch.from,
-          options: dedupeCompletions(options),
+          options: dedupeCompletions(options, true),
           validFor: /^\$[a-zA-Z0-9_]*$/,
         };
       }
@@ -1104,13 +1753,22 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         for (const alias of allTypeAliases) {
           options.push({ label: alias, type: 'type', detail: 'type alias', boost: 4 });
         }
-        for (const cls of allClasses.values()) {
-          const detail = cls.sourceFile === activeFileName ? cls.kind : cls.sourceFile;
+        for (const cls of allClassesByFqcn.values()) {
+          const detail = cls.namespace || (cls.sourceFile === activeFileName ? cls.kind : cls.sourceFile);
           options.push({
             label: cls.name,
             type: cls.kind === 'interface' ? 'interface' : 'class',
             detail,
             boost: 3,
+            apply: makeAutoImportApply(
+              localSymbols,
+              activeBlock,
+              'class',
+              cls.name,
+              cls.fqcn,
+              cls.namespace,
+              false
+            ),
           });
         }
 
@@ -1178,7 +1836,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         { label: 'TypePHP\\TypePHP', apply: 'TypePHP\\TypePHP;', type: 'class', detail: 'Core API', boost: 3 },
         { label: 'TypePHP\\Exception\\TypeError', apply: 'TypePHP\\Exception\\TypeError;', type: 'class', detail: 'Exception', boost: 2 },
       ];
-      for (const cls of allClasses.values()) {
+      for (const cls of allClassesByFqcn.values()) {
         if (cls.fqcn) {
           options.push({
             label: cls.fqcn,
@@ -1210,19 +1868,36 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         return { from, options: PDO_STATIC_COMPLETIONS, validFor: /^[a-zA-Z0-9_$]*$/ };
       }
 
+      if (targetName === 'parent' && enclosingClass) {
+        const parentRef = enclosingClass.parents[0];
+        const parentCls = parentRef
+          ? resolveClassInfo(parentRef, activeBlock, allClassesByFqcn, allClassesByShort)
+          : null;
+        const options: Completion[] = [
+          methodCompletion('__construct', 'parent constructor', false, 4),
+        ];
+        if (parentCls) {
+          const members = collectClassHierarchyMembers(parentCls, activeBlock, allClassesByFqcn, allClassesByShort);
+          for (const m of members.methods) options.push(methodCompletion(m.name, m.detail, m.zeroArgs, 3));
+          for (const sm of members.staticMethods) options.push(methodCompletion(sm.name, sm.detail, sm.zeroArgs, 3));
+          for (const c of members.constants) options.push({ label: c.name, type: 'constant', detail: c.owner, boost: 2 });
+        }
+        return { from, options: dedupeCompletions(options, true), validFor: /^[a-zA-Z0-9_$]*$/ };
+      }
+
       const cls =
         targetName === 'self' || targetName === 'static'
           ? enclosingClass
-          : allClasses.get(targetName) || null;
+          : resolveClassInfo(rawTarget, activeBlock, allClassesByFqcn, allClassesByShort);
 
       if (cls) {
-        const members = collectClassHierarchyMembers(cls, allClasses);
+        const members = collectClassHierarchyMembers(cls, activeBlock, allClassesByFqcn, allClassesByShort);
         const options: Completion[] = [{ label: 'class', type: 'constant', detail: 'class-string' }];
         for (const c of members.constants) options.push({ label: c.name, type: 'constant', detail: c.owner, boost: 3 });
         for (const c of members.cases) options.push({ label: c.name, type: 'enum', detail: `${c.owner} case`, boost: 3 });
-        for (const m of members.staticMethods) options.push(methodCompletion(m.name, `${m.owner}::`, false, 3));
-        for (const p of members.staticProperties) options.push({ label: `$${p.name}`, type: 'property', detail: p.owner, boost: 2 });
-        return { from, options: dedupeCompletions(options), validFor: /^[a-zA-Z0-9_$]*$/ };
+        for (const m of members.staticMethods) options.push(methodCompletion(m.name, m.detail, m.zeroArgs, 3));
+        for (const p of members.staticProperties) options.push({ label: `$${p.name}`, type: 'property', detail: p.detail, boost: 2 });
+        return { from, options: dedupeCompletions(options, true), validFor: /^[a-zA-Z0-9_$]*$/ };
       }
 
       return {
@@ -1239,7 +1914,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       const from = objMatch.from + arrowIdx + 2;
 
       const targetClassName = varName === '$this'
-        ? enclosingClass?.name || null
+        ? enclosingClass?.fqcn || null
         : visible.varTypes.get(varName) || null;
 
       if (targetClassName === 'PDO') {
@@ -1249,28 +1924,30 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         return { from, options: GENERATOR_INSTANCE_COMPLETIONS, validFor: /^[a-zA-Z0-9_]*$/ };
       }
 
-      const targetClass = targetClassName ? allClasses.get(targetClassName) || null : null;
+      const targetClass = targetClassName
+        ? resolveClassInfo(targetClassName, activeBlock, allClassesByFqcn, allClassesByShort)
+        : null;
       const options: Completion[] = [];
 
       if (targetClass) {
-        const members = collectClassHierarchyMembers(targetClass, allClasses);
+        const members = collectClassHierarchyMembers(targetClass, activeBlock, allClassesByFqcn, allClassesByShort);
         for (const p of members.properties) {
-          options.push({ label: p.name, type: 'property', detail: p.owner, boost: 3 });
+          options.push({ label: p.name, type: 'property', detail: p.detail, boost: 3 });
         }
         for (const m of members.methods) {
-          options.push(methodCompletion(m.name, `${m.owner}->`, false, 3));
+          options.push(methodCompletion(m.name, m.detail, m.zeroArgs, 3));
         }
         if (targetClass.kind === 'enum') {
           options.push({ label: 'name', type: 'property', detail: 'string', boost: 2 });
           options.push({ label: 'value', type: 'property', detail: 'int|string', boost: 2 });
         }
       } else {
-        for (const cls of allClasses.values()) {
-          for (const p of cls.properties) {
-            options.push({ label: p, type: 'property', detail: cls.name, boost: 1 });
+        for (const cls of allClassesByFqcn.values()) {
+          for (const p of cls.properties.values()) {
+            options.push({ label: p.name, type: 'property', detail: p.detail, boost: 1 });
           }
-          for (const m of cls.methods) {
-            options.push(methodCompletion(m, `${cls.name}->`, false, 1));
+          for (const m of cls.methods.values()) {
+            options.push(methodCompletion(m.name, m.detail, m.zeroArgs, 1));
           }
         }
       }
@@ -1278,7 +1955,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       if (options.length === 0) return null;
       return {
         from,
-        options: dedupeCompletions(options),
+        options: dedupeCompletions(options, true),
         validFor: /^[a-zA-Z0-9_]*$/,
       };
     }
@@ -1305,35 +1982,107 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
     }
 
     const wordMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_]*/);
-    if (wordMatch && (explicit || wordMatch.text.length >= 2)) {
+    if (wordMatch) {
+      const lineObj = state.doc.lineAt(pos);
+      const beforeWord = lineObj.text.slice(0, wordMatch.from - lineObj.from);
+      const afterFunctionKeyword = /\bfunction\s+&?$/.test(beforeWord);
+
+      if (afterFunctionKeyword && enclosingClass && (explicit || wordMatch.text.startsWith('_'))) {
+        return {
+          from: wordMatch.from,
+          options: PHP_MAGIC_METHODS,
+          validFor: /^[a-zA-Z0-9_]*$/,
+        };
+      }
+
+      if (!explicit && wordMatch.text.length < 2) {
+        return null;
+      }
+
       const options: Completion[] = [];
 
-      for (const cls of allClasses.values()) {
-        const detail = cls.sourceFile === activeFileName ? cls.kind : cls.sourceFile;
+      if (enclosingClass && wordMatch.text.startsWith('_')) {
+        options.push(...PHP_MAGIC_METHODS);
+      }
+
+      for (const cls of allClassesByFqcn.values()) {
+        const detail = cls.namespace || (cls.sourceFile === activeFileName ? cls.kind : cls.sourceFile);
         options.push({
           label: cls.name,
           type: cls.kind === 'interface' ? 'interface' : 'class',
           detail,
           boost: 3,
+          apply: makeAutoImportApply(
+            localSymbols,
+            activeBlock,
+            'class',
+            cls.name,
+            cls.fqcn,
+            cls.namespace,
+            false
+          ),
         });
       }
 
       for (const fn of allFunctions.values()) {
-        const detail = fn.sourceFile === activeFileName ? 'in file' : fn.sourceFile;
-        options.push(fnCompletion(fn.name, detail, false, 3));
+        const detail = fn.namespace || (fn.sourceFile === activeFileName ? 'in file' : fn.sourceFile);
+        options.push({
+          label: fn.name,
+          type: 'function',
+          detail,
+          boost: 3,
+          apply: makeAutoImportApply(
+            localSymbols,
+            activeBlock,
+            'function',
+            fn.name,
+            fn.fqcn,
+            fn.namespace,
+            true
+          ),
+        });
       }
 
       for (const c of allConstants.values()) {
-        const detail = c.sourceFile === activeFileName ? 'const' : c.sourceFile;
+        const detail = c.namespace || (c.sourceFile === activeFileName ? 'const' : c.sourceFile);
         options.push({
           label: c.name,
           type: 'constant',
           detail,
           boost: 3,
+          apply: makeAutoImportApply(
+            localSymbols,
+            activeBlock,
+            'const',
+            c.name,
+            c.fqcn,
+            c.namespace,
+            false
+          ),
         });
       }
 
-      options.push(...BUILTIN_CLASSES, ...BUILTIN_FUNCTIONS, ...PHP_KEYWORDS);
+      options.push(
+        {
+          label: 'TypePHP',
+          type: 'class',
+          detail: 'TypePHP\\TypePHP',
+          boost: 2,
+          apply: makeAutoImportApply(
+            localSymbols,
+            activeBlock,
+            'class',
+            'TypePHP',
+            'TypePHP\\TypePHP',
+            'TypePHP',
+            false
+          ),
+        },
+        ...BUILTIN_CLASSES.filter((c) => c.label !== 'TypePHP'),
+        ...BUILTIN_FUNCTIONS,
+        ...PHP_MAGIC_CONSTANTS,
+        ...PHP_KEYWORDS
+      );
 
       return {
         from: wordMatch.from,

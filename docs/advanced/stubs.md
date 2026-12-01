@@ -1,3 +1,227 @@
+<script setup>
+const paramStubFiles = {
+  'index.php': `<?php
+
+declare(strict_types=1);
+
+use Acme\\Legacy\\BillingService;
+
+$billing = new BillingService();
+
+$billing->applyDiscount(null);
+echo "✓ Null accepted via stubs/BillingService.stub\\n";
+
+$billing->applyDiscount(25);
+echo "✓ Positive discount 25 accepted\\n\\n";
+
+echo "Passing invalid negative discount -10...\\n";
+$billing->applyDiscount(-10);`,
+
+  'Acme/BillingService.php': `<?php
+
+declare(strict_types=1);
+
+namespace Acme\\Legacy;
+
+class BillingService
+{
+    /**
+     * @param positive-int $discountCode
+     */
+    public function applyDiscount(?int $discountCode = null): void
+    {
+    }
+}`,
+
+  'stubs/BillingService.stub': `<?php
+
+namespace Acme\\Legacy;
+
+class BillingService
+{
+    /**
+     * @param positive-int|null $discountCode
+     */
+    public function applyDiscount(?int $discountCode = null): void {}
+}`
+}
+
+const covariantStubFiles = {
+  'index.php': `<?php
+
+declare(strict_types=1);
+
+use Acme\\Collections\\Collection;
+
+abstract class Animal {}
+class Dog extends Animal {}
+class Car {}
+
+/**
+ * @param Collection<Animal> $animals
+ */
+function inspectAnimals(Collection $animals): void
+{
+    echo "✓ Accepted covariant collection with " . count($animals->items) . " item(s)\\n";
+}
+
+/** @var Collection<Dog> */
+$dogs = new Collection([new Dog()]);
+inspectAnimals($dogs);
+
+echo "\\nPassing Collection<Car> where Collection<Animal> is expected...\\n";
+/** @var Collection<Car> */
+$cars = new Collection([new Car()]);
+inspectAnimals($cars);`,
+
+  'Acme/Collection.php': `<?php
+
+declare(strict_types=1);
+
+namespace Acme\\Collections;
+
+/**
+ * @template T
+ */
+class Collection
+{
+    /**
+     * @param list<T> $items
+     */
+    public function __construct(public array $items = []) {}
+}`,
+
+  'stubs/Collection.stub': `<?php
+
+namespace Acme\\Collections;
+
+/**
+ * @template-covariant T
+ */
+class Collection
+{
+}`
+}
+
+const aliasStubFiles = {
+  'index.php': `<?php
+
+declare(strict_types=1);
+
+use App\\Services\\AppService;
+
+$service = new AppService();
+
+$service->initialize([
+    'apiKey' => 'sk_live_987654',
+    'retries' => 3,
+]);
+
+echo "\\nPassing empty apiKey violating stub-defined VendorConfig...\\n";
+$service->initialize([
+    'apiKey' => '',
+    'retries' => 3,
+]);`,
+
+  'Acme/VendorService.php': `<?php
+
+declare(strict_types=1);
+
+namespace Acme\\Package;
+
+class VendorService
+{
+}`,
+
+  'App/AppService.php': `<?php
+
+declare(strict_types=1);
+
+namespace App\\Services;
+
+use Acme\\Package\\VendorService;
+
+/**
+ * @phpstan-import-type VendorConfig from VendorService as AppConfig
+ */
+class AppService
+{
+    /**
+     * @param AppConfig $config
+     */
+    public function initialize(array $config): void
+    {
+        echo "✓ Initialized with {$config['retries']} retries\\n";
+    }
+}`,
+
+  'stubs/VendorService.stub': `<?php
+
+namespace Acme\\Package;
+
+/**
+ * @phpstan-type VendorConfig array{apiKey: non-empty-string, retries: positive-int}
+ */
+class VendorService
+{
+}`
+}
+
+const magicStubFiles = {
+  'index.php': `<?php
+
+declare(strict_types=1);
+
+use Acme\\Package\\DynamicClient;
+
+$client = new DynamicClient();
+
+$client->timeout = 30;
+echo "✓ Valid timeout set: {$client->timeout}s\\n";
+echo "✓ Valid score: " . $client->calculateScore(50, 'sports') . "\\n\\n";
+
+try {
+    $client->timeout = -10;
+} catch (\\TypeError $e) {
+    echo "✗ Property stub check caught:\\n   " . $e->getMessage() . "\\n\\n";
+}
+
+echo "Calling dynamic @method with negative score...\\n";
+$client->calculateScore(-5, 'sports');`,
+
+  'Acme/DynamicClient.php': `<?php
+
+declare(strict_types=1);
+
+namespace Acme\\Package;
+
+class DynamicClient
+{
+    public int $timeout = 10;
+
+    public function __call(string $name, array $arguments): mixed
+    {
+        return $arguments[0] ?? 0;
+    }
+}`,
+
+  'stubs/DynamicClient.stub': `<?php
+
+namespace Acme\\Package;
+
+/**
+ * @method positive-int calculateScore(positive-int $baseScore, non-empty-string $category)
+ */
+class DynamicClient
+{
+    /**
+     * @var positive-int
+     */
+    public int $timeout;
+}`
+}
+</script>
+
 # Stub Files (Third-Party DocBlock Overrides)
 
 TypePHP provides a **Stub System** (mirroring PHPStan and Psalm stub files) that allows you to override, fix, or augment the DocBlocks of third-party vendor packages and legacy code **without modifying a single file in `vendor/`**.
@@ -49,22 +273,13 @@ Because TypePHP's docblock parser natively supports `@phpstan-*` and `@psalm-*` 
 You can point the `'stubs'` array in `typephp.php` directly to existing stub directories in `vendor/`:
 
 ```php:line-numbers
-// typephp.php
 return [
-    /*
-    |--------------------------------------------------------------------------
-    | Stub Files (DocBlock Overrides)
-    |--------------------------------------------------------------------------
-    | Include local custom stubs AND official third-party PHPStan/Psalm stubs.
-    */
     'stubs' => [
-        'stubs/**',                                  // Local custom stubs
-        'vendor/phpstan/phpstan-doctrine/stubs/**',  // Official PHPStan Doctrine stubs
-        'vendor/phpstan/phpstan-symfony/stubs/**',   // Official PHPStan Symfony stubs
-        'vendor/ramsey/collection/stubs/**',         // Package-provided stubs
+        'stubs/**',
+        'vendor/phpstan/phpstan-doctrine/stubs/**',
+        'vendor/phpstan/phpstan-symfony/stubs/**',
+        'vendor/ramsey/collection/stubs/**',
     ],
-
-    // ...
 ];
 ```
 
@@ -86,7 +301,6 @@ TypePHP indexes stubs using their **Fully Qualified Class Name (FQCN)**:
 * If the namespace is missing or renamed (e.g. `namespace App\Stubs;`), TypePHP will index the stub under the wrong key and will not apply the override.
 
 ```php:line-numbers
-// Correct: Target FQCN matches exactly
 namespace Vendor\Billing;
 
 class BillingService
@@ -139,148 +353,56 @@ TypePHP only extracts the PHPDoc comments from stubs. Keep method bodies empty (
 
 ### 1. Fixing Inaccurate Parameter Contracts in Vendor Packages
 
-Suppose a third-party class in `vendor/acme/legacy-package/src/BillingService.php` has an inaccurate DocBlock that forbids `null`, even though the underlying method parameter has a nullable default value:
+Suppose a whitelisted third-party class (`Acme\Legacy\BillingService`) declares an inaccurate `@param positive-int` DocBlock that forbids `null`, even though the underlying method accepts `?int $discountCode = null`.
 
-#### Target Vendor File (`vendor/acme/legacy-package/src/BillingService.php`):
-```php:line-numbers
-namespace Acme\Legacy;
+With `respect_native_nullability => false` (strict DocBlock mode), `stubs/BillingService.stub` overrides the contract with `@param positive-int|null`, allowing `null` while still rejecting invalid negative integers:
 
-class BillingService
-{
-    /**
-     * Inaccurate vendor DocBlock: claims positive-int, but forbids null default!
-     * @param positive-int $discountCode
-     */
-    public function applyDiscount(?int $discountCode = null): void
-    {
-        // ...
-    }
-}
-```
+::: tip Try the In-Place Challenge
+Switch to `stubs/BillingService.stub`, click **Edit**, remove `|null`, and click **Run** to see `applyDiscount(null)` immediately rejected!
+:::
 
-#### Corrected Stub File (`stubs/BillingService.stub`):
-```php:line-numbers
-<?php
-
-namespace Acme\Legacy;
-
-class BillingService
-{
-    /**
-     * Corrected DocBlock from Stub File!
-     *
-     * @param positive-int|null $discountCode
-     */
-    public function applyDiscount(?int $discountCode = null): void {}
-}
-```
-
-When `BillingService::applyDiscount(null)` runs at runtime, TypePHP uses the stub's corrected `@param positive-int|null` contract and allows `null` without throwing a `TypeError`.
+<TypePHPSnippet
+  title="Stub Override: Fixing Inaccurate @param Contract"
+  :files="paramStubFiles"
+  :config="{ respectNativeNullability: false }"
+/>
 
 ---
 
 ### 2. Making Third-Party Collections Covariant (`@template-covariant T`)
 
-By default, third-party collections (like `ramsey/collection` or `doctrine/collections`) declare their template parameters as invariant (`@template T`).
+By default, many third-party collections (like `ramsey/collection` or `doctrine/collections`) declare their template parameter as invariant (`@template T`).
 
-To make them **covariant** so that `Collection<Dog>` can be passed into functions expecting `CollectionInterface<Animal>`:
+Using `stubs/Collection.stub`, you can mark `Collection` as `@template-covariant T` without editing vendor files, allowing `Collection<Dog>` to satisfy `Collection<Animal>` while still rejecting `Collection<Car>`:
 
-#### Create `stubs/ramsey-collection.stub.php`:
-```php:line-numbers
-<?php
+::: tip Try the In-Place Challenge
+Switch to `stubs/Collection.stub`, click **Edit**, change `@template-covariant T` back to `@template T`, and click **Run** to see `Collection<Dog>` fail invariance!
+:::
 
-namespace Ramsey\Collection;
-
-/**
- * @template-covariant T
- * @extends ArrayInterface<T>
- */
-interface CollectionInterface extends ArrayInterface
-{
-}
-
-/**
- * @template-covariant T
- * @extends AbstractCollection<T>
- */
-class Collection extends AbstractCollection
-{
-}
-```
-
-Now, TypePHP treats `CollectionInterface` and `Collection` as covariant producers across your entire application!
+<TypePHPSnippet
+  title="Stub Override: Making Collections Covariant"
+  :files="covariantStubFiles"
+/>
 
 ---
 
 ### 3. Defining and Importing Type Aliases (`@phpstan-type` & `@phpstan-import-type`)
 
-You can define `@phpstan-type` aliases on third-party classes inside stub files, and import them into your application using `@phpstan-import-type`:
+You can attach `@phpstan-type` aliases to un-annotated third-party classes inside a `.stub` file, then import and enforce those schemas inside your application services with `@phpstan-import-type`:
 
-#### Inside `stubs/VendorService.stub`:
-```php:line-numbers
-<?php
-
-namespace Vendor\Package;
-
-/**
- * @phpstan-type VendorConfig array{apiKey: non-empty-string, retries: positive-int}
- */
-class VendorService
-{
-}
-```
-
-#### Inside your application (`src/Services/AppService.php`):
-```php:line-numbers
-namespace App\Services;
-
-use Vendor\Package\VendorService;
-
-/**
- * @phpstan-import-type VendorConfig from VendorService as AppConfig
- */
-class AppService
-{
-    /**
-     * @param AppConfig $config
-     */
-    public function initialize(array $config): void
-    {
-        // Enforces array{apiKey: non-empty-string, retries: positive-int} at runtime!
-    }
-}
-```
+<TypePHPSnippet
+  title="Stub Override: Exporting @phpstan-type Aliases"
+  :files="aliasStubFiles"
+/>
 
 ---
 
 ### 4. Overriding Property `@var` & Magic `@method` Annotations
 
-If a third-party class property lacks `@var` annotations or uses dynamic magic methods routed through `__call()`, declare `@var` and `@method` tags in a stub file:
+If a third-party class lacks property `@var` annotations or exposes dynamic methods through `__call()`, declare `@var` and `@method` contracts in a stub file to enforce them at runtime:
 
-#### Inside `stubs/DynamicClient.stub`:
-```php:line-numbers
-<?php
+<TypePHPSnippet
+  title="Stub Override: Property @var & Magic @method"
+  :files="magicStubFiles"
+/>
 
-namespace Vendor\Package;
-
-/**
- * @method positive-int calculateScore(positive-int $baseScore, non-empty-string $category)
- */
-class DynamicClient
-{
-    /**
-     * @var positive-int
-     */
-    public int $timeout;
-}
-```
-
-Assigning `$client->timeout = -10` or invoking `$client->calculateScore(-5, 'sports')` will now be strictly validated and rejected by TypePHP at runtime.
-
----
-
-## Architectural Guarantees
-
-1. **Vendor Isolation is Preserved**: Un-stubbed vendor files in `vendor/` remain completely ignored by `FileFilter`, protecting your application from third-party DocBlock bleed.
-2. **Liskov Substitution Principle (LSP)**: Child classes extending stubbed vendor classes or implementing stubbed vendor interfaces automatically inherit the stub's clean contracts.
-3. **O(1) Execution Speed**: Stubs are parsed once during boot/cache warm-up into `StubManager` in static memory, adding zero disk I/O to repeated runtime method calls.

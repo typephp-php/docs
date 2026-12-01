@@ -45,7 +45,7 @@ interface FileIndex {
   constantsByFqcn: Map<string, DefinitionTarget>;
   typeAliases: Map<string, DefinitionTarget>;
   varTypes: Map<string, string>;
-  classRanges: Array<{ name: string; startLine: number; endLine: number }>;
+  classRanges: Array<{ fqcn: string; name: string; startLine: number; endLine: number }>;
 }
 
 interface ResolvedHit {
@@ -53,6 +53,17 @@ interface ResolvedHit {
   to: number;
   target: DefinitionTarget;
 }
+
+const CALLABLE_TYPE_NAMES = new Set([
+  'callable',
+  'Closure',
+  'closure',
+  'pure-callable',
+  'pure-Closure',
+  'pure-closure',
+  'static-closure',
+  'static-Closure',
+]);
 
 const fileIndexCache = new Map<string, { content: string; index: FileIndex }>();
 
@@ -105,6 +116,142 @@ function isMacPlatform(): boolean {
   return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 }
 
+function parseMagicProperty(line: string): { name: string; type: string; access: string } | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?property(?:-(read|write))?\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+
+  const access = tagMatch[1] ? `property-${tagMatch[1]}` : 'property';
+  const body = tagMatch[2].replace(/\*\/\s*$/, '').trim();
+
+  let angleDepth = 0;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let varIndex = -1;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angleDepth++;
+    else if (ch === '>') angleDepth = Math.max(0, angleDepth - 1);
+    else if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '(') parenDepth++;
+    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === '$' && angleDepth === 0 && braceDepth === 0 && parenDepth === 0) {
+      varIndex = i;
+      break;
+    }
+  }
+
+  if (varIndex === -1) return null;
+  const varMatch = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
+  if (!varMatch) return null;
+
+  return {
+    name: varMatch[1],
+    type: body.slice(0, varIndex).trim() || 'mixed',
+    access,
+  };
+}
+
+function parseMagicMethod(line: string): { name: string; isStatic: boolean; returnType: string; params: string } | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?method\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+
+  let body = tagMatch[1].replace(/\*\/\s*$/, '').trim();
+  let isStatic = false;
+  if (/^static\s+/.test(body)) {
+    isStatic = true;
+    body = body.replace(/^static\s+/, '');
+  }
+
+  let angleDepth = 0;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let found: { name: string; nameStart: number; openParen: number } | null = null;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angleDepth++;
+    else if (ch === '>') angleDepth = Math.max(0, angleDepth - 1);
+    else if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '(') {
+      if (angleDepth === 0 && braceDepth === 0 && parenDepth === 0) {
+        const before = body.slice(0, i).trimEnd();
+        const identMatch = /([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(before);
+        if (identMatch && !CALLABLE_TYPE_NAMES.has(identMatch[1])) {
+          found = {
+            name: identMatch[1],
+            nameStart: before.length - identMatch[1].length,
+            openParen: i,
+          };
+          break;
+        }
+      }
+      parenDepth++;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    }
+  }
+
+  if (!found) return null;
+
+  let closeParen = -1;
+  let pDepth = 0;
+  for (let i = found.openParen; i < body.length; i++) {
+    if (body[i] === '(') pDepth++;
+    else if (body[i] === ')') {
+      pDepth--;
+      if (pDepth === 0) {
+        closeParen = i;
+        break;
+      }
+    }
+  }
+
+  return {
+    name: found.name,
+    isStatic,
+    returnType: body.slice(0, found.nameStart).trim() || 'mixed',
+    params: closeParen !== -1 ? body.slice(found.openParen + 1, closeParen).trim() : '',
+  };
+}
+
+function resolveLocalTarget(rawName: string, currentNamespace: string, imports: Map<string, string>): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('\\')) return trimmed.replace(/^\\+/, '');
+  const parts = trimmed.split('\\');
+  const imported = imports.get(parts[0]);
+  if (imported) {
+    return parts.length > 1 ? `${imported}\\${parts.slice(1).join('\\')}` : imported;
+  }
+  return currentNamespace ? `${currentNamespace}\\${trimmed}` : trimmed;
+}
+
+function extractHeritage(tail: string, currentNamespace: string, imports: Map<string, string>, out: string[]): void {
+  const extMatch = /\bextends\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
+  if (extMatch) {
+    const beforeImpl = extMatch[1].split(/\bimplements\b/)[0] || '';
+    for (const raw of beforeImpl.split(',')) {
+      const token = raw.trim().split(/\s+/)[0];
+      if (token && /^[\\A-Za-z_][\\A-Za-z0-9_]*$/.test(token)) {
+        out.push(resolveLocalTarget(token, currentNamespace, imports));
+      }
+    }
+  }
+
+  const implMatch = /\bimplements\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
+  if (implMatch) {
+    for (const raw of implMatch[1].split(',')) {
+      const token = raw.trim().split(/\s+/)[0];
+      if (token && /^[\\A-Za-z_][\\A-Za-z0-9_]*$/.test(token)) {
+        out.push(resolveLocalTarget(token, currentNamespace, imports));
+      }
+    }
+  }
+}
+
 function stripNonCode(line: string, blockState: { inBlock: boolean }): string {
   let out = '';
   for (let i = 0; i < line.length; i++) {
@@ -148,6 +295,38 @@ function stripNonCode(line: string, blockState: { inBlock: boolean }): string {
   return out;
 }
 
+function cloneIndexedClass(cls: IndexedClass): IndexedClass {
+  return {
+    ...cls,
+    parents: [...cls.parents],
+    traits: [...cls.traits],
+    members: new Map(cls.members),
+    staticMembers: new Map(cls.staticMembers),
+  };
+}
+
+function cloneFileIndex(idx: FileIndex): FileIndex {
+  const classes = new Map<string, IndexedClass>();
+  const classesByFqcn = new Map<string, IndexedClass>();
+  for (const [k, cls] of idx.classesByFqcn) {
+    const copy = cloneIndexedClass(cls);
+    classesByFqcn.set(k, copy);
+    classes.set(copy.name, copy);
+  }
+  return {
+    imports: new Map(idx.imports),
+    classes,
+    classesByFqcn,
+    functions: new Map(idx.functions),
+    functionsByFqcn: new Map(idx.functionsByFqcn),
+    constants: new Map(idx.constants),
+    constantsByFqcn: new Map(idx.constantsByFqcn),
+    typeAliases: new Map(idx.typeAliases),
+    varTypes: new Map(idx.varTypes),
+    classRanges: [...idx.classRanges],
+  };
+}
+
 function buildFileIndex(file: string, content: string): FileIndex {
   const cached = fileIndexCache.get(file);
   if (cached && cached.content === content) {
@@ -169,10 +348,13 @@ function buildFileIndex(file: string, content: string): FileIndex {
 
   const lines = content.split('\n');
   let currentNamespace = '';
+  let nsImports = new Map<string, string>();
   let braceDepth = 0;
+  let pendingBracketNs: { name: string; enterDepth: number } | null = null;
+  let activeBracketNs: { name: string; enterDepth: number } | null = null;
   const blockState = { inBlock: false };
   let inDocblock = false;
-  let pendingDocblockLines: string[] = [];
+  let pendingDocblockLines: Array<{ line: number; text: string }> = [];
   let pendingClass: { cls: IndexedClass; enterDepth: number } | null = null;
   let activeClass: { cls: IndexedClass; enterDepth: number } | null = null;
 
@@ -187,7 +369,7 @@ function buildFileIndex(file: string, content: string): FileIndex {
     }
 
     if (inDocblock) {
-      pendingDocblockLines.push(rawLine);
+      pendingDocblockLines.push({ line: lineNum, text: rawLine });
 
       const aliasMatch = /@(?:phpstan-|psalm-)?type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(.+)/.exec(trimmed);
       if (aliasMatch) {
@@ -216,43 +398,41 @@ function buildFileIndex(file: string, content: string): FileIndex {
 
     const codeText = stripNonCode(rawLine, blockState);
 
-    const nsMatch = /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_\\]*)\s*[;{]/.exec(codeText);
-    if (nsMatch) {
-      currentNamespace = nsMatch[1].replace(/^\\+/, '');
-    }
-
     if (!activeClass) {
+      const nsMatch = /^\s*namespace(?:\s+([A-Za-z_][A-Za-z0-9_\\]*))?\s*([;{])?\s*$/.exec(codeText);
+      if (nsMatch && !/^\s*namespace\\/.test(codeText)) {
+        const nsName = (nsMatch[1] || '').replace(/^\\+/, '');
+        currentNamespace = nsName;
+        nsImports = new Map();
+        if (nsMatch[2] !== ';') {
+          pendingBracketNs = { name: nsName, enterDepth: braceDepth };
+        } else {
+          pendingBracketNs = null;
+          activeBracketNs = null;
+        }
+      }
+
       const useMatch = /^\s*use\s+(?:(?:function|const)\s+)?\\?([A-Za-z_][A-Za-z0-9_\\]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*;/.exec(codeText);
       if (useMatch) {
         const fqcn = useMatch[1];
         const shortName = useMatch[2] || fqcn.split('\\').pop() || fqcn;
         index.imports.set(shortName, fqcn);
+        nsImports.set(shortName, fqcn);
       }
     }
 
-    const classMatch = /^\s*(?:(?:abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)(.*)/.exec(codeText);
+    if (pendingClass && !codeText.trimStart().startsWith('{')) {
+      extractHeritage(codeText, currentNamespace, nsImports, pendingClass.cls.parents);
+    }
+
+    const classMatch = /^\s*(?:(?:abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+([A-Za-z_][a-zA-Z0-9_]*)(.*)/.exec(codeText);
     if (classMatch) {
       const kind = classMatch[1] as IndexedClass['kind'];
       const name = classMatch[2];
       const tail = classMatch[3] || '';
       const fqcn = currentNamespace ? `${currentNamespace}\\${name}` : name;
       const parents: string[] = [];
-
-      const extMatch = /\bextends\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
-      if (extMatch) {
-        for (const raw of extMatch[1].split(',')) {
-          const clean = raw.trim().split(/\s+/)[0]?.split('\\').pop();
-          if (clean && clean !== 'implements') parents.push(clean);
-        }
-      }
-
-      const implMatch = /\bimplements\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
-      if (implMatch) {
-        for (const raw of implMatch[1].split(',')) {
-          const clean = raw.trim().split(/\s+/)[0]?.split('\\').pop();
-          if (clean) parents.push(clean);
-        }
-      }
+      extractHeritage(tail, currentNamespace, nsImports, parents);
 
       const cleanSig = trimmed.replace(/\s*\{.*$/, '').trim();
       const cls: IndexedClass = {
@@ -268,28 +448,29 @@ function buildFileIndex(file: string, content: string): FileIndex {
         staticMembers: new Map(),
       };
 
-      for (const docLine of pendingDocblockLines) {
-        const magicProp = /@property(?:-read|-write)?\s+([^\s]+)\s+\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(docLine);
+      for (const entry of pendingDocblockLines) {
+        const magicProp = parseMagicProperty(entry.text);
         if (magicProp) {
-          cls.members.set(magicProp[2], {
+          cls.members.set(magicProp.name, {
             file,
-            line: lineNum,
+            line: entry.line,
             kind: 'property',
-            name: magicProp[2],
-            signature: `${cls.name}::$${magicProp[2]} (${magicProp[1]})`,
+            name: magicProp.name,
+            signature: `@${magicProp.access} ${magicProp.type} $${magicProp.name}`,
           });
         }
-        const magicMethod = /@method\s+(static\s+)?([^\s(]+)?\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^)]*)\)/.exec(docLine);
+
+        const magicMethod = parseMagicMethod(entry.text);
         if (magicMethod) {
           const target: DefinitionTarget = {
             file,
-            line: lineNum,
+            line: entry.line,
             kind: 'method',
-            name: magicMethod[3],
-            signature: `${cls.name}${magicMethod[1] ? '::' : '->'}${magicMethod[3]}(${magicMethod[4].trim()})`,
+            name: magicMethod.name,
+            signature: `@method ${magicMethod.isStatic ? 'static ' : ''}${magicMethod.returnType} ${magicMethod.name}(${magicMethod.params})`,
           };
-          if (magicMethod[1]) cls.staticMembers.set(magicMethod[3], target);
-          else cls.members.set(magicMethod[3], target);
+          if (magicMethod.isStatic) cls.staticMembers.set(magicMethod.name, target);
+          else cls.members.set(magicMethod.name, target);
         }
       }
 
@@ -297,11 +478,11 @@ function buildFileIndex(file: string, content: string): FileIndex {
       index.classesByFqcn.set(fqcn.toLowerCase(), cls);
       pendingClass = { cls, enterDepth: braceDepth };
       pendingDocblockLines = [];
-    } else if (trimmed !== '' && pendingDocblockLines.length > 0) {
+    } else if (trimmed !== '' && !trimmed.startsWith('#[') && pendingDocblockLines.length > 0) {
       const assignMatch = /^\s*(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=/.exec(codeText);
       if (assignMatch) {
-        for (const docLine of pendingDocblockLines) {
-          const unnamedVar = /@var\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][A-Za-z0-9_]*)/.exec(docLine);
+        for (const entry of pendingDocblockLines) {
+          const unnamedVar = /@var\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)/.exec(entry.text);
           if (unnamedVar) {
             index.varTypes.set(assignMatch[1], unnamedVar[1]);
             break;
@@ -319,8 +500,10 @@ function buildFileIndex(file: string, content: string): FileIndex {
         const traitUseMatch = /^\s*use\s+([A-Za-z0-9_\\,\s]+)[;{]/.exec(codeText);
         if (traitUseMatch) {
           for (const raw of traitUseMatch[1].split(',')) {
-            const clean = raw.trim().split('\\').pop();
-            if (clean) hostClass.traits.push(clean);
+            const token = raw.trim();
+            if (token && /^[\\A-Za-z_][\\A-Za-z0-9_]*$/.test(token)) {
+              hostClass.traits.push(resolveLocalTarget(token, currentNamespace, nsImports));
+            }
           }
         }
 
@@ -336,7 +519,7 @@ function buildFileIndex(file: string, content: string): FileIndex {
         }
 
         if (hostClass.kind === 'enum') {
-          const caseMatch = /^\s*case\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(codeText);
+          const caseMatch = /^\s*case\s+([A-Za-z_][a-zA-Z0-9_]*)/.exec(codeText);
           if (caseMatch) {
             hostClass.staticMembers.set(caseMatch[1], {
               file,
@@ -430,7 +613,11 @@ function buildFileIndex(file: string, content: string): FileIndex {
     for (let i = 0; i < codeText.length; i++) {
       const ch = codeText[i];
       if (ch === '{') {
-        if (pendingClass) {
+        if (pendingBracketNs) {
+          pendingBracketNs.enterDepth = braceDepth;
+          activeBracketNs = pendingBracketNs;
+          pendingBracketNs = null;
+        } else if (pendingClass) {
           pendingClass.enterDepth = braceDepth;
           activeClass = pendingClass;
           pendingClass = null;
@@ -440,11 +627,17 @@ function buildFileIndex(file: string, content: string): FileIndex {
         braceDepth = Math.max(0, braceDepth - 1);
         if (activeClass && braceDepth <= activeClass.enterDepth) {
           index.classRanges.push({
+            fqcn: activeClass.cls.fqcn,
             name: activeClass.cls.name,
             startLine: activeClass.cls.line,
             endLine: lineNum,
           });
           activeClass = null;
+        }
+        if (activeBracketNs && braceDepth <= activeBracketNs.enterDepth) {
+          activeBracketNs = null;
+          currentNamespace = '';
+          nsImports = new Map();
         }
       }
     }
@@ -452,6 +645,7 @@ function buildFileIndex(file: string, content: string): FileIndex {
 
   if (activeClass) {
     index.classRanges.push({
+      fqcn: activeClass.cls.fqcn,
       name: activeClass.cls.name,
       startLine: activeClass.cls.line,
       endLine: lines.length,
@@ -469,14 +663,43 @@ function collectProjectIndexes(
   const ctx = getProjectContext ? getProjectContext() : undefined;
   const activeFile = ctx?.activeFile || 'index.php';
   const liveText = view.state.doc.toString();
-  const activeIndex = buildFileIndex(activeFile, liveText);
+  const activeIndex = cloneFileIndex(buildFileIndex(activeFile, liveText));
   const allIndexes: FileIndex[] = [activeIndex];
+  const stubIndexes: FileIndex[] = [];
 
   if (ctx?.files) {
     for (const [fileName, content] of Object.entries(ctx.files)) {
       if (fileName === activeFile || !content) continue;
-      if (fileName.endsWith('.stub') || fileName.endsWith('.stub.php')) continue;
-      allIndexes.push(buildFileIndex(fileName, content));
+      if (fileName.endsWith('.stub') || fileName.endsWith('.stub.php')) {
+        stubIndexes.push(buildFileIndex(fileName, content));
+      } else {
+        allIndexes.push(cloneFileIndex(buildFileIndex(fileName, content)));
+      }
+    }
+  }
+
+  for (const stubIdx of stubIndexes) {
+    for (const [aliasName, aliasTarget] of stubIdx.typeAliases) {
+      if (!activeIndex.typeAliases.has(aliasName)) {
+        activeIndex.typeAliases.set(aliasName, aliasTarget);
+      }
+    }
+
+    for (const [fqcnKey, stubCls] of stubIdx.classesByFqcn) {
+      for (const idx of allIndexes) {
+        const realCls = idx.classesByFqcn.get(fqcnKey);
+        if (realCls) {
+          for (const [mName, mTarget] of stubCls.members) {
+            realCls.members.set(mName, mTarget);
+          }
+          for (const [smName, smTarget] of stubCls.staticMembers) {
+            realCls.staticMembers.set(smName, smTarget);
+          }
+          for (const p of stubCls.parents) {
+            if (!realCls.parents.includes(p)) realCls.parents.push(p);
+          }
+        }
+      }
     }
   }
 
@@ -533,8 +756,8 @@ function findMemberInHierarchy(
     const hit = map.get(memberName);
     if (hit) return hit;
 
-    for (const parentName of [...cls.parents, ...cls.traits]) {
-      const parentCls = findClassByName(parentName, activeIndex, allIndexes);
+    for (const parentRef of [...cls.parents, ...cls.traits]) {
+      const parentCls = findClassByName(parentRef, activeIndex, allIndexes);
       if (parentCls && !visited.has(parentCls.fqcn)) {
         queue.push(parentCls);
       }
@@ -624,14 +847,22 @@ function resolveSymbolAtPos(
     let cls: IndexedClass | null = null;
     if (targetName === 'self' || targetName === 'static') {
       const enc = activeIndex.classRanges.find((r) => line.number >= r.startLine && line.number <= r.endLine);
-      if (enc) cls = activeIndex.classes.get(enc.name) || null;
+      if (enc) cls = activeIndex.classesByFqcn.get(enc.fqcn.toLowerCase()) || null;
+    } else if (targetName === 'parent') {
+      const enc = activeIndex.classRanges.find((r) => line.number >= r.startLine && line.number <= r.endLine);
+      const curCls = enc ? activeIndex.classesByFqcn.get(enc.fqcn.toLowerCase()) || null : null;
+      if (curCls?.parents[0]) cls = findClassByName(curCls.parents[0], activeIndex, allIndexes);
     } else {
       cls = findClassByName(targetName, activeIndex, allIndexes);
     }
 
     if (cls) {
       const lookupKey = beforeWord.endsWith('$') ? `$${word}` : word;
-      const member = findMemberInHierarchy(cls, lookupKey, true, activeIndex, allIndexes);
+      const member =
+        findMemberInHierarchy(cls, lookupKey, true, activeIndex, allIndexes) ||
+        (targetName === 'parent'
+          ? findMemberInHierarchy(cls, word, false, activeIndex, allIndexes)
+          : null);
       if (member) return skipIfSelf(member);
     }
   }
@@ -643,7 +874,7 @@ function resolveSymbolAtPos(
 
     if (varName === '$this') {
       const enc = activeIndex.classRanges.find((r) => line.number >= r.startLine && line.number <= r.endLine);
-      if (enc) cls = activeIndex.classes.get(enc.name) || null;
+      if (enc) cls = activeIndex.classesByFqcn.get(enc.fqcn.toLowerCase()) || null;
     } else {
       const typeName = activeIndex.varTypes.get(varName);
       if (typeName) cls = findClassByName(typeName, activeIndex, allIndexes);
@@ -655,7 +886,7 @@ function resolveSymbolAtPos(
     }
 
     for (const idx of allIndexes) {
-      for (const c of idx.classes.values()) {
+      for (const c of idx.classesByFqcn.values()) {
         const hit = c.members.get(word);
         if (hit) return skipIfSelf(hit);
       }
