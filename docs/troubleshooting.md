@@ -1,6 +1,30 @@
+---
+title: "Troubleshooting, FAQ & Project Disambiguation"
+description: "Answers to common TypePHP questions, including TypePHP (typephp/typephp) vs Swoole TypePHP, AST caching, PHPUnit auto-boot, JIT tuning, and audit mode."
+---
+
 # Troubleshooting & FAQ
 
 This page addresses common questions, debugging techniques, and edge cases you might encounter when using TypePHP in local development, test suites, or production environments.
+
+---
+
+## Project Disambiguation
+
+### What is the difference between TypePHP (`typephp/typephp`) and Swoole's TypePHP?
+
+Although two open-source projects in the PHP ecosystem share the name **TypePHP**, they are completely independent projects with different goals and architectures:
+
+| | **TypePHP (`typephp/typephp` — this project)** | **Swoole TypePHP (`swoole/typephp`)** |
+| :--- | :--- | :--- |
+| **What it is** | Pure-PHP 8.1+ runtime type checker and reified generics library | Ahead-of-Time (AOT) compiler translating a PHP subset to C++ native binaries |
+| **Installation** | Standard Composer package (`composer require --dev typephp/typephp`) | Standalone C++ / PHPX compiler toolchain |
+| **Runtime** | Runs directly on standard PHP (Zend Engine, PHP-FPM, FrankenPHP, CLI, WASM) | Compiles PHP code into standalone native executables |
+| **Ecosystem Support** | Complete drop-in for existing PHP 8.1+, Laravel, Symfony, Shopware, WordPress, Pest, and PHPUnit codebases | Restricted language subset intended for AOT compilation |
+| **Core Purpose** | Enforces your existing PHPDoc contracts (`@template`, `list<T>`, `array{...}`, `@self-out` typestates) at runtime with zero new syntax | Native binary performance via C++ transpilation |
+| **Links** | [typephp.dev](https://typephp.dev/) · [github.com/typephp-php/typephp](https://github.com/typephp-php/typephp) · [Packagist](https://packagist.org/packages/typephp/typephp) | [github.com/swoole/typephp](https://github.com/swoole/typephp) |
+
+If you are looking to enforce **PHPDoc types, reified generics, array shapes, and typestates inside a standard PHP application or test suite** without C-extensions or custom compilers, you are in the right place.
 
 ---
 
@@ -223,5 +247,5 @@ You have three options for disabling TypePHP:
 
 Yes, it is highly recommended. 
 
-* **Static Analyzers (PHPStan, Psalm, Mago):** Analyze your source code at compile-time, linting docblock syntax and checking static logic in your IDE.
+* **Static Analyzers (PHPStan, Psalm, Phan, Mago):** Analyze your source code at compile-time, linting docblock syntax and checking static logic in your IDE.
 * **TypePHP:** Enforces those same PHPDoc contracts at runtime during dynamic execution, protecting your application against invalid database records, un-sanitized API payloads, and unexpected runtime state.

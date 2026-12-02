@@ -1,3 +1,8 @@
+---
+title: "Inline Variables (@var) & Destructuring"
+description: "Enforce inline @var annotations on local assignments, compound operators, array destructuring with shape propagation, direct returns, and lexical block scopes."
+---
+
 # Inline Variables (`@var`)
 
 While parameter and return contracts protect function boundaries, inline `@var` annotations enforce type safety on local variable assignments, reassignments, compound operations, and direct return statements inside function bodies or PHP scripts.

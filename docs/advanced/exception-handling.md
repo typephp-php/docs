@@ -1,3 +1,8 @@
+---
+title: "Exception Handling (TypePHP\\Exception\\TypeError)"
+description: "Catch TypePHP\\Exception\\TypeError or native \\TypeError for call-site stack trace attribution and clean HTTP 422 API payload validation responses."
+---
+
 # Exception Handling
 
 If you run TypePHP in live production applications especially for validating external HTTP API payloads, webhooks, or dynamic database records and catching `TypePHP\Exception\TypeError` gives you a clean way to intercept data validation failures gracefully without letting exceptions crash your application.

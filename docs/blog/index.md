@@ -1,4 +1,6 @@
 ---
+title: "TypePHP Engineering Blog & Release Notes"
+description: "Deep dives, performance benchmarks, case studies, and release notes on pure-PHP runtime type checking, reified generics, typestates, and Zend Engine optimization."
 layout: doc
 sidebar: false
 aside: false

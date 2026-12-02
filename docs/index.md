@@ -1,7 +1,8 @@
 ---
 layout: page
-title: "TypePHP: Transparent Runtime Type Enforcement for PHP"
-description: The first pure userland PHP library to transparently enforce DocBlock types at runtime. Reified generics, typed arrays, typestates, and 1-pass audit reporting with zero build steps and zero C-extensions.
+title: "TypePHP — Pure-PHP Runtime Type Checker & Reified Generics"
+titleTemplate: false
+description: "TypePHP (typephp/typephp) is a pure-PHP 8.1+ runtime type checker enforcing PHPDoc generics, typed arrays, array shapes, and typestates with zero C-extensions."
 sidebar: false
 aside: false
 ---

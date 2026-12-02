@@ -1,3 +1,8 @@
+---
+title: "Performance Considerations & PHP 8 JIT Benchmarks"
+description: "TypePHP performance architecture and benchmarks: 3.5M+ ops/sec with PHP 8 Tracing JIT, ~1.2% Laravel test overhead, hybrid O(1) array sampling, and WeakMap caches."
+---
+
 # Performance Considerations
 
 TypePHP is engineered for sub-second CLI test execution, zero memory leaks, and high-throughput production workloads. This document details the internal performance architecture, compile-time AST check elimination, Zend Engine mechanical sympathy (`ZEND_MATCH` jump tables), collection validation strategies, JIT compiler optimizations, and real-world benchmarking results.

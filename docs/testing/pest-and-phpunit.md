@@ -1,3 +1,8 @@
+---
+title: "Pest & PHPUnit Integration"
+description: "Run TypePHP seamlessly with Pest, PHPUnit, ParaTest, and Pest Parallel. Catch runtime type bugs in tests with lock-free worker sharding and CI workflows."
+---
+
 # Testing with Pest & PHPUnit
 
 TypePHP is designed to integrate transparently into modern testing workflows. Because it boots automatically whenever Composer's `vendor/autoload.php` is loaded, it requires zero custom test runners, base classes, or boilerplate configuration.

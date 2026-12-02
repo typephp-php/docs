@@ -1,3 +1,8 @@
+---
+title: "Cloning Generic Objects & PHP 8.5 clone()"
+description: "How TypePHP preserves WeakMap generic bindings on clone $obj, isolates cloned instances, guards __clone() magic methods, and validates PHP 8.5 clone() overrides."
+---
+
 # Cloning Generic Objects
 
 Because TypePHP manages generic state using `\WeakMap` memory bound to specific object instances, cloning a generic object requires special architectural handling. 

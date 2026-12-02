@@ -1,3 +1,8 @@
+---
+title: "Arrays, Lists & Shape Composition"
+description: "Validate list<T>, array<K, V>, sealed and unsealed array shapes, ShapeA & ShapeB composition, tuples, key-of/value-of, offset access, and object shapes in PHP."
+---
+
 # Arrays & Shapes
 
 TypePHP provides runtime enforcement for sequential lists, key-value generic maps, typed arrays, positional tuples, sealed and unsealed array shapes, schema composition, homogeneous/heterogeneous unions, variadic array wrapping, key/value extractions, offset access, and object shapes.

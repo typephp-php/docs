@@ -1,3 +1,8 @@
+---
+title: "Playground Guide"
+description: "Guide to the in-browser PHP 8.5 WebAssembly Playground: multi-file tabs, zero-config autoloading, .stub overrides, autocompletion, go-to-definition, and sharing."
+---
+
 # Playground Guide
 
 The [TypePHP Playground](/playground) is a full in-browser PHP 8.5 WebAssembly IDE running the real TypePHP runtime engine directly inside a browser Web Worker. Nothing is sent to a backend server for execution, and you can test single scripts, multi-file namespaces, stub overrides, SQLite queries, AST transformations, and Audit Mode reports with zero local installation.

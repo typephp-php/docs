@@ -1,3 +1,8 @@
+---
+title: "Generic Variance (Covariance & Contravariance)"
+description: "Enforce invariant, @template-covariant, @template-contravariant, and use-site <covariant T> generics at runtime, plus strict vs pragmatic return covariance."
+---
+
 # Generic Variance
 
 Generic variance controls how subtype relationships between underlying types affect the generic container. If `Dog` is a subclass of `Animal`, what is the relationship between a `Producer<Dog>` and a `Producer<Animal>`?

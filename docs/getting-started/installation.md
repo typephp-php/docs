@@ -1,3 +1,8 @@
+---
+title: "Installation"
+description: "Install TypePHP (typephp/typephp) via Composer on PHP 8.1+. Configure automatic stream-wrapper booting, CLI script execution, and TYPEPHP_DISABLE controls."
+---
+
 # Installation
 
 TypePHP requires **PHP 8.1 or higher**.

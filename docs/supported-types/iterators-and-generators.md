@@ -1,3 +1,8 @@
+---
+title: "Iterators & Generators"
+description: "Lazy on-the-fly validation for Traversable<K, V>, Iterator, and Generator<TKey, TValue, TSend, TReturn> streams, yield from delegation, and $gen->send()."
+---
+
 # Iterators & Generators
 
 TypePHP provides lazy runtime validation for `Traversable` objects, `Iterator` instances, and PHP `Generator` functions, validating yielded keys, values, and generator inputs (`$gen->send()`) on-the-fly during iteration.

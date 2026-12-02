@@ -1,3 +1,8 @@
+---
+title: "Generic Inheritance, Interfaces & Traits"
+description: "Enforce @extends, @implements, and @use generic template bindings across PHP class hierarchies, interfaces, and traits with PHPStan/Psalm priority resolution."
+---
+
 # Inheritance, Interfaces & Traits
 
 TypePHP resolves and inherits generic contracts across parent classes, interfaces, and traits, ensuring subtype implementations strictly adhere to parameterized type contracts at runtime with zero duplicated DocBlocks.

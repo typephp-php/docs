@@ -1,3 +1,8 @@
+---
+title: "Violation Reporting & 1-Pass Codebase Auditing"
+description: "Audit existing PHP codebases without crashing using report and warn modes, JSON violation reports, lock-free parallel sharding, and CI quality gates."
+---
+
 # Violation Reporting & Auditing
 
 TypePHP provides three violation handling strategies (`throw`, `report`, and `warn`), giving you complete control over how contract failures are handled during execution.

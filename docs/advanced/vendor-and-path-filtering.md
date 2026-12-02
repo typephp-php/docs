@@ -1,3 +1,8 @@
+---
+title: "Vendor Isolation & Path Filtering"
+description: "Control which PHP files TypePHP instruments using longest-match glob specificity, single-file overrides, and vendor DocBlock isolation."
+---
+
 <script setup>
 const vendorExclusionFiles = {
   'index.php': `<?php

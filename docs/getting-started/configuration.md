@@ -1,3 +1,8 @@
+---
+title: "Configuration Reference (typephp.php)"
+description: "Complete typephp.php and composer.json configuration reference: violation modes (throw, warn, report), compile-time elimination, caching, stubs, and path globs."
+---
+
 # Configuration
 
 Generate a default `typephp.php` configuration file in your project root directory:
@@ -395,7 +400,12 @@ This allows team repositories, monorepos, and packages to enforce project-level 
 
 ---
 
-## Configuration Precedence Hierarchy
+#---
+title: "Configuration Reference (typephp.php)"
+description: "Complete typephp.php and composer.json configuration reference: violation modes (throw, warn, report), compile-time elimination, caching, stubs, and path globs."
+---
+
+# Configuration Precedence Hierarchy
 
 TypePHP resolves configuration settings using a deterministic priority hierarchy:
 
@@ -425,7 +435,12 @@ flowchart LR
 
 ---
 
-## Configuration Reference
+#---
+title: "Configuration Reference (typephp.php)"
+description: "Complete typephp.php and composer.json configuration reference: violation modes (throw, warn, report), compile-time elimination, caching, stubs, and path globs."
+---
+
+# Configuration Reference
 
 | Configuration Option | Default | Description |
 | :--- | :--- | :--- |

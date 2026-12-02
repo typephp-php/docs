@@ -1,3 +1,8 @@
+---
+title: "Ignore Annotations (@typephp-ignore)"
+description: "Selectively skip runtime type checking on legacy methods, properties, files, or downstream call stacks with @typephp-ignore and @typephp-ignore-file."
+---
+
 # Ignore Annotations (`@typephp-ignore`)
 
 TypePHP provides docblock suppression tags to skip type enforcement on legacy code, un-refactored methods, performance-critical loops, or test callers without requiring you to remove PHPDoc annotations.

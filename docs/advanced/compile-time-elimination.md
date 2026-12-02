@@ -1,3 +1,8 @@
+---
+title: "Compile-Time AST Check Elimination"
+description: "How TypePHP eliminates runtime assertion wrappers at load time for proven literals, folded arithmetic, $this returns, enums, shapes, and generators."
+---
+
 # Compile-Time Check Elimination
 
 A common concern with runtime type enforcement is performance overhead. If every return statement, variable assignment, and property initialization were blindly wrapped in runtime assertions, high-frequency functions and tight loops would suffer from unnecessary Zend VM function-call overhead.

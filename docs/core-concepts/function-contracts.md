@@ -1,3 +1,8 @@
+---
+title: "Function & Method Contracts"
+description: "Enforce @param, @return, variadic arguments, named arguments, #[SensitiveParameter] masking, global value redaction, and PHPStan/Psalm tag priority at runtime."
+---
+
 # Function Contracts
 
 Functions and methods form the public boundaries of your software modules. TypePHP enforces `@param` and `@return` annotations directly at function entry and exit points.

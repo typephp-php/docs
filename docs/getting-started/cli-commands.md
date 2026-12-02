@@ -1,3 +1,8 @@
+---
+title: "CLI Commands Reference"
+description: "Reference for vendor/bin/typephp commands: execute scripts, view or merge JSON audit reports, initialize typephp.php, and warm or rebuild the AST cache."
+---
+
 # CLI Commands Reference
 
 TypePHP provides a CLI runner binary (`vendor/bin/typephp`) for executing standalone PHP scripts with on-the-fly type checking, inspecting and merging audit reports, and managing AST transformation caches and configuration.

@@ -1,3 +1,8 @@
+---
+title: "Mutable Generics & Typestates (@self-out)"
+description: "Build runtime state machines and fluent builders in pure PHP with @self-out and @this-out in-place typestate transitions backed by WeakMap memory."
+---
+
 # Mutable Generics & Typestates (`@self-out` & `@this-out`)
 
 In conventional programming languages, an object's generic type parameters are permanently locked upon instantiation. A `Box<int>` remains a `Box<int>` for its entire existence.

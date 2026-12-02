@@ -1,3 +1,8 @@
+---
+title: "Magic Annotations (@property & @method)"
+description: "Enforce class-level @property, @property-read, @property-write, and @method contracts at runtime across __get, __set, __call, and __callStatic."
+---
+
 # Magic Annotations (`@property` & `@method`)
 
 Dynamic properties and magic methods are widely used across modern PHP frameworks (such as Laravel Eloquent models, DTOs, and dynamic service repositories). TypePHP provides transparent runtime enforcement for class-level `@property`, `@property-read`, `@property-write`, and `@method` annotations.

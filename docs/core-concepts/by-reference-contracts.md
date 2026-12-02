@@ -1,3 +1,8 @@
+---
+title: "By-Reference Contracts & Mutations"
+description: "Guard PHP reference boundaries at runtime: &$param entry checks, @param-out exit contracts, variable and property aliasing, foreach loops, and array_walk."
+---
+
 # By-Reference Contracts & Mutations
 
 In standard PHP, references (`&`) create Zend Engine `zval` aliases (`IS_REFERENCE`). Historically, references have been the single most common loophole in dynamic validation systems: once a reference is created, modifying the alias bypasses standard variable assignment interceptors.

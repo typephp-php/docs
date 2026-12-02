@@ -1,3 +1,8 @@
+---
+title: "Constant Contracts & PHP 8.5 Closures"
+description: "Enforce @var type contracts on class and global constants, PHP 8.5 static closures in constant expressions, and compile-time check elimination."
+---
+
 # Constant Contracts
 
 TypePHP enforces type contracts on class constants and global/namespaced constants. By annotating constants with `@var`, TypePHP validates their values during file inclusion, protects constant closures upon invocation, and leverages compile-time check elimination for zero runtime overhead on statically proven values.

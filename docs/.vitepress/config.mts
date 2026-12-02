@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitepress'
+import { defineConfig, type HeadConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
 
 export default withMermaid(
@@ -91,7 +91,7 @@ export default withMermaid(
         ? (frontmatterImage.startsWith('http') ? frontmatterImage : `${siteUrl}${frontmatterImage.replace(/^\//, '')}`)
         : `${siteUrl}og-default.png`;
 
-      return [
+      const headTags: HeadConfig[] = [
         ['link', { rel: 'canonical', href: canonicalUrl }],
         ['meta', { property: 'og:site_name', content: 'TypePHP' }],
         ['meta', { property: 'og:type', content: pageData.relativePath.startsWith('blog/') ? 'article' : 'website' }],
@@ -110,6 +110,45 @@ export default withMermaid(
         ['meta', { name: 'twitter:description', content: pageDescription }],
         ['meta', { name: 'twitter:image', content: imageUrl }],
       ];
+
+      if (pageData.relativePath === 'troubleshooting.md') {
+        headTags.push([
+          'script',
+          { type: 'application/ld+json' },
+          JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'FAQPage',
+            mainEntity: [
+              {
+                '@type': 'Question',
+                name: 'What is the difference between TypePHP (typephp/typephp) and Swoole TypePHP?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'TypePHP (typephp/typephp on Packagist, typephp.dev) is a 100% pure-PHP 8.1+ Composer library that enforces PHPDoc contracts, reified generics, array shapes, and typestates at runtime on standard PHP and frameworks like Laravel, Symfony, and Shopware. Swoole TypePHP is a separate Ahead-of-Time compiler that translates a PHP subset into C++ native binaries.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'Does TypePHP work with Laravel, Symfony, Pest, and PHPUnit?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Yes. TypePHP hooks into Composer autoloading automatically and works as a drop-in across Laravel, Symfony, Shopware, WordPress, Pest, and PHPUnit with zero C-extensions or build steps.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'Can I run TypePHP alongside PHPStan or Psalm?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Yes. PHPStan and Psalm verify static code structure at compile time, while TypePHP enforces those same PHPDoc contracts at runtime against live dynamic data, database rows, API payloads, and generic containers.',
+                },
+              },
+            ],
+          }),
+        ]);
+      }
+
+      return headTags;
     },
 
     markdown: {

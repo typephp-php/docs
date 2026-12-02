@@ -1,3 +1,8 @@
+---
+title: "Building TypePHP Extensions"
+description: "Create reusable TypePHP extensions implementing ExtensionInterface to bundle vendor path whitelists and stub files with safe include-only isolation."
+---
+
 # Building Extensions
 
 TypePHP provides an Extension System that allows third-party package authors and framework integrations to automatically register path whitelists and pre-verified stub files so end-users can benefit from type checking without writing manual include paths or stub configuration in `typephp.php`.

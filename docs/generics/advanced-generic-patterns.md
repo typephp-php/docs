@@ -1,3 +1,8 @@
+---
+title: "Advanced Generic Patterns"
+description: "Advanced runtime generics in PHP: F-bounded polymorphism (Comparable<T>), existential wildcards (<*>), circular interfaces, typestates, and conditional generics."
+---
+
 # Advanced Generic Patterns
 
 TypePHP supports advanced type-theoretic generic patterns, including **F-Bounded Polymorphism** (recursive self-referential bounds), **Existential Wildcard Placeholders (`<*>`)**, **Typestate Transitions (`@self-out`)**, and **Conditional Generic Contracts**.

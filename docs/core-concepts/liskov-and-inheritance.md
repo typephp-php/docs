@@ -1,3 +1,8 @@
+---
+title: "Liskov Substitution & DocBlock Inheritance"
+description: "How TypePHP inherits PHPDoc contracts across classes, interfaces, traits, aliases, PHP 8.4 interface property hooks, and shifted constructor parameters."
+---
+
 # Liskov Substitution & DocBlock Inheritance
 
 TypePHP respects the Liskov Substitution Principle (LSP). Child classes, implemented interfaces, traits, and abstract methods automatically inherit PHPDoc type contracts without requiring you to duplicate docblock annotations.

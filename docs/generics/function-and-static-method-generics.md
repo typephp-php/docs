@@ -1,3 +1,8 @@
+---
+title: "Function & Static Method Generics"
+description: "Call-site generic inference in PHP: single and multi-template functions, static<T> factories, class-string<T> DI containers, variadics, and bidirectional array_map."
+---
+
 # Function & Static Method Generics
 
 While class generics parameterize stateful object instances in `\WeakMap` memory, **Function and Static Method Generics** operate ephemerally at the call-site boundary. 

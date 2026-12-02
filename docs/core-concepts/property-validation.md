@@ -1,3 +1,8 @@
+---
+title: "Class Property Validation & PHP 8.4 Hooks"
+description: "Validate instance and static class properties, readonly initialization, PHP 8.4 asymmetric visibility, property get/set hooks, and generic property templates."
+---
+
 # Property Validation
 
 TypePHP validates class property assignments, `readonly` initializations, and PHP 8.4 Property Hooks against their declared `@var` annotations at runtime.

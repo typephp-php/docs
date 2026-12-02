@@ -1,3 +1,8 @@
+---
+title: "Class Generics & Upper Bounds in Pure PHP"
+description: "True reified generics in pure PHP using WeakMap: prebind Collection<User>, enforce @template T of Bound (unions, intersections, DNF), and inspect types in RAM."
+---
+
 # Class Generics & Upper Bounds
 
 Class generics parameterize classes and interfaces, transforming standard PHP classes into reusable, strongly-typed containers that enforce contracts directly in memory throughout an object's entire lifecycle.

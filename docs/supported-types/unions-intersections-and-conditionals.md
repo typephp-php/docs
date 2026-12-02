@@ -1,3 +1,8 @@
+---
+title: "Unions, Intersections & Conditional Types"
+description: "Runtime enforcement for discriminator-aware tagged unions, interface and shape intersections, DNF types, variadics, and nested conditional parameters and returns."
+---
+
 # Unions, Intersections, Variadics, and Conditionals
 
 TypePHP provides rich runtime enforcement for complex type algebra, including Union (`|`) types, Intersection (`&`) types, Schema Composition, Variadic (`...$items`) parameters, and Conditional Types.

@@ -1,3 +1,8 @@
+---
+title: "Quick Start Guide"
+description: "Get started enforcing PHPDoc @param, @return, @var, typed arrays, shapes, and runtime reified generics in pure PHP with interactive PHP 8.5 WebAssembly demos."
+---
+
 # Quick Start Guide
 
 TypePHP enforces PHPDoc type contracts at runtime during execution. Below is an overview of core concepts, framework setup, and interactive code examples.

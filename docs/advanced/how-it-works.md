@@ -1,3 +1,8 @@
+---
+title: "How TypePHP Works (StreamWrapper & Load-Time Weaving)"
+description: "Inside TypePHP's pure-PHP architecture: file:// StreamWrapper interception, compile-time AST elimination, callee-side contracts, zero line-drift, and WeakMap state."
+---
+
 # How It Works
 
 TypePHP provides transparent, zero-overhead runtime type enforcement without custom C-extensions or modified PHP binaries. It operates entirely in PHP user-land by combining native stream interception, compile-time AST analysis, bytecode caching, and in-memory generic state tracking.

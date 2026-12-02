@@ -1,3 +1,8 @@
+---
+title: "Callables & Closures"
+description: "Lazy runtime validation for callable(T): R, strict Closure contracts, static-closure, first-class callables, curried callbacks, and by-reference parameters."
+---
+
 # Callables & Closures
 
 TypePHP provides lazy runtime interception for callbacks, Closures, invokable objects (`__invoke`), array callables, PHP 8.1+ first-class callables, by-reference callback mutations, and PHPStan static-closure specifications.

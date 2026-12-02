@@ -1,3 +1,8 @@
+---
+title: "Production Readiness & Deployment Strategy"
+description: "Pre-1.0 stability guidance, selective domain whitelisting, zero-I/O cache_check_mtime production caching, cache:rebuild deployments, and emergency kill-switches."
+---
+
 # Production Readiness & Strategy
 
 This document outlines the stability status of TypePHP, production deployment strategies, and recommended safety guidelines.

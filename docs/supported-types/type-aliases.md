@@ -1,3 +1,8 @@
+---
+title: "Type Aliases (@phpstan-type & @psalm-type)"
+description: "Define local @phpstan-type and @psalm-type aliases, share schemas across classes with @phpstan-import-type and 'as' renaming, and compose aliases at runtime."
+---
+
 # Type Aliases
 
 TypePHP supports declaring local type aliases (`@phpstan-type` / `@psalm-type`) and importing type aliases from other classes (`@phpstan-import-type` / `@psalm-import-type`). This allows you to centralize and reuse complex array shapes, unions, and generic structures across your application.

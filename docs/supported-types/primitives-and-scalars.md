@@ -1,3 +1,8 @@
+---
+title: "Primitives, Ranges & Scalar Refinements"
+description: "Runtime enforcement for positive-int, int<min, max>, int-mask-of, non-empty-string, numeric-string, class-string<T>, float refinements, and zero-coercion rules."
+---
+
 # Primitives & Scalars
 
 TypePHP provides runtime enforcement for all native PHP primitives, literal scalar values, integer refinements, string refinements, class-string subtypes, float constraints, resources, and special return control types.

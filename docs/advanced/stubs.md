@@ -1,3 +1,8 @@
+---
+title: "Stub Files (Third-Party Vendor Overrides)"
+description: "Override or fix inaccurate PHPDoc contracts and generic variance in third-party Composer packages using .stub files without editing vendor/."
+---
+
 <script setup>
 const paramStubFiles = {
   'index.php': `<?php
