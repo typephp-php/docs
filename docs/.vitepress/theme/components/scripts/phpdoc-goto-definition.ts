@@ -7,6 +7,7 @@ import {
   type Tooltip,
 } from '@codemirror/view';
 import { Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
+import { forEachDiagnostic } from '@codemirror/lint';
 
 export interface DefinitionTarget {
   file: string;
@@ -15,6 +16,7 @@ export interface DefinitionTarget {
   name: string;
   fqcn?: string;
   signature: string;
+  rawType?: string;
 }
 
 export interface GotoContextProvider {
@@ -29,6 +31,7 @@ interface IndexedClass {
   file: string;
   line: number;
   signature: string;
+  templateParams: string[];
   parents: string[];
   traits: string[];
   members: Map<string, DefinitionTarget>;
@@ -114,6 +117,133 @@ export const flashLineField = StateField.define<DecorationSet>({
 function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+}
+
+function splitTopLevelCommas(input: string): string[] {
+  const parts: string[] = [];
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+  let start = 0;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '<') angle++;
+    else if (ch === '>') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === ',' && angle === 0 && brace === 0 && paren === 0) {
+      parts.push(input.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+
+  const tail = input.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function stripNullable(typeExpr: string): string {
+  let clean = typeExpr.trim();
+  if (clean.startsWith('?')) clean = clean.slice(1).trim();
+  if (clean.startsWith('(') && clean.endsWith(')')) clean = clean.slice(1, -1).trim();
+  if (clean.includes('|')) {
+    const branches = clean
+      .split('|')
+      .map((b) => b.trim())
+      .filter((b) => b !== '' && b.toLowerCase() !== 'null');
+    if (branches.length > 0) clean = branches[0];
+  }
+  return clean;
+}
+
+function parseGenericTypeExpr(typeExpr: string): { base: string; args: string[] } {
+  const clean = stripNullable(typeExpr);
+  const ltIdx = clean.indexOf('<');
+  if (ltIdx !== -1 && clean.endsWith('>')) {
+    return {
+      base: clean.slice(0, ltIdx).trim(),
+      args: splitTopLevelCommas(clean.slice(ltIdx + 1, -1).trim()),
+    };
+  }
+  return { base: clean, args: [] };
+}
+
+function substituteTemplates(typeExpr: string, subs: Map<string, string>): string {
+  if (subs.size === 0) return typeExpr;
+  return typeExpr.replace(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g, (m) => subs.get(m) ?? m);
+}
+
+function unwrapArrayElemType(typeExpr: string, keyExpr?: string): string | null {
+  const clean = stripNullable(typeExpr);
+  if (!clean) return null;
+
+  if (clean.endsWith('[]')) {
+    return clean.slice(0, -2).trim();
+  }
+
+  const shapeMatch = /^(?:array|non-empty-array)\{([\s\S]+)\}$/.exec(clean);
+  if (shapeMatch && keyExpr) {
+    const litKey = /^['"]([^'"]+)['"]$/.exec(keyExpr.trim())?.[1] || keyExpr.trim();
+    for (const field of splitTopLevelCommas(shapeMatch[1])) {
+      const fm = /^([a-zA-Z0-9_-]+)\??\s*:\s*([\s\S]+)$/.exec(field);
+      if (fm && fm[1] === litKey) return fm[2].trim();
+    }
+  }
+
+  const { base, args } = parseGenericTypeExpr(clean);
+  const lb = base.toLowerCase();
+  if (
+    lb === 'list' ||
+    lb === 'non-empty-list' ||
+    lb === 'array' ||
+    lb === 'non-empty-array' ||
+    lb === 'iterable' ||
+    lb === 'traversable' ||
+    lb === 'iterator' ||
+    lb === 'generator'
+  ) {
+    if (args.length === 1) return args[0];
+    if (args.length >= 2) return args[1];
+  }
+
+  return null;
+}
+
+function extractVarDocType(line: string): { typeExpr: string; varName: string | null } | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?var\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+  const body = tagMatch[1].replace(/\*\/\s*$/, '').trim();
+
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+  let varIndex = -1;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angle++;
+    else if (ch === '>') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '$' && angle === 0 && brace === 0 && paren === 0) {
+      varIndex = i;
+      break;
+    }
+  }
+
+  if (varIndex !== -1) {
+    const vm = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
+    const typeExpr = body.slice(0, varIndex).trim();
+    if (vm && typeExpr) return { typeExpr, varName: `$${vm[1]}` };
+    return null;
+  }
+
+  return body ? { typeExpr: body, varName: null } : null;
 }
 
 function parseMagicProperty(line: string): { name: string; type: string; access: string } | null {
@@ -298,6 +428,7 @@ function stripNonCode(line: string, blockState: { inBlock: boolean }): string {
 function cloneIndexedClass(cls: IndexedClass): IndexedClass {
   return {
     ...cls,
+    templateParams: [...cls.templateParams],
     parents: [...cls.parents],
     traits: [...cls.traits],
     members: new Map(cls.members),
@@ -384,9 +515,9 @@ function buildFileIndex(file: string, content: string): FileIndex {
         });
       }
 
-      const namedVar = /@var\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][A-Za-z0-9_]*)(?:<[^>]*>)?\s+(\$[a-zA-Z_][a-zA-Z0-9_]*)/.exec(rawLine);
-      if (namedVar) {
-        index.varTypes.set(namedVar[2], namedVar[1]);
+      const parsedVar = extractVarDocType(rawLine);
+      if (parsedVar && parsedVar.varName) {
+        index.varTypes.set(parsedVar.varName, parsedVar.typeExpr);
       }
 
       if (trimmed.includes('*/')) {
@@ -434,6 +565,12 @@ function buildFileIndex(file: string, content: string): FileIndex {
       const parents: string[] = [];
       extractHeritage(tail, currentNamespace, nsImports, parents);
 
+      const templateParams: string[] = [];
+      for (const entry of pendingDocblockLines) {
+        const tm = /@(?:phpstan-|psalm-)?template(?:-covariant|-contravariant)?\s+([A-Z][a-zA-Z0-9_]*)/.exec(entry.text);
+        if (tm) templateParams.push(tm[1]);
+      }
+
       const cleanSig = trimmed.replace(/\s*\{.*$/, '').trim();
       const cls: IndexedClass = {
         name,
@@ -442,6 +579,7 @@ function buildFileIndex(file: string, content: string): FileIndex {
         file,
         line: lineNum,
         signature: cleanSig,
+        templateParams,
         parents,
         traits: [],
         members: new Map(),
@@ -457,6 +595,7 @@ function buildFileIndex(file: string, content: string): FileIndex {
             kind: 'property',
             name: magicProp.name,
             signature: `@${magicProp.access} ${magicProp.type} $${magicProp.name}`,
+            rawType: magicProp.type,
           });
         }
 
@@ -468,6 +607,7 @@ function buildFileIndex(file: string, content: string): FileIndex {
             kind: 'method',
             name: magicMethod.name,
             signature: `@method ${magicMethod.isStatic ? 'static ' : ''}${magicMethod.returnType} ${magicMethod.name}(${magicMethod.params})`,
+            rawType: magicMethod.returnType,
           };
           if (magicMethod.isStatic) cls.staticMembers.set(magicMethod.name, target);
           else cls.members.set(magicMethod.name, target);
@@ -478,13 +618,17 @@ function buildFileIndex(file: string, content: string): FileIndex {
       index.classesByFqcn.set(fqcn.toLowerCase(), cls);
       pendingClass = { cls, enterDepth: braceDepth };
       pendingDocblockLines = [];
-    } else if (trimmed !== '' && !trimmed.startsWith('#[') && pendingDocblockLines.length > 0) {
+    }
+
+    let memberDocLines: Array<{ line: number; text: string }> = [];
+    if (!classMatch && trimmed !== '' && !trimmed.startsWith('#[') && pendingDocblockLines.length > 0) {
+      memberDocLines = pendingDocblockLines;
       const assignMatch = /^\s*(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=/.exec(codeText);
       if (assignMatch) {
         for (const entry of pendingDocblockLines) {
-          const unnamedVar = /@var\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)/.exec(entry.text);
+          const unnamedVar = extractVarDocType(entry.text);
           if (unnamedVar) {
-            index.varTypes.set(assignMatch[1], unnamedVar[1]);
+            index.varTypes.set(assignMatch[1], unnamedVar.typeExpr);
             break;
           }
         }
@@ -537,30 +681,54 @@ function buildFileIndex(file: string, content: string): FileIndex {
         const mName = methodMatch[1];
         const isStatic = /\bstatic\b/.test(codeText.slice(0, codeText.indexOf('function')));
         const sig = trimmed.replace(/\s*\{.*$/, '').replace(/\s*;$/, '').trim();
+        let retType: string | undefined;
+        for (const entry of memberDocLines) {
+          const rm = /@(?:phpstan-|psalm-)?return\s+(.+)/.exec(entry.text);
+          if (rm) {
+            retType = rm[1].replace(/\*\/\s*$/, '').trim();
+            break;
+          }
+        }
+        if (!retType) {
+          const nativeRet = /\)\s*:\s*([?\\A-Za-z0-9_|&]+)/.exec(codeText);
+          if (nativeRet) retType = nativeRet[1];
+        }
         const target: DefinitionTarget = {
           file,
           line: lineNum,
           kind: 'method',
           name: mName,
           signature: sig,
+          rawType: retType,
         };
         if (isStatic) hostClass.staticMembers.set(mName, target);
         else hostClass.members.set(mName, target);
       }
 
-      const propRegex = /\b(?:public|protected|private)\s+(?:(?:static|readonly|private\(set\)|protected\(set\))\s+)*(?:[?\\a-zA-Z0-9_|&]+\s+)?\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
+      let docPropType: string | undefined;
+      for (const entry of memberDocLines) {
+        const parsed = extractVarDocType(entry.text);
+        if (parsed) {
+          docPropType = parsed.typeExpr;
+          break;
+        }
+      }
+
+      const propRegex = /\b(?:public|protected|private)\s+(?:(?:static|readonly|private\(set\)|protected\(set\))\s+)*(?:([?\\a-zA-Z0-9_|&]+)\s+)?\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
       let pm: RegExpExecArray | null;
       while ((pm = propRegex.exec(codeText)) !== null) {
         const isStatic = /\bstatic\b/.test(pm[0]);
+        const rawType = (inClassDirectBody && docPropType) ? docPropType : pm[1];
         const target: DefinitionTarget = {
           file,
           line: lineNum,
           kind: 'property',
-          name: pm[1],
+          name: pm[2],
           signature: pm[0].trim(),
+          rawType,
         };
-        if (isStatic) hostClass.staticMembers.set(`$${pm[1]}`, target);
-        else hostClass.members.set(pm[1], target);
+        if (isStatic) hostClass.staticMembers.set(`$${pm[2]}`, target);
+        else hostClass.members.set(pm[2], target);
       }
     } else {
       const fnMatch = /^\s*function\s+&?([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/.exec(codeText);
@@ -599,7 +767,15 @@ function buildFileIndex(file: string, content: string): FileIndex {
 
     const newMatch = /(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*new\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)/.exec(codeText);
     if (newMatch) {
-      index.varTypes.set(newMatch[1], newMatch[2]);
+      const existing = index.varTypes.get(newMatch[1]);
+      if (!existing || !existing.includes('<')) {
+        index.varTypes.set(newMatch[1], newMatch[2]);
+      }
+    }
+
+    const arrLiteralNew = /(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*\[\s*(?:[^,\]]+=>\s*)?new\s+\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)/.exec(codeText);
+    if (arrLiteralNew && !index.varTypes.has(arrLiteralNew[1])) {
+      index.varTypes.set(arrLiteralNew[1], `list<${arrLiteralNew[2]}>`);
     }
 
     const typedParamRegex = /\??\\?(?:[A-Za-z0-9_]+\\)*([A-Z][a-zA-Z0-9_]*)\s+(\$[a-zA-Z_][a-zA-Z0-9_]*)/g;
@@ -767,6 +943,67 @@ function findMemberInHierarchy(
   return null;
 }
 
+function resolveGotoChainType(
+  chainExpr: string,
+  lineNumber: number,
+  activeIndex: FileIndex,
+  allIndexes: FileIndex[]
+): string | null {
+  const rootMatch = /^(\$[A-Za-z_][A-Za-z0-9_]*)/.exec(chainExpr);
+  if (!rootMatch) return null;
+
+  const rootVar = rootMatch[1];
+  let currentType: string | null = null;
+
+  if (rootVar === '$this') {
+    const enc = activeIndex.classRanges.find((r) => lineNumber >= r.startLine && lineNumber <= r.endLine);
+    currentType = enc ? enc.fqcn : null;
+  } else {
+    currentType = activeIndex.varTypes.get(rootVar) || null;
+  }
+
+  if (!currentType) return null;
+
+  let rest = chainExpr.slice(rootVar.length);
+
+  while (rest.length > 0 && currentType) {
+    const bracketStep = /^\[([^\]]*)\]/.exec(rest);
+    if (bracketStep) {
+      currentType = unwrapArrayElemType(currentType, bracketStep[1]);
+      rest = rest.slice(bracketStep[0].length);
+      continue;
+    }
+
+    const memberStep = /^\??->([A-Za-z_][A-Za-z0-9_]*)(\([^()]*\))?/.exec(rest);
+    if (memberStep) {
+      const memberName = memberStep[1];
+      const { base, args } = parseGenericTypeExpr(currentType);
+      const cls = findClassByName(base, activeIndex, allIndexes);
+      if (!cls) return null;
+
+      const subs = new Map<string, string>();
+      for (let i = 0; i < cls.templateParams.length && i < args.length; i++) {
+        subs.set(cls.templateParams[i], args[i]);
+      }
+
+      const member = findMemberInHierarchy(cls, memberName, false, activeIndex, allIndexes);
+      if (!member?.rawType) return null;
+
+      if (member.rawType === 'self' || member.rawType === 'static' || member.rawType === '$this') {
+        currentType = currentType;
+      } else {
+        currentType = substituteTemplates(member.rawType, subs);
+      }
+      rest = rest.slice(memberStep[0].length);
+      continue;
+    }
+
+    break;
+  }
+
+  return currentType;
+}
+
 function resolveSymbolAtPos(
   view: EditorView,
   pos: number,
@@ -842,7 +1079,8 @@ function resolveSymbolAtPos(
   const beforeWord = text.slice(0, start);
 
   const staticBefore = /([A-Za-z_\\][A-Za-z0-9_\\]*)::\s*\$?$/.exec(beforeWord);
-  if (staticBefore && word !== 'class') {
+  if (staticBefore) {
+    if (word === 'class') return null;
     const targetName = staticBefore[1];
     let cls: IndexedClass | null = null;
     if (targetName === 'self' || targetName === 'static') {
@@ -856,41 +1094,29 @@ function resolveSymbolAtPos(
       cls = findClassByName(targetName, activeIndex, allIndexes);
     }
 
-    if (cls) {
-      const lookupKey = beforeWord.endsWith('$') ? `$${word}` : word;
-      const member =
-        findMemberInHierarchy(cls, lookupKey, true, activeIndex, allIndexes) ||
-        (targetName === 'parent'
-          ? findMemberInHierarchy(cls, word, false, activeIndex, allIndexes)
-          : null);
-      if (member) return skipIfSelf(member);
-    }
+    if (!cls) return null;
+    const lookupKey = beforeWord.endsWith('$') ? `$${word}` : word;
+    const member =
+      findMemberInHierarchy(cls, lookupKey, true, activeIndex, allIndexes) ||
+      (targetName === 'parent'
+        ? findMemberInHierarchy(cls, word, false, activeIndex, allIndexes)
+        : null);
+    return skipIfSelf(member);
   }
 
   const arrowBefore = /(\$[A-Za-z_][A-Za-z0-9_]*(?:(?:\??->[A-Za-z_][A-Za-z0-9_]*(?:\([^()]*\))?)|(?:\[[^\]]*\]))*)\??->\s*$/.exec(beforeWord);
   if (arrowBefore) {
-    const chainExpr = arrowBefore[1];
-    let cls: IndexedClass | null = null;
+    const resolvedType = resolveGotoChainType(arrowBefore[1], line.number, activeIndex, allIndexes);
+    if (!resolvedType) return null;
+    const { base } = parseGenericTypeExpr(resolvedType);
+    const cls = findClassByName(base, activeIndex, allIndexes);
+    if (!cls) return null;
+    const member = findMemberInHierarchy(cls, word, false, activeIndex, allIndexes);
+    return skipIfSelf(member);
+  }
 
-    if (chainExpr === '$this') {
-      const enc = activeIndex.classRanges.find((r) => line.number >= r.startLine && line.number <= r.endLine);
-      if (enc) cls = activeIndex.classesByFqcn.get(enc.fqcn.toLowerCase()) || null;
-    } else if (/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(chainExpr)) {
-      const typeName = activeIndex.varTypes.get(chainExpr);
-      if (typeName) cls = findClassByName(typeName, activeIndex, allIndexes);
-    }
-
-    if (cls) {
-      const member = findMemberInHierarchy(cls, word, false, activeIndex, allIndexes);
-      if (member) return skipIfSelf(member);
-    }
-
-    for (const idx of allIndexes) {
-      for (const c of idx.classesByFqcn.values()) {
-        const hit = c.members.get(word);
-        if (hit) return skipIfSelf(hit);
-      }
-    }
+  if (/\??->\s*$/.test(beforeWord)) {
+    return null;
   }
 
   for (const idx of allIndexes) {
@@ -939,6 +1165,14 @@ export function createPhpdocGotoDefinition(
 
   const tooltipExt = hoverTooltip(
     (view, pos): Tooltip | null => {
+      let hasDiagnosticAtPos = false;
+      forEachDiagnostic(view.state, (_d, from, to) => {
+        if (pos >= from && pos <= to) {
+          hasDiagnosticAtPos = true;
+        }
+      });
+      if (hasDiagnosticAtPos) return null;
+
       const hit = resolveSymbolAtPos(view, pos, getProjectContext);
       if (!hit) return null;
 

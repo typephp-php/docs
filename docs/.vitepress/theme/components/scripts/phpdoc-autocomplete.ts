@@ -1962,6 +1962,70 @@ function dedupeCompletions(items: Completion[], byNameOnly = false): Completion[
   return result;
 }
 
+export function buildImportChangeForLine(
+  doc: Text,
+  lineNumber: number,
+  fqcn: string,
+  importKind: 'class' | 'function' = 'class'
+): ChangeSpec | null {
+  const cleanFqcn = fqcn.replace(/^\\+/, '');
+  const shortName = cleanFqcn.split('\\').pop() || cleanFqcn;
+  const localSymbols = getDocSymbols(doc, 'index.php');
+  const clampedLine = Math.max(1, Math.min(doc.lines, lineNumber));
+  const activeBlock = findActiveNamespaceBlock(localSymbols, clampedLine);
+
+  const targetMap = importKind === 'function' ? activeBlock.functionImports : activeBlock.imports;
+  const existing = targetMap.get(shortName);
+  if (existing && existing.toLowerCase() === cleanFqcn.toLowerCase()) {
+    return null;
+  }
+
+  const useStatement = importKind === 'function'
+    ? `use function ${cleanFqcn};`
+    : `use ${cleanFqcn};`;
+  let anchorLineNum: number;
+  let indent: string;
+  let leadingNewlines: string;
+  let trailingNewline: string;
+
+  if (activeBlock.lastUseLine !== null) {
+    anchorLineNum = activeBlock.lastUseLine;
+    indent = activeBlock.lastUseIndent;
+    leadingNewlines = '\n';
+    trailingNewline = '';
+  } else if (activeBlock.bracketed) {
+    anchorLineNum = activeBlock.openLine;
+    indent = activeBlock.indent || '    ';
+    leadingNewlines = '\n';
+    const nextLineBlank =
+      anchorLineNum < doc.lines && doc.line(anchorLineNum + 1).text.trim() === '';
+    trailingNewline = nextLineBlank ? '' : '\n';
+  } else if (activeBlock.name !== '') {
+    anchorLineNum = activeBlock.openLine;
+    indent = '';
+    leadingNewlines = '\n\n';
+    const nextLineBlank =
+      anchorLineNum < doc.lines && doc.line(anchorLineNum + 1).text.trim() === '';
+    trailingNewline = nextLineBlank ? '' : '\n';
+  } else {
+    anchorLineNum = localSymbols.declareLine ?? localSymbols.phpOpenLine;
+    indent = '';
+    leadingNewlines = '\n\n';
+    const nextLineBlank =
+      anchorLineNum < doc.lines && doc.line(anchorLineNum + 1).text.trim() === '';
+    trailingNewline = nextLineBlank ? '' : '\n';
+  }
+
+  if (anchorLineNum < 1 || anchorLineNum > doc.lines) return null;
+  const insertPos = doc.line(anchorLineNum).to;
+
+  return {
+    from: insertPos,
+    to: insertPos,
+    insert: `${leadingNewlines}${indent}${useStatement}${trailingNewline}`,
+  };
+}
+
 export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContextProvider) {
   function phpdocCompletionSource(context: CompletionContext): CompletionResult | null {
     const { state, pos, explicit } = context;
@@ -2228,15 +2292,6 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         if (targetClass.kind === 'enum') {
           options.push({ label: 'name', type: 'property', detail: 'string', boost: 2 });
           options.push({ label: 'value', type: 'property', detail: 'int|string', boost: 2 });
-        }
-      } else {
-        for (const cls of allClassesByFqcn.values()) {
-          for (const p of cls.properties.values()) {
-            options.push({ label: p.name, type: 'property', detail: p.detail, boost: 1 });
-          }
-          for (const m of cls.methods.values()) {
-            options.push(methodCompletion(m.name, m.detail, m.zeroArgs, 1));
-          }
         }
       }
 

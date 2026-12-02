@@ -801,6 +801,7 @@ function scheduleLint(immediate = false) {
     activeWorker.postMessage({
       action: 'LINT',
       code: activeCode.value,
+      files: JSON.parse(JSON.stringify(files.value)),
       activeFile: activeFile.value,
       revision: lintRevision,
     });

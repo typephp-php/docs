@@ -15,11 +15,11 @@ import { linter, lintGutter, setDiagnostics, type Diagnostic } from '@codemirror
 import { php } from '@codemirror/lang-php';
 import { oneDark } from './scripts/theme-one-dark';
 import { oneLight } from './scripts/theme-one-light';
-import { keymap } from '@codemirror/view';
+import { keymap, tooltips } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
-import { createPhpdocAutocomplete } from './scripts/phpdoc-autocomplete';
+import { createPhpdocAutocomplete, buildImportChangeForLine } from './scripts/phpdoc-autocomplete';
 import {
   createPhpdocGotoDefinition,
   flashLineEffect,
@@ -28,12 +28,20 @@ import {
 import { formatPhpCode } from './scripts/php-formatter';
 import { indentUnit } from '@codemirror/language';
 
+export interface EditorDiagnosticQuickFix {
+  kind: 'import' | 'import-function';
+  fqcn: string;
+  shortName: string;
+  line: number;
+}
+
 export interface EditorDiagnostic {
   from: number;
   to: number;
   severity: 'error' | 'warning' | 'info';
   message: string;
   source?: string;
+  quickFix?: EditorDiagnosticQuickFix;
 }
 
 const props = withDefaults(defineProps<{
@@ -115,6 +123,18 @@ onMounted(() => {
       phpdocKeymap,
       basicSetup,
       indentUnit.of('    '),
+      tooltips({
+        position: 'fixed',
+        tooltipSpace(editorView) {
+          const rect = editorView.dom.getBoundingClientRect();
+          return {
+            top: Math.max(0, rect.top + 4),
+            left: Math.max(0, rect.left + 4),
+            right: Math.min(window.innerWidth - 4, rect.right - 4),
+            bottom: Math.min(window.innerHeight - 4, rect.bottom - 4),
+          };
+        },
+      }),
       linter(null),
       lintGutter(),
       php(),
@@ -189,12 +209,33 @@ function applyDiagnostics(items: EditorDiagnostic[]) {
   const mapped: Diagnostic[] = (items || []).map((item) => {
     const from = Math.max(0, Math.min(maxLen, item.from));
     const to = Math.max(from, Math.min(maxLen, item.to));
+    const fix = item.quickFix;
     return {
       from,
       to,
       severity: item.severity,
       message: item.message,
       source: item.source,
+      actions: fix
+        ? [
+            {
+              name: fix.kind === 'import-function'
+                ? `Import function ${fix.fqcn}`
+                : `Import ${fix.fqcn}`,
+              apply(editorView) {
+                const change = buildImportChangeForLine(
+                  editorView.state.doc,
+                  fix.line,
+                  fix.fqcn,
+                  fix.kind === 'import-function' ? 'function' : 'class'
+                );
+                if (change) {
+                  editorView.dispatch({ changes: change });
+                }
+              },
+            },
+          ]
+        : undefined,
     };
   });
   view.dispatch(setDiagnostics(view.state, mapped));
@@ -685,6 +726,27 @@ defineExpose({
   color: var(--vp-c-text-3);
 }
 
+.playground-editor-wrapper :deep(.cm-diagnosticAction) {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 3px 8px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--vp-c-brand-soft, rgba(56, 189, 248, 0.14));
+  color: var(--vp-c-brand-1, #38bdf8);
+  cursor: pointer;
+}
+
+.playground-editor-wrapper :deep(.cm-diagnosticAction:hover) {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
 .playground-editor-wrapper :deep(.cm-matchingBracket) {
   background-color: rgba(56, 189, 248, 0.18) !important;
   outline: 1px solid rgba(56, 189, 248, 0.45);
@@ -692,8 +754,7 @@ defineExpose({
 }
 
 .playground-editor-wrapper :deep(.cm-nonmatchingBracket) {
-  background-color: rgba(239, 68, 68, 0.22) !important;
-  outline: 1px solid rgba(239, 68, 68, 0.55);
-  border-radius: 2px;
+  background-color: transparent !important;
+  outline: none !important;
 }
 </style>
