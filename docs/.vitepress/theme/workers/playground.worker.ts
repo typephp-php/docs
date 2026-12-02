@@ -1099,6 +1099,145 @@ function markPropWriteTargets(\\PhpParser\\Node $node, array &$writePropIds): vo
     }
 }
 
+function buildAstCallableSig(string $owner, string $name, array $astParams): array {
+    $params = [];
+    $hasVariadic = false;
+    foreach ($astParams as $p) {
+        if (!($p instanceof \\PhpParser\\Node\\Param)) continue;
+        $pName = ($p->var instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($p->var->name))
+            ? $p->var->name
+            : '';
+        if ($p->variadic) $hasVariadic = true;
+        $params[] = [
+            'name' => $pName,
+            'optional' => $p->default !== null || $p->variadic,
+            'variadic' => $p->variadic,
+        ];
+    }
+    return [
+        'owner' => $owner,
+        'name' => $name,
+        'isBuiltin' => false,
+        'hasVariadic' => $hasVariadic,
+        'params' => $params,
+    ];
+}
+
+function buildReflectionCallableSig(string $owner, string $name, \\ReflectionFunctionAbstract $rf): array {
+    $requiredCount = $rf->getNumberOfRequiredParameters();
+    $params = [];
+    $hasVariadic = false;
+    foreach ($rf->getParameters() as $idx => $rp) {
+        $isVar = $rp->isVariadic();
+        if ($isVar) $hasVariadic = true;
+        $isOpt = $isVar || $idx >= $requiredCount || $rp->isOptional() || $rp->isDefaultValueAvailable();
+        $params[] = [
+            'name' => $rp->getName(),
+            'optional' => $isOpt,
+            'variadic' => $isVar,
+        ];
+    }
+    return [
+        'owner' => $owner,
+        'name' => $name,
+        'isBuiltin' => true,
+        'hasVariadic' => $hasVariadic,
+        'params' => $params,
+    ];
+}
+
+function checkCallArguments(
+    array $args,
+    array $sig,
+    \\PhpParser\\Node $targetNode,
+    callable $emitNodeDiag
+): void {
+    foreach ($args as $arg) {
+        if ($arg instanceof \\PhpParser\\Node\\Arg && $arg->unpack) {
+            return;
+        }
+    }
+
+    $params = $sig['params'] ?? [];
+    $paramByName = [];
+    $requiredParams = [];
+    foreach ($params as $p) {
+        if ($p['name'] !== '') {
+            $paramByName[$p['name']] = $p;
+        }
+        if (!$p['optional'] && !$p['variadic']) {
+            $requiredParams[] = $p;
+        }
+    }
+
+    $label = ($sig['owner'] !== '' ? $sig['owner'] . '::' : '') . $sig['name'] . '()';
+    $supplied = [];
+    $posIdx = 0;
+    $unknownNamedCount = 0;
+
+    foreach ($args as $arg) {
+        if (!($arg instanceof \\PhpParser\\Node\\Arg)) continue;
+
+        if ($arg->name !== null) {
+            $n = $arg->name->toString();
+            if (isset($supplied[$n])) {
+                $emitNodeDiag($arg->name, 'error', 'Named parameter $' . $n . ' overwrites previous argument in ' . $label);
+                continue;
+            }
+            if (!isset($paramByName[$n])) {
+                if (!$sig['isBuiltin'] && !$sig['hasVariadic']) {
+                    $unknownNamedCount++;
+                    $sug = suggestDefinedVar($n, $paramByName);
+                    $msg = $sug !== null
+                        ? 'Unknown named parameter $' . $n . ' in ' . $label . '. Did you mean $' . $sug . '?'
+                        : 'Unknown named parameter $' . $n . ' in ' . $label;
+                    $emitNodeDiag($arg->name, 'error', $msg);
+                }
+                continue;
+            }
+            $supplied[$n] = true;
+        } else {
+            if (isset($params[$posIdx]) && $params[$posIdx]['name'] !== '') {
+                $supplied[$params[$posIdx]['name']] = true;
+            }
+            $posIdx++;
+        }
+    }
+
+    $missing = [];
+    foreach ($requiredParams as $rp) {
+        if ($rp['name'] !== '' && !isset($supplied[$rp['name']])) {
+            $missing[] = '$' . $rp['name'];
+        }
+    }
+
+    if (empty($missing)) return;
+
+    $reqCount = count($requiredParams);
+    $passedCount = count($args);
+
+    if ($unknownNamedCount > 0 && $passedCount >= $reqCount) {
+        return;
+    }
+
+    $missingList = implode(', ', $missing);
+    if ($passedCount < $reqCount) {
+        $exact = !$sig['hasVariadic'] && $reqCount === count($params);
+        $expectedPhrase = $exact ? "{$reqCount} expected" : "at least {$reqCount} expected";
+        $emitNodeDiag(
+            $targetNode,
+            'error',
+            "Too few arguments to {$label}: {$passedCount} passed, {$expectedPhrase} (missing {$missingList})"
+        );
+    } else {
+        $emitNodeDiag(
+            $targetNode,
+            'error',
+            "Too few arguments to {$label}: missing required parameter {$missingList}"
+        );
+    }
+}
+
 function formatAstTypeNode($typeNode): ?string {
     if ($typeNode === null) return null;
     if ($typeNode instanceof \\PhpParser\\Node\\Identifier) return $typeNode->toString();
@@ -1564,6 +1703,7 @@ function indexAstIntoWorkspace(
                     'templateParams' => array_keys($fnTemplates),
                     'zeroArgs' => count($st->params) === 0,
                     'byRefParams' => $byRefParams,
+                    'sig' => buildAstCallableSig('', $fqcn, $st->params),
                 ];
                 $sl = strtolower($fnName);
                 if (!isset($workspaceFnByShort[$sl])) $workspaceFnByShort[$sl] = [];
@@ -1661,6 +1801,7 @@ function indexAstIntoWorkspace(
                     'isEnum' => $st instanceof \\PhpParser\\Node\\Stmt\\Enum_,
                     'isBackedEnum' => $st instanceof \\PhpParser\\Node\\Stmt\\Enum_ && $st->scalarType !== null,
                     'isReadonlyClass' => $st instanceof \\PhpParser\\Node\\Stmt\\Class_ && method_exists($st, 'isReadonly') && $st->isReadonly(),
+                    'isFinalClass' => $st instanceof \\PhpParser\\Node\\Stmt\\Class_ && $st->isFinal(),
                     'allowDynamicProps' => false,
                     'hasCall' => false,
                     'hasCallStatic' => false,
@@ -1679,6 +1820,8 @@ function indexAstIntoWorkspace(
                     'staticProperties' => [],
                     'methodVis' => [],
                     'staticMethodVis' => [],
+                    'methodSig' => [],
+                    'staticMethodSig' => [],
                     'propVis' => [],
                     'staticPropVis' => [],
                     'constVis' => [],
@@ -2058,12 +2201,19 @@ function indexAstIntoWorkspace(
                         'params' => array_values($methodParamList),
                         'templateParams' => $mTmplKeys,
                     ];
+                    $mCallSig = buildAstCallableSig($fqcn, $mName, $member->params);
                     if ($member->isStatic()) {
                         $meta['staticMethodDetails'][$mName] = $mDetailEntry;
                         $meta['staticMethodVis'][$mLower] = ['visibility' => $vis, 'owner' => $fqcn];
+                        if (!$isStub || !isset($meta['staticMethodSig'][$mLower])) {
+                            $meta['staticMethodSig'][$mLower] = $mCallSig;
+                        }
                     } else {
                         $meta['methodDetails'][$mName] = $mDetailEntry;
                         $meta['methodVis'][$mLower] = ['visibility' => $vis, 'owner' => $fqcn];
+                        if (!$isStub || !isset($meta['methodSig'][$mLower])) {
+                            $meta['methodSig'][$mLower] = $mCallSig;
+                        }
                     }
                 }
             }
@@ -2101,6 +2251,8 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
         'templateParams' => [],
         'methodVis' => [],
         'staticMethodVis' => [],
+        'methodSig' => [],
+        'staticMethodSig' => [],
         'propVis' => [],
         'staticPropVis' => [],
         'constVis' => [],
@@ -2174,6 +2326,12 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
             foreach ($m['staticMethodVis'] ?? [] as $k => $v) {
                 if (!array_key_exists($k, $result['staticMethodVis'])) $result['staticMethodVis'][$k] = $v;
             }
+            foreach ($m['methodSig'] ?? [] as $k => $v) {
+                if (!array_key_exists($k, $result['methodSig'])) $result['methodSig'][$k] = $v;
+            }
+            foreach ($m['staticMethodSig'] ?? [] as $k => $v) {
+                if (!array_key_exists($k, $result['staticMethodSig'])) $result['staticMethodSig'][$k] = $v;
+            }
             foreach ($m['propVis'] ?? [] as $k => $v) {
                 if (!array_key_exists($k, $result['propVis'])) $result['propVis'][$k] = $v;
             }
@@ -2216,12 +2374,15 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
                         }
                         $rVis = $rm->isPrivate() ? 'private' : ($rm->isProtected() ? 'protected' : 'public');
                         $rOwner = $rm->getDeclaringClass()->getName();
+                        $rSig = buildReflectionCallableSig($rc->getName(), $rm->getName(), $rm);
                         if ($rm->isStatic()) {
                             if (!array_key_exists($ml, $result['staticMethods'])) $result['staticMethods'][$ml] = $rt;
                             if (!array_key_exists($ml, $result['staticMethodVis'])) $result['staticMethodVis'][$ml] = ['visibility' => $rVis, 'owner' => $rOwner];
+                            if (!array_key_exists($ml, $result['staticMethodSig'])) $result['staticMethodSig'][$ml] = $rSig;
                         } else {
                             if (!array_key_exists($ml, $result['methods'])) $result['methods'][$ml] = $rt;
                             if (!array_key_exists($ml, $result['methodVis'])) $result['methodVis'][$ml] = ['visibility' => $rVis, 'owner' => $rOwner];
+                            if (!array_key_exists($ml, $result['methodSig'])) $result['methodSig'][$ml] = $rSig;
                         }
                     }
                     foreach ($rc->getProperties() as $rp) {
@@ -3066,6 +3227,30 @@ if ($ast !== null) {
 
                     if ($node instanceof \\PhpParser\\Node\\Expr\\New_ && $node->class instanceof \\PhpParser\\Node\\Name) {
                         $this->checkClassRef($node->class);
+                        if (!$node->isFirstClassCallable()) {
+                            $rawCls = strtolower($node->class->toString());
+                            $clsFqcn = null;
+                            if ($rawCls === 'self') {
+                                $clsFqcn = $this->currentClass();
+                            } elseif ($rawCls === 'static') {
+                                $cur = $this->currentClass();
+                                $curMeta = $cur !== null ? ($this->classMeta[strtolower($cur)] ?? null) : null;
+                                if ($curMeta !== null && ($curMeta['isFinalClass'] ?? false)) {
+                                    $clsFqcn = $cur;
+                                }
+                            } elseif ($rawCls !== 'parent') {
+                                $r = $node->class->getAttribute('resolvedName');
+                                $clsFqcn = $r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $node->class->toString();
+                            }
+
+                            if ($clsFqcn !== null && classLikeExists($clsFqcn, $this->workspaceClasses)) {
+                                $cap = collectClassCapabilities($clsFqcn, $this->classMeta);
+                                if (isset($cap['methodSig']['__construct'])) {
+                                    $target = count($node->args) === 0 ? $node : $node->class;
+                                    checkCallArguments($node->args, $cap['methodSig']['__construct'], $target, $this->emitNodeDiag);
+                                }
+                            }
+                        }
                     } elseif ($node instanceof \\PhpParser\\Node\\Expr\\ClassConstFetch && $node->class instanceof \\PhpParser\\Node\\Name) {
                         $this->checkClassRef($node->class);
                         if ($node->name instanceof \\PhpParser\\Node\\Identifier && $node->name->toLowerString() !== 'class') {
@@ -3166,6 +3351,16 @@ if ($ast !== null) {
                                 } catch (\\Throwable $e) {
                                 }
                             }
+                            if ($fnMeta !== null && isset($fnMeta['sig'])) {
+                                checkCallArguments($node->args, $fnMeta['sig'], $node->name, $this->emitNodeDiag);
+                            } elseif (function_exists($fqcn) || function_exists($raw)) {
+                                try {
+                                    $resolvedFnName = function_exists($fqcn) ? $fqcn : $raw;
+                                    $rf = new \\ReflectionFunction($resolvedFnName);
+                                    checkCallArguments($node->args, buildReflectionCallableSig('', $resolvedFnName, $rf), $node->name, $this->emitNodeDiag);
+                                } catch (\\Throwable $e) {
+                                }
+                            }
                         }
                     } elseif ($node instanceof \\PhpParser\\Node\\Expr\\StaticCall && $node->class instanceof \\PhpParser\\Node\\Name) {
                         $this->checkClassRef($node->class);
@@ -3197,6 +3392,12 @@ if ($ast !== null) {
                                             ?? (($isParent || $rawCls === 'self' || $rawCls === 'static') ? ($cap['methodVis'][$mLower] ?? null) : null);
                                         if ($visEntry !== null && !isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
                                             ($this->emitNodeDiag)($node->name, 'error', "Call to {$visEntry['visibility']} method {$clsFqcn}::{$mName}()");
+                                        } elseif (!$node->isFirstClassCallable()) {
+                                            $sSig = $cap['staticMethodSig'][$mLower]
+                                                ?? (($isParent || $rawCls === 'self' || $rawCls === 'static') ? ($cap['methodSig'][$mLower] ?? null) : null);
+                                            if ($sSig !== null) {
+                                                checkCallArguments($node->args, $sSig, $node->name, $this->emitNodeDiag);
+                                            }
                                         }
                                     }
                                 }
@@ -3260,6 +3461,11 @@ if ($ast !== null) {
                                     $visEntry = $cap['methodVis'][$mLower] ?? $cap['staticMethodVis'][$mLower] ?? null;
                                     if ($visEntry !== null && !isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
                                         ($this->emitNodeDiag)($node->name, 'error', "Call to {$visEntry['visibility']} method {$baseCls}::{$mName}()");
+                                    } elseif (!$node->isFirstClassCallable()) {
+                                        $mSig = $cap['methodSig'][$mLower] ?? $cap['staticMethodSig'][$mLower] ?? null;
+                                        if ($mSig !== null) {
+                                            checkCallArguments($node->args, $mSig, $node->name, $this->emitNodeDiag);
+                                        }
                                     }
                                 }
                             }
