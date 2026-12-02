@@ -368,6 +368,47 @@ export function substituteTemplates(typeExpr: string, subs: Map<string, string>)
   );
 }
 
+export function splitTopLevelOp(input: string, operator: string): string[] {
+  const parts: string[] = [];
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let quote: string | null = null;
+  let start = 0;
+  const opLen = operator.length;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (
+      paren === 0 &&
+      bracket === 0 &&
+      brace === 0 &&
+      input.startsWith(operator, i)
+    ) {
+      parts.push(input.slice(start, i).trim());
+      i += opLen - 1;
+      start = i + 1;
+    }
+  }
+
+  const tail = input.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
 export function unwrapArrayElementType(typeExpr: string, keyExpr?: string): string | null {
   const clean = stripNullable(typeExpr);
   if (!clean) return null;
@@ -377,15 +418,55 @@ export function unwrapArrayElementType(typeExpr: string, keyExpr?: string): stri
   }
 
   const shapeMatch = /^(?:array|non-empty-array)\{([\s\S]+)\}$/.exec(clean);
-  if (shapeMatch && keyExpr) {
-    const litKey = /^['"]([^'"]+)['"]$/.exec(keyExpr.trim())?.[1] || keyExpr.trim();
+  if (shapeMatch) {
     const fields = splitTopLevelCommas(shapeMatch[1]);
+    const litKey = keyExpr
+      ? /^['"]([^'"]+)['"]$/.exec(keyExpr.trim())?.[1] ?? keyExpr.trim()
+      : null;
+
+    let nextIdx = 0;
+    let unsealedValue: string | null = null;
+    const allValueTypes: string[] = [];
+
     for (const field of fields) {
-      const fm = /^([a-zA-Z0-9_-]+)\??\s*:\s*([\s\S]+)$/.exec(field);
-      if (fm && fm[1] === litKey) {
-        return fm[2].trim();
+      if (field.startsWith('...')) {
+        const unsealed = /^\.\.\.<([\s\S]+)>$/.exec(field);
+        if (unsealed) {
+          const uArgs = splitTopLevelCommas(unsealed[1]);
+          unsealedValue = uArgs.length >= 2 ? uArgs[1] : uArgs[0] || null;
+        }
+        continue;
+      }
+
+      const fm = /^['"]?([a-zA-Z0-9_-]+)['"]?\??\s*:(?!:)\s*([\s\S]+)$/.exec(field);
+      let fieldKey: string;
+      let fieldVal: string;
+      if (fm) {
+        fieldKey = fm[1];
+        fieldVal = fm[2].trim();
+        if (/^\d+$/.test(fieldKey)) {
+          nextIdx = Math.max(nextIdx, Number(fieldKey) + 1);
+        }
+      } else {
+        fieldKey = String(nextIdx++);
+        fieldVal = field.trim();
+      }
+
+      if (litKey !== null && fieldKey === litKey) {
+        return fieldVal;
+      }
+      if (fieldVal && !allValueTypes.includes(fieldVal)) {
+        allValueTypes.push(fieldVal);
       }
     }
+
+    if (litKey !== null) {
+      return unsealedValue;
+    }
+    if (allValueTypes.length === 1) {
+      return allValueTypes[0];
+    }
+    return unsealedValue;
   }
 
   const { base, args } = parseGenericTypeExpr(clean);
@@ -404,6 +485,28 @@ export function unwrapArrayElementType(typeExpr: string, keyExpr?: string): stri
     if (args.length >= 2) return args[1];
   }
 
+  return null;
+}
+
+export function unwrapArrayKeyType(typeExpr: string): string | null {
+  const clean = stripNullable(typeExpr);
+  if (!clean) return null;
+  if (clean.endsWith('[]')) return 'int';
+
+  const { base, args } = parseGenericTypeExpr(clean);
+  const lb = base.toLowerCase();
+  if (lb === 'list' || lb === 'non-empty-list') return 'int';
+  if (
+    (lb === 'array' ||
+      lb === 'non-empty-array' ||
+      lb === 'iterable' ||
+      lb === 'traversable' ||
+      lb === 'iterator' ||
+      lb === 'generator') &&
+    args.length >= 2
+  ) {
+    return args[0];
+  }
   return null;
 }
 
@@ -720,9 +823,9 @@ export function stripLineNonCode(line: string, blockState: { inBlock: boolean })
       const beforeTrim = out.trimEnd();
       const afterTrim = line.slice(i + 1).trimStart();
       if (
-        beforeTrim.endsWith('[') &&
-        afterTrim.startsWith(']') &&
-        /^[a-zA-Z0-9_-]{1,40}$/.test(inner)
+        /^[a-zA-Z0-9_-]{1,40}$/.test(inner) &&
+        ((beforeTrim.endsWith('[') && afterTrim.startsWith(']')) ||
+          afterTrim.startsWith('=>'))
       ) {
         out += `'${inner}'`;
       } else {

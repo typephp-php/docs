@@ -609,6 +609,20 @@ function resolveDocTypeString(string $raw, array $nsCtx, array $templateNames = 
     if (str_starts_with($clean, '(') && str_ends_with($clean, ')')) {
         $clean = trim(substr($clean, 1, -1));
     }
+    if (preg_match('/^(array|non-empty-array|object|stdClass)\\{([\\s\\S]+)\\}$/', $clean, $sm)) {
+        $fields = splitTopCommas($sm[2]);
+        $resolvedFields = [];
+        foreach ($fields as $f) {
+            if (preg_match('/^([\\\'"]?[a-zA-Z0-9_-]+[\\\'"]?\\??\\s*:(?!:)\\s*)([\\s\\S]+)$/', $f, $fm)) {
+                $valType = trim($fm[2]);
+                $resolvedVal = resolveDocTypeString($valType, $nsCtx, $templateNames);
+                $resolvedFields[] = $fm[1] . ($resolvedVal !== '' ? $resolvedVal : $valType);
+            } else {
+                $resolvedFields[] = $f;
+            }
+        }
+        return $sm[1] . '{' . implode(', ', $resolvedFields) . '}';
+    }
     if (str_contains($clean, '|')) {
         $nonNull = [];
         foreach (explode('|', $clean) as $part) {
@@ -640,6 +654,7 @@ function resolveDocTypeString(string $raw, array $nsCtx, array $templateNames = 
         'object' => true, 'mixed' => true, 'void' => true, 'never' => true, 'null' => true,
         'callable' => true, 'resource' => true, 'self' => true, 'static' => true, 'parent' => true,
         '$this' => true, 'positive-int' => true, 'non-empty-string' => true, 'array-key' => true,
+        'class-string' => true, 'interface-string' => true, 'trait-string' => true, 'enum-string' => true,
     ];
     if (isset($primitives[$lowerBase])) {
         if ($suffix !== '' && str_ends_with($suffix, '>')) {
@@ -1224,21 +1239,27 @@ function indexAstIntoWorkspace(
                 $fqcn = $nsName !== '' ? $nsName . '\\\\' . $fnName : $fnName;
                 $retType = extractNativeTypeStr($st->returnType);
                 $docRetType = null;
+                $fnTemplates = [];
                 $paramDocTypes = [];
                 $docText = $st->getDocComment()?->getText() ?? '';
                 if ($docText !== '') {
                     try {
                         $dNode = $phpDocParser->parse(new \\PHPStan\\PhpDocParser\\Parser\\TokenIterator($docLexer->tokenize($docText)));
                         foreach ($dNode->getTags() as $t) {
+                            if ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\TemplateTagValueNode) {
+                                $fnTemplates[$t->value->name] = true;
+                            }
+                        }
+                        foreach ($dNode->getTags() as $t) {
                             if ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ReturnTagValueNode) {
-                                $rt = resolveDocTypeString((string) $t->value->type, $nsCtx);
+                                $rt = resolveDocTypeString((string) $t->value->type, $nsCtx, $fnTemplates);
                                 if ($rt !== '') {
                                     $retType = $rt;
                                     $docRetType = $rt;
                                 }
                             } elseif ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ParamTagValueNode) {
                                 $pn = ltrim($t->value->parameterName, '$');
-                                $pt = resolveDocTypeString((string) $t->value->type, $nsCtx);
+                                $pt = resolveDocTypeString((string) $t->value->type, $nsCtx, $fnTemplates);
                                 if ($pn !== '' && $pt !== '') {
                                     $prio = str_starts_with($t->name, '@phpstan-') ? 3 : (str_starts_with($t->name, '@psalm-') ? 2 : 1);
                                     if (!isset($paramDocTypes[$pn]) || $prio >= $paramDocTypes[$pn]['prio']) {
@@ -1275,6 +1296,7 @@ function indexAstIntoWorkspace(
                     'returnType' => $retType,
                     'docType' => $docRetType,
                     'params' => $fnParams,
+                    'templateParams' => array_keys($fnTemplates),
                     'zeroArgs' => count($st->params) === 0,
                     'byRefParams' => $byRefParams,
                 ];
@@ -1657,8 +1679,7 @@ function indexAstIntoWorkspace(
                         if ($mp->var instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($mp->var->name)) {
                             $pName = $mp->var->name;
                             $natParamStr = formatAstTypeNode($mp->type);
-                            $pType = $paramDocTypes[$pName]['type'] ?? extractNativeTypeStr($mp->type);
-                            $promotedDoc = null;
+                            $docPropType = $paramDocTypes[$pName]['type'] ?? null;
                             if ($mp->flags !== 0) {
                                 $pDoc = $mp->getDocComment()?->getText() ?? '';
                                 if ($pDoc !== '') {
@@ -1668,8 +1689,7 @@ function indexAstIntoWorkspace(
                                             if ($ptag->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\VarTagValueNode) {
                                                 $vt = resolveDocTypeString((string) $ptag->value->type, $nsCtx, $classTemplates);
                                                 if ($vt !== '') {
-                                                    $promotedDoc = $vt;
-                                                    if ($pType === null) $pType = $vt;
+                                                    $docPropType = $vt;
                                                     break;
                                                 }
                                             }
@@ -1678,6 +1698,7 @@ function indexAstIntoWorkspace(
                                     }
                                 }
                             }
+                            $pType = $docPropType ?? extractNativeTypeStr($mp->type);
                             $methodParamList[$pi] = ['name' => $pName, 'type' => $pType];
                             $sigParams[] = ($natParamStr !== null ? $natParamStr . ' ' : '') . ($mp->byRef ? '&' : '') . ($mp->variadic ? '...' : '') . '$' . $pName;
                             if ($mLower === '__construct' && $mp->flags !== 0) {
@@ -1687,9 +1708,9 @@ function indexAstIntoWorkspace(
                                     'file' => $fileName,
                                     'line' => $mp->getStartLine(),
                                     'isStatic' => false,
-                                    'signature' => ($natParamStr !== null ? $natParamStr . ' ' : '') . '$' . $pName,
+                                    'signature' => trim(($natParamStr !== null ? $natParamStr . ' ' : '') . '$' . $pName),
                                     'rawType' => $pType,
-                                    'docType' => $promotedDoc ?? ($paramDocTypes[$pName]['type'] ?? null),
+                                    'docType' => $docPropType,
                                 ];
                             }
                         }
@@ -2255,16 +2276,63 @@ if ($ast !== null) {
                     }
                     return $resolvedRet;
                 }
+                if ($expr instanceof \\PhpParser\\Node\\Expr\\ClassConstFetch && $expr->class instanceof \\PhpParser\\Node\\Name && $expr->name instanceof \\PhpParser\\Node\\Identifier) {
+                    $raw = strtolower($expr->class->toString());
+                    $clsFqcn = ($raw === 'self' || $raw === 'static')
+                        ? $enclosingClassFqcn
+                        : (($expr->class->getAttribute('resolvedName') instanceof \\PhpParser\\Node\\Name)
+                            ? $expr->class->getAttribute('resolvedName')->toString()
+                            : $expr->class->toString());
+                    if ($clsFqcn === null) return null;
+                    if (strtolower($expr->name->toString()) === 'class') {
+                        return 'class-string<' . $clsFqcn . '>';
+                    }
+                    $cMeta = $classMeta[strtolower($clsFqcn)] ?? null;
+                    if ($cMeta !== null && ($cMeta['isEnum'] ?? false)) {
+                        return $clsFqcn;
+                    }
+                    return null;
+                }
+                if ($expr instanceof \\PhpParser\\Node\\Expr\\StaticPropertyFetch && $expr->class instanceof \\PhpParser\\Node\\Name && $expr->name instanceof \\PhpParser\\Node\\VarLikeIdentifier) {
+                    $raw = strtolower($expr->class->toString());
+                    $clsFqcn = ($raw === 'self' || $raw === 'static')
+                        ? $enclosingClassFqcn
+                        : (($expr->class->getAttribute('resolvedName') instanceof \\PhpParser\\Node\\Name)
+                            ? $expr->class->getAttribute('resolvedName')->toString()
+                            : $expr->class->toString());
+                    if ($clsFqcn === null) return null;
+                    $cap = collectClassCapabilities($clsFqcn, $classMeta);
+                    return $cap['staticProperties'][$expr->name->toString()] ?? null;
+                }
+                if ($expr instanceof \\PhpParser\\Node\\Expr\\BinaryOp\\Coalesce) {
+                    $lt = $resolveExpr($expr->left, $varTypes, $enclosingClassFqcn, $nsCtx);
+                    if ($lt !== null && $lt !== 'null' && $lt !== 'mixed') return $lt;
+                    return $resolveExpr($expr->right, $varTypes, $enclosingClassFqcn, $nsCtx);
+                }
+                if ($expr instanceof \\PhpParser\\Node\\Expr\\Ternary) {
+                    $bt = $expr->if !== null
+                        ? $resolveExpr($expr->if, $varTypes, $enclosingClassFqcn, $nsCtx)
+                        : $resolveExpr($expr->cond, $varTypes, $enclosingClassFqcn, $nsCtx);
+                    if ($bt !== null && $bt !== 'null' && $bt !== 'bool') return $bt;
+                    return $resolveExpr($expr->else, $varTypes, $enclosingClassFqcn, $nsCtx);
+                }
                 if ($expr instanceof \\PhpParser\\Node\\Expr\\FuncCall && $expr->name instanceof \\PhpParser\\Node\\Name) {
                     $raw = $expr->name->toString();
                     $res = $expr->name->getAttribute('resolvedName');
                     $fq = $res instanceof \\PhpParser\\Node\\Name ? $res->toString() : $raw;
-                    $fl = strtolower($fq);
-                    if (isset($workspaceFunctions[$fl])) {
-                        return $workspaceFunctions[$fl]['returnType'];
-                    }
-                    if (isset($workspaceFunctions[strtolower($raw)])) {
-                        return $workspaceFunctions[strtolower($raw)]['returnType'];
+                    $fnInfo = $workspaceFunctions[strtolower($fq)] ?? $workspaceFunctions[strtolower($raw)] ?? null;
+                    if ($fnInfo !== null && ($fnInfo['returnType'] ?? null) !== null) {
+                        $rt = $fnInfo['returnType'];
+                        if (!empty($fnInfo['templateParams']) && !$expr->isFirstClassCallable() && !empty($fnInfo['params'])) {
+                            $fSubs = inferTemplateBindingsFromArgs(
+                                $expr->args,
+                                $fnInfo['params'],
+                                $fnInfo['templateParams'],
+                                fn($e) => $resolveExpr($e, $varTypes, $enclosingClassFqcn, $nsCtx)
+                            );
+                            $rt = substituteTemplates($rt, $fSubs);
+                        }
+                        return $rt;
                     }
                 }
                 if ($expr instanceof \\PhpParser\\Node\\Expr\\Clone_) {
@@ -2544,6 +2612,15 @@ if ($ast !== null) {
                         if ($node->keyVar !== null) collectAssignLhsVars($node->keyVar, $this->writeVarIds, $names);
                         collectAssignLhsVars($node->valueVar, $this->writeVarIds, $names);
                         foreach ($names as $n) $this->defineVar($n);
+
+                        $idx = count($this->varScopeStack) - 1;
+                        $iterType = ($this->resolveExpr)($node->expr, $this->varScopeStack[$idx], $this->currentClass(), $nsCtx);
+                        if ($iterType !== null) {
+                            $elemType = unwrapArrayElem($iterType);
+                            if ($elemType !== null && $node->valueVar instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($node->valueVar->name)) {
+                                $this->varScopeStack[$idx][$node->valueVar->name] = $elemType;
+                            }
+                        }
                     } elseif ($node instanceof \\PhpParser\\Node\\Stmt\\Global_) {
                         foreach ($node->vars as $gv) {
                             if ($gv instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($gv->name)) {
