@@ -6,20 +6,29 @@ import {
 } from '@codemirror/autocomplete';
 import { EditorView } from '@codemirror/view';
 import { Text, type ChangeSpec } from '@codemirror/state';
-import { parseGenericTypeExpr } from './php-type-algebra';
+import {
+  extractShapeFields,
+  extractStringLiterals,
+  parseGenericTypeExpr,
+} from './php-type-algebra';
 import {
   buildImportChangeForLine,
   buildProjectIndex,
   collectClassHierarchyMembers,
   computeAutoImportChange,
   computeEffectiveVarTypes,
+  expandTypeAliases,
   extractArrowChainBeforePos,
   findDocblockTargetScope,
+  findEnclosingArrayLiteralContext,
+  findEnclosingCallContext,
   resolveClassInfo,
   resolveExpressionType,
   type FileSymbolIndex,
+  type IndexedClass,
   type NamespaceBlock,
   type ProjectContextProvider,
+  type ProjectIndex,
 } from './php-symbol-index';
 
 export { buildImportChangeForLine, type ProjectContextProvider };
@@ -590,12 +599,177 @@ function dedupeCompletions(items: Completion[], byNameOnly = false): Completion[
   return result;
 }
 
+type TypeContextKind =
+  | 'new'
+  | 'extends-class'
+  | 'extends-interface'
+  | 'implements'
+  | 'trait-use'
+  | 'instanceof'
+  | 'catch'
+  | 'return-type';
+
+const BUILTIN_THROWABLES = new Set([
+  'Throwable',
+  'Exception',
+  'TypeError',
+  'RuntimeException',
+  'InvalidArgumentException',
+  'BadMethodCallException',
+]);
+
+const NATIVE_RETURN_TYPES: Completion[] = [
+  'int', 'string', 'float', 'bool', 'array', 'object', 'mixed',
+  'void', 'never', 'callable', 'iterable', 'null', 'true', 'false',
+  'self', 'static', 'parent',
+].map((t) => ({ label: t, type: 'type', detail: 'native type', boost: 1 }));
+
+function detectTypeContext(
+  lineBeforeCursor: string,
+  enclosingClass: IndexedClass | null,
+  inClassDirectBody: boolean
+): { kind: TypeContextKind; typed: string } | null {
+  let m: RegExpExecArray | null;
+
+  if ((m = /\bnew\s+\\?([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor))) {
+    return { kind: 'new', typed: m[1] };
+  }
+  if ((m = /\bextends\s+(?:[\\a-zA-Z0-9_,\s]+,\s*)?\\?([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor))) {
+    const isIface = /\binterface\b/.test(lineBeforeCursor);
+    return { kind: isIface ? 'extends-interface' : 'extends-class', typed: m[1] };
+  }
+  if ((m = /\bimplements\s+(?:[\\a-zA-Z0-9_,\s]+,\s*)?\\?([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor))) {
+    return { kind: 'implements', typed: m[1] };
+  }
+  if (
+    enclosingClass &&
+    inClassDirectBody &&
+    (m = /^\s*use\s+(?:[\\a-zA-Z0-9_,\s]+,\s*)?\\?([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor))
+  ) {
+    return { kind: 'trait-use', typed: m[1] };
+  }
+  if ((m = /\binstanceof\s+\\?([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor))) {
+    return { kind: 'instanceof', typed: m[1] };
+  }
+  if ((m = /\bcatch\s*\(\s*(?:[\\a-zA-Z0-9_]+\s*\|\s*)*\\?([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor))) {
+    return { kind: 'catch', typed: m[1] };
+  }
+  if (
+    (m = /\)\s*:\s*(?:\?|(?:[\\a-zA-Z0-9_]+\s*[|&]\s*)*)\\?([a-zA-Z0-9_]*)$/.exec(
+      lineBeforeCursor
+    ))
+  ) {
+    return { kind: 'return-type', typed: m[1] };
+  }
+
+  return null;
+}
+
+function buildTypeContextCompletions(
+  kind: TypeContextKind,
+  project: ProjectIndex,
+  localSymbols: FileSymbolIndex,
+  activeBlock: NamespaceBlock,
+  activeFile: string,
+  enclosingClass: IndexedClass | null
+): Completion[] {
+  const options: Completion[] = [];
+
+  for (const cls of project.allClassesByFqcn.values()) {
+    if (cls.isBuiltin) continue;
+    if (enclosingClass && cls.fqcn === enclosingClass.fqcn && (kind === 'extends-class' || kind === 'extends-interface')) {
+      continue;
+    }
+
+    if (kind === 'new' && cls.kind !== 'class') continue;
+    if (kind === 'extends-class' && cls.kind !== 'class') continue;
+    if ((kind === 'extends-interface' || kind === 'implements') && cls.kind !== 'interface') continue;
+    if (kind === 'trait-use' && cls.kind !== 'trait') continue;
+    if (kind === 'instanceof' && cls.kind === 'trait') continue;
+    if (kind === 'return-type' && cls.kind === 'trait') continue;
+    if (kind === 'catch' && cls.kind === 'trait') continue;
+
+    const isThrowableLike =
+      /Exception|Error|Throwable/i.test(cls.name) ||
+      cls.parents.some((p) => /Exception|Error|Throwable/i.test(p));
+    const boost = kind === 'catch' ? (isThrowableLike ? 4 : 1) : 3;
+
+    const detail = cls.namespace || (cls.sourceFile === activeFile ? cls.kind : cls.sourceFile);
+    options.push({
+      label: cls.name,
+      type: cls.kind === 'interface' ? 'interface' : 'class',
+      detail,
+      boost,
+      apply: makeAutoImportApply(
+        localSymbols,
+        activeBlock,
+        'class',
+        cls.name,
+        cls.fqcn,
+        cls.namespace,
+        false
+      ),
+    });
+  }
+
+  if (kind === 'catch') {
+    options.push({
+      label: 'TypeError',
+      type: 'class',
+      detail: 'TypePHP\\Exception\\TypeError',
+      boost: 4,
+      apply: makeAutoImportApply(
+        localSymbols,
+        activeBlock,
+        'class',
+        'TypeError',
+        'TypePHP\\Exception\\TypeError',
+        'TypePHP\\Exception',
+        false
+      ),
+    });
+    for (const bc of BUILTIN_CLASSES) {
+      if (BUILTIN_THROWABLES.has(bc.label)) {
+        options.push({ ...bc, boost: 3 });
+      }
+    }
+  } else if (kind === 'implements' || kind === 'extends-interface') {
+    for (const bc of BUILTIN_CLASSES) {
+      if (bc.type === 'interface') options.push(bc);
+    }
+  } else if (kind === 'new' || kind === 'extends-class') {
+    for (const bc of BUILTIN_CLASSES) {
+      if (bc.type === 'class' && bc.label !== 'TypePHP') options.push(bc);
+    }
+  } else if (kind === 'instanceof') {
+    options.push(...BUILTIN_CLASSES);
+  } else if (kind === 'return-type') {
+    options.push(...NATIVE_RETURN_TYPES, ...BUILTIN_CLASSES);
+  }
+
+  return dedupeCompletions(options);
+}
+
+function makeQuotedValueApply(value: string, quote: string, trailing = '') {
+  return (view: EditorView, _completion: Completion, from: number, to: number) => {
+    const nextChar = view.state.doc.sliceString(to, to + 1);
+    const hasClosingQuote = nextChar === quote;
+    const replaceTo = hasClosingQuote ? to + 1 : to;
+    const finalInsert = `${value}${quote}${trailing}`;
+
+    view.dispatch({
+      changes: { from, to: replaceTo, insert: finalInsert },
+      selection: { anchor: from + finalInsert.length },
+    });
+  };
+}
+
 export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContextProvider) {
   function phpdocCompletionSource(context: CompletionContext): CompletionResult | null {
     const { state, pos, explicit } = context;
     const zone = getCursorZone(state.doc, pos);
 
-    if (zone === 'string' || zone === 'lineComment' || zone === 'blockComment') {
+    if (zone === 'lineComment' || zone === 'blockComment') {
       if (!explicit) return null;
     }
 
@@ -615,6 +789,127 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       varCounts,
       varTypes: effectiveVarTypes,
     } = computeEffectiveVarTypes(project, currentLine, false);
+
+    if (zone === 'string') {
+      const subKeyMatch = /\[(['"])([a-zA-Z0-9_-]*)$/.exec(lineBeforeCursor);
+      if (subKeyMatch) {
+        const quote = subKeyMatch[1];
+        const typed = subKeyMatch[2];
+        const from = pos - typed.length;
+        const bracketStartPos = pos - subKeyMatch[0].length;
+        const chainExpr = extractArrowChainBeforePos(state.doc, bracketStartPos);
+        if (chainExpr) {
+          const exprType = resolveExpressionType(
+            chainExpr,
+            enclosingClass,
+            activeBlock,
+            effectiveVarTypes,
+            project
+          );
+          if (exprType) {
+            const expanded = expandTypeAliases(exprType, project);
+            const fields = extractShapeFields(expanded, 'array').filter((f) => !f.isNumericKey);
+            if (fields.length > 0) {
+              const options: Completion[] = fields.map((f) => ({
+                label: f.key,
+                type: 'property',
+                detail: f.optional ? `${f.type} (optional)` : f.type,
+                boost: f.optional ? 2 : 3,
+                apply: (view, _comp, fFrom, fTo) => {
+                  const after = view.state.doc.sliceString(fTo, fTo + 2);
+                  const closingQ = after[0] === quote;
+                  const closingB = closingQ && after[1] === ']';
+                  const insert = closingQ ? f.key : `${f.key}${quote}`;
+                  const anchor = fFrom + insert.length + (closingB ? 2 : closingQ ? 1 : 0);
+                  view.dispatch({
+                    changes: { from: fFrom, to: fTo, insert },
+                    selection: { anchor },
+                  });
+                },
+              }));
+              return { from, options, validFor: /^[a-zA-Z0-9_-]*$/ };
+            }
+          }
+        }
+      }
+
+      const strPrefix = /(['"])([a-zA-Z0-9_-]*)$/.exec(lineBeforeCursor);
+      if (strPrefix) {
+        const quote = strPrefix[1];
+        const typed = strPrefix[2];
+        const from = pos - typed.length;
+        const quoteStartPos = pos - strPrefix[0].length;
+
+        const arrLitCtx = findEnclosingArrayLiteralContext(
+          state.doc,
+          quoteStartPos,
+          project,
+          enclosingClass,
+          activeBlock,
+          effectiveVarTypes
+        );
+        if (arrLitCtx) {
+          const fields = extractShapeFields(arrLitCtx.expectedType, 'array');
+          if (!arrLitCtx.isValuePosition && fields.length > 0) {
+            const options: Completion[] = fields
+              .filter((f) => !f.isNumericKey && !arrLitCtx.usedKeys.has(f.key))
+              .map((f) => ({
+                label: f.key,
+                type: 'property',
+                detail: f.optional ? `${f.type} (optional)` : f.type,
+                boost: f.optional ? 2 : 4,
+                apply: makeQuotedValueApply(f.key, quote, ' => '),
+              }));
+            if (options.length > 0) {
+              return { from, options, validFor: /^[a-zA-Z0-9_-]*$/ };
+            }
+          } else if (arrLitCtx.isValuePosition && arrLitCtx.valueKeyName) {
+            const targetField = fields.find((f) => f.key === arrLitCtx.valueKeyName);
+            const literals = targetField ? extractStringLiterals(targetField.type) : [];
+            if (literals.length > 0) {
+              return {
+                from,
+                options: literals.map((lit) => ({
+                  label: lit,
+                  type: 'constant',
+                  detail: 'literal',
+                  boost: 4,
+                  apply: makeQuotedValueApply(lit, quote),
+                })),
+                validFor: /^[a-zA-Z0-9_-]*$/,
+              };
+            }
+          }
+        }
+
+        const callCtx = findEnclosingCallContext(
+          state.doc,
+          quoteStartPos,
+          project,
+          enclosingClass,
+          activeBlock,
+          effectiveVarTypes
+        );
+        if (callCtx?.activeParamType) {
+          const literals = extractStringLiterals(callCtx.activeParamType);
+          if (literals.length > 0) {
+            return {
+              from,
+              options: literals.map((lit) => ({
+                label: lit,
+                type: 'constant',
+                detail: callCtx.activeParamName ? `$${callCtx.activeParamName}` : 'literal',
+                boost: 4,
+                apply: makeQuotedValueApply(lit, quote),
+              })),
+              validFor: /^[a-zA-Z0-9_-]*$/,
+            };
+          }
+        }
+      }
+
+      if (!explicit) return null;
+    }
 
     if (zone === 'docblock') {
       const tagMatch = context.matchBefore(/@[a-zA-Z0-9_-]*/);
@@ -645,6 +940,61 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
           options: dedupeCompletions(options, true),
           validFor: /^\$[a-zA-Z0-9_]*$/,
         };
+      }
+
+      const docStaticMatch = context.matchBefore(/([a-zA-Z_\\][a-zA-Z0-9_\\]*)::([a-zA-Z0-9_*]*)/);
+      if (docStaticMatch) {
+        const sepIdx = docStaticMatch.text.lastIndexOf('::');
+        const rawTarget = docStaticMatch.text.slice(0, sepIdx);
+        const targetName = rawTarget.split('\\').pop() || rawTarget;
+        const from = docStaticMatch.from + sepIdx + 2;
+
+        const cls =
+          targetName === 'self' || targetName === 'static'
+            ? enclosingClass
+            : resolveClassInfo(rawTarget, activeBlock, project);
+
+        if (cls) {
+          const members = collectClassHierarchyMembers(cls, activeBlock, project);
+          const options: Completion[] = [
+            { label: '*', type: 'constant', detail: `All ${cls.name} constants/cases`, boost: 4 },
+          ];
+          const prefixCounts = new Map<string, number>();
+
+          for (const c of members.constants) {
+            options.push({
+              label: c.name,
+              type: 'constant',
+              detail: c.ownerFqcn.split('\\').pop() || c.ownerFqcn,
+              boost: 3,
+            });
+            const under = c.name.indexOf('_');
+            if (under > 0) {
+              const pref = c.name.slice(0, under + 1);
+              prefixCounts.set(pref, (prefixCounts.get(pref) || 0) + 1);
+            }
+          }
+          for (const [pref, count] of prefixCounts) {
+            if (count >= 2) {
+              options.push({
+                label: `${pref}*`,
+                type: 'constant',
+                detail: `Wildcard (${count} constants)`,
+                boost: 3,
+              });
+            }
+          }
+          for (const ec of members.cases) {
+            options.push({
+              label: ec.name,
+              type: 'enum',
+              detail: `${ec.ownerFqcn.split('\\').pop() || ec.ownerFqcn} case`,
+              boost: 3,
+            });
+          }
+          options.push({ label: 'class', type: 'constant', detail: 'class-string', boost: 1 });
+          return { from, options: dedupeCompletions(options, true), validFor: /^[a-zA-Z0-9_*]*$/ };
+        }
       }
 
       const typeMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_-]*/);
@@ -842,8 +1192,25 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         ? resolveExpressionType(chainExpr, enclosingClass, activeBlock, effectiveVarTypes, project)
         : null;
 
-      const targetBase = resolvedExpr ? parseGenericTypeExpr(resolvedExpr).base : null;
+      const expandedExpr = resolvedExpr ? expandTypeAliases(resolvedExpr, project) : null;
+      const targetBase = expandedExpr ? parseGenericTypeExpr(expandedExpr).base : null;
       const targetClass = targetBase ? resolveClassInfo(targetBase, activeBlock, project) : null;
+
+      if (!targetClass && expandedExpr) {
+        const objFields = extractShapeFields(expandedExpr, 'object');
+        if (objFields.length > 0) {
+          return {
+            from,
+            options: objFields.map((f) => ({
+              label: f.key,
+              type: 'property',
+              detail: f.optional ? `${f.type} (optional)` : f.type,
+              boost: 3,
+            })),
+            validFor: /^[a-zA-Z0-9_]*$/,
+          };
+        }
+      }
 
       if (targetClass) {
         const members = collectClassHierarchyMembers(targetClass, activeBlock, project);
@@ -897,6 +1264,58 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       };
     }
 
+    const inClassDirectBody =
+      enclosingClass !== null && activeScope.kind === 'global';
+    const typeCtx = detectTypeContext(lineBeforeCursor, enclosingClass, inClassDirectBody);
+    if (typeCtx && (explicit || typeCtx.typed.length >= 1)) {
+      const options = buildTypeContextCompletions(
+        typeCtx.kind,
+        project,
+        localSymbols,
+        activeBlock,
+        activeFile,
+        enclosingClass
+      );
+      if (options.length > 0) {
+        return {
+          from: pos - typeCtx.typed.length,
+          options,
+          validFor: /^[a-zA-Z0-9_]*$/,
+        };
+      }
+    }
+
+    const callCtx = findEnclosingCallContext(
+      state.doc,
+      pos,
+      project,
+      enclosingClass,
+      activeBlock,
+      effectiveVarTypes
+    );
+    const namedArgCompletions: Completion[] = [];
+    if (callCtx && /^\s*([a-zA-Z_][a-zA-Z0-9_]*)?$/.test(callCtx.currentArgFragment)) {
+      for (let i = 0; i < callCtx.params.length; i++) {
+        const p = callCtx.params[i];
+        if (i < callCtx.positionalCount || callCtx.usedNamedArgs.has(p.name)) continue;
+        namedArgCompletions.push({
+          label: `${p.name}:`,
+          apply: `${p.name}: `,
+          type: 'property',
+          detail: p.type || 'mixed',
+          boost: 5,
+        });
+      }
+    }
+
+    if (explicit && namedArgCompletions.length > 0 && !/[a-zA-Z0-9_]$/.test(lineBeforeCursor)) {
+      return {
+        from: pos,
+        options: namedArgCompletions,
+        validFor: /^[a-zA-Z0-9_:]*$/,
+      };
+    }
+
     const wordMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_]*/);
     if (wordMatch) {
       const beforeWord = lineObj.text.slice(0, wordMatch.from - lineObj.from);
@@ -910,11 +1329,15 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         };
       }
 
-      if (!explicit && wordMatch.text.length < 2) {
+      if (!explicit && wordMatch.text.length < 2 && namedArgCompletions.length === 0) {
         return null;
       }
 
       const options: Completion[] = [];
+
+      if (namedArgCompletions.length > 0) {
+        options.push(...namedArgCompletions);
+      }
 
       if (enclosingClass && wordMatch.text.startsWith('_')) {
         options.push(...PHP_MAGIC_METHODS);

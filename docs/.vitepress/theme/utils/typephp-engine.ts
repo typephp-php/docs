@@ -1,3 +1,6 @@
+import type { EditorDiagnostic } from '../components/PlaygroundEditor.vue';
+import type { WasmProjectSymbols } from '../components/scripts/php-symbol-index';
+
 export interface RunResult {
   ok: boolean;
   stdout: string;
@@ -11,8 +14,15 @@ export interface TransformResult {
   transformedCode: string;
 }
 
+export interface LintResult {
+  file: string;
+  diagnostics: EditorDiagnostic[];
+  symbols: WasmProjectSymbols | null;
+  cancelled?: boolean;
+}
+
 interface QueueItem {
-  action: 'RUN' | 'TRANSFORM';
+  action: 'RUN' | 'TRANSFORM' | 'LINT';
   payload: any;
   resolve: (val: any) => void;
   reject: (err: any) => void;
@@ -28,6 +38,7 @@ class TypePHPEngine {
   private queue: QueueItem[] = [];
   private isProcessing: boolean = false;
   private activeItem: QueueItem | null = null;
+  private lintRevision: number = 0;
 
   private currentStatus: string = 'Initializing PHP 8.5 WebAssembly...';
   private currentProgress: number = 0;
@@ -83,6 +94,11 @@ class TypePHPEngine {
           const msg = err.message || 'Worker thread failed to execute';
           this.initError = msg;
           this.notifyStatus(`Worker Error: ${msg}`);
+          if (this.activeItem) {
+            this.activeItem.reject(new Error(msg));
+            this.activeItem = null;
+            this.isProcessing = false;
+          }
           reject(new Error(msg));
         };
 
@@ -127,6 +143,19 @@ class TypePHPEngine {
               if (this.activeItem && this.activeItem.action === 'TRANSFORM') {
                 this.activeItem.resolve({
                   transformedCode: data.transformedCode,
+                });
+                this.activeItem = null;
+                this.isProcessing = false;
+                this.processNext();
+              }
+              break;
+
+            case 'LINT_RESULT':
+              if (this.activeItem && this.activeItem.action === 'LINT') {
+                this.activeItem.resolve({
+                  file: data.file || this.activeItem.payload.activeFile,
+                  diagnostics: Array.isArray(data.diagnostics) ? data.diagnostics : [],
+                  symbols: data.symbols || null,
                 });
                 this.activeItem = null;
                 this.isProcessing = false;
@@ -189,13 +218,52 @@ class TypePHPEngine {
     });
   }
 
+  public async lint(
+    code: string,
+    activeFile: string = 'index.php',
+    files?: Record<string, string>
+  ): Promise<LintResult> {
+    await this.init();
+    const cleanFiles = files
+      ? JSON.parse(JSON.stringify(files))
+      : { [activeFile]: code };
+
+    this.queue = this.queue.filter((item) => {
+      if (item.action === 'LINT') {
+        item.resolve({
+          file: item.payload.activeFile,
+          diagnostics: [],
+          symbols: null,
+          cancelled: true,
+        });
+        return false;
+      }
+      return true;
+    });
+
+    const revision = ++this.lintRevision;
+
+    return new Promise((resolve, reject) => {
+      this.queue.push({
+        action: 'LINT',
+        payload: { code, activeFile, files: cleanFiles, revision },
+        resolve,
+        reject,
+      });
+      this.processNext();
+    });
+  }
+
   private processNext(): void {
     if (this.isProcessing || !this.isReady || this.queue.length === 0) {
       return;
     }
 
+    const priorityIdx = this.queue.findIndex((item) => item.action !== 'LINT');
+    const nextIdx = priorityIdx !== -1 ? priorityIdx : 0;
+
     this.isProcessing = true;
-    this.activeItem = this.queue.shift() || null;
+    this.activeItem = this.queue.splice(nextIdx, 1)[0] || null;
 
     if (this.activeItem && this.worker) {
       this.worker.postMessage({

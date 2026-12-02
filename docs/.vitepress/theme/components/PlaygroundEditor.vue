@@ -131,13 +131,12 @@ onMounted(() => {
       indentUnit.of('    '),
       tooltips({
         position: 'fixed',
-        tooltipSpace(editorView) {
-          const rect = editorView.dom.getBoundingClientRect();
+        tooltipSpace() {
           return {
-            top: Math.max(0, rect.top + 4),
-            left: Math.max(0, rect.left + 4),
-            right: Math.min(window.innerWidth - 4, rect.right - 4),
-            bottom: Math.min(window.innerHeight - 4, rect.bottom - 4),
+            top: 64,
+            left: 8,
+            right: window.innerWidth - 8,
+            bottom: window.innerHeight - 8,
           };
         },
       }),
@@ -176,6 +175,10 @@ onMounted(() => {
     state: startState,
     parent: editorContainer.value
   });
+
+  if (props.diagnostics && props.diagnostics.length > 0) {
+    applyDiagnostics(props.diagnostics);
+  }
 });
 
 watch(isDark, (newDark) => {

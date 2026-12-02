@@ -545,6 +545,130 @@ function lineBoundsByte(string $source, int $targetLine): array {
     return [$start, $end];
 }
 
+function formatSyntaxErrorMessage(string $rawMsg, string $source, int $startByte, int $endByte): string {
+    static $tokenLabels = [
+        'T_VARIABLE' => 'variable',
+        'T_STRING' => 'identifier',
+        'T_LNUMBER' => 'number',
+        'T_DNUMBER' => 'number',
+        'T_CONSTANT_ENCAPSED_STRING' => 'string',
+        'T_ENCAPSED_AND_WHITESPACE' => 'string',
+        'T_NUM_STRING' => 'number',
+        'T_NAME_QUALIFIED' => 'name',
+        'T_NAME_FULLY_QUALIFIED' => 'name',
+        'T_NAME_RELATIVE' => 'name',
+        'T_OBJECT_OPERATOR' => '"->"',
+        'T_NULLSAFE_OBJECT_OPERATOR' => '"?->"',
+        'T_DOUBLE_COLON' => '"::"',
+        'T_PAAMAYIM_NEKUDOTAYIM' => '"::"',
+        'T_DOUBLE_ARROW' => '"=>"',
+        'T_PIPE' => '"|>"',
+        'T_COALESCE' => '"??"',
+        'T_COALESCE_EQUAL' => '"??="',
+        'T_ELLIPSIS' => '"..."',
+        'T_IS_EQUAL' => '"=="',
+        'T_IS_IDENTICAL' => '"==="',
+        'T_IS_NOT_EQUAL' => '"!="',
+        'T_IS_NOT_IDENTICAL' => '"!=="',
+        'T_IS_SMALLER_OR_EQUAL' => '"<="',
+        'T_IS_GREATER_OR_EQUAL' => '">="',
+        'T_SPACESHIP' => '"<=>"',
+        'T_BOOLEAN_AND' => '"&&"',
+        'T_BOOLEAN_OR' => '"||"',
+        'T_INC' => '"++"',
+        'T_DEC' => '"--"',
+        'T_PLUS_EQUAL' => '"+="',
+        'T_MINUS_EQUAL' => '"-="',
+        'T_MUL_EQUAL' => '"*="',
+        'T_DIV_EQUAL' => '"/="',
+        'T_CONCAT_EQUAL' => '".="',
+        'T_MOD_EQUAL' => '"%="',
+        'T_POW' => '"**"',
+        'T_ATTRIBUTE' => '"#["',
+        'T_OPEN_TAG' => '"<?php"',
+        'T_OPEN_TAG_WITH_ECHO' => '"<?="',
+        'T_CLOSE_TAG' => '"?>"',
+        'T_INLINE_HTML' => 'inline HTML',
+        'T_YIELD_FROM' => '"yield from"',
+        'T_REQUIRE_ONCE' => '"require_once"',
+        'T_INCLUDE_ONCE' => '"include_once"',
+        'T_NS_SEPARATOR' => '"\\\\"',
+        'EOF' => 'end of file',
+    ];
+
+    static $keywordTokens = [
+        'T_ECHO', 'T_PRINT', 'T_RETURN', 'T_FUNCTION', 'T_FN', 'T_CLASS',
+        'T_INTERFACE', 'T_TRAIT', 'T_ENUM', 'T_PUBLIC', 'T_PROTECTED', 'T_PRIVATE',
+        'T_STATIC', 'T_FINAL', 'T_ABSTRACT', 'T_READONLY', 'T_CONST', 'T_VAR',
+        'T_NAMESPACE', 'T_USE', 'T_AS', 'T_EXTENDS', 'T_IMPLEMENTS', 'T_NEW',
+        'T_CLONE', 'T_INSTANCEOF', 'T_IF', 'T_ELSEIF', 'T_ELSE', 'T_ENDIF',
+        'T_SWITCH', 'T_CASE', 'T_DEFAULT', 'T_BREAK', 'T_CONTINUE', 'T_MATCH',
+        'T_FOR', 'T_FOREACH', 'T_WHILE', 'T_DO', 'T_TRY', 'T_CATCH', 'T_FINALLY',
+        'T_THROW', 'T_YIELD', 'T_ARRAY', 'T_LIST', 'T_ISSET', 'T_EMPTY', 'T_UNSET',
+        'T_DECLARE', 'T_REQUIRE', 'T_INCLUDE', 'T_GLOBAL', 'T_EXIT', 'T_EVAL',
+    ];
+    static $keywordMap = null;
+    if ($keywordMap === null) {
+        $keywordMap = [];
+        foreach ($keywordTokens as $kt) {
+            $keywordMap[$kt] = '"' . strtolower(substr($kt, 2)) . '"';
+        }
+    }
+
+    $tokenSnippet = '';
+    if ($startByte >= 0 && $endByte >= $startByte && $endByte < strlen($source)) {
+        $slice = trim(substr($source, $startByte, $endByte - $startByte + 1));
+        if ($slice !== '' && !str_contains($slice, "\\n") && strlen($slice) <= 24) {
+            $tokenSnippet = $slice;
+        }
+    }
+
+    $firstToken = true;
+    $msg = preg_replace_callback('/\\b(T_[A-Z0-9_]+|EOF)\\b/', function ($m) use ($tokenLabels, $keywordMap, $tokenSnippet, &$firstToken) {
+        $tok = $m[1];
+        $isUnexpectedSubject = $firstToken;
+        $firstToken = false;
+
+        if ($isUnexpectedSubject && $tokenSnippet !== '') {
+            if ($tok === 'T_VARIABLE') return 'variable "' . $tokenSnippet . '"';
+            if ($tok === 'T_STRING') return 'identifier "' . $tokenSnippet . '"';
+            if ($tok === 'T_LNUMBER' || $tok === 'T_DNUMBER') return 'number "' . $tokenSnippet . '"';
+            if ($tok === 'T_CONSTANT_ENCAPSED_STRING') return 'string ' . $tokenSnippet;
+        }
+
+        if (isset($tokenLabels[$tok])) return $tokenLabels[$tok];
+        if (isset($keywordMap[$tok])) return $keywordMap[$tok];
+        if (str_starts_with($tok, 'T_')) {
+            return strtolower(str_replace('_', ' ', substr($tok, 2)));
+        }
+        return $tok;
+    }, $rawMsg);
+
+    $msg = preg_replace('/^Syntax error,\\s*/', 'Syntax error: ', $msg);
+
+    if (!str_contains(strtolower($msg), 'expecting') && $startByte > 0) {
+        $before = substr($source, 0, $startByte);
+        $trimmedBefore = rtrim($before);
+        $between = substr($before, strlen($trimmedBefore));
+        if (str_contains($between, "\\n")) {
+            $lastNl = strrpos($trimmedBefore, "\\n");
+            $prevLine = trim($lastNl === false ? $trimmedBefore : substr($trimmedBefore, $lastNl + 1));
+            $prevCode = trim(preg_replace('/\\/\\/.*$/', '', $prevLine));
+            $isBlockHeader = (bool) preg_match(
+                '/^(?:(?:abstract|final|readonly)\\s+)*(?:class|interface|trait|enum|function|if|elseif|else|for|foreach|while|switch|try|catch|finally|match|namespace)\\b/i',
+                $prevCode
+            );
+            $endsWithExpr = (bool) preg_match('/[)\\]\\\'\"A-Za-z0-9_]$/', $prevCode);
+            $endsWithKeyword = (bool) preg_match('/\\b(?:return|throw|yield|new|echo|print|else|try|finally|do|case|default|extends|implements|and|or|xor)$/i', $prevCode);
+            if ($prevCode !== '' && !$isBlockHeader && $endsWithExpr && !$endsWithKeyword) {
+                $msg .= ' (missing ";" on previous line?)';
+            }
+        }
+    }
+
+    return $msg;
+}
+
 function createDocParser(): array {
     if (class_exists(\\PHPStan\\PhpDocParser\\ParserConfig::class)) {
         $cfg = new \\PHPStan\\PhpDocParser\\ParserConfig(['lines' => true, 'indexes' => true]);
@@ -1966,7 +2090,7 @@ try {
             'to' => $to,
             'severity' => 'error',
             'source' => 'PHP 8.5',
-            'message' => $err->getRawMessage(),
+            'message' => formatSyntaxErrorMessage($err->getRawMessage(), $source, $startByte, $endByte),
         ];
     }
 } catch (\\Throwable $e) {

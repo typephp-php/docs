@@ -838,3 +838,129 @@ export function stripLineNonCode(line: string, blockState: { inBlock: boolean })
   }
   return out;
 }
+
+export interface ShapeField {
+  key: string;
+  optional: boolean;
+  type: string;
+  isNumericKey: boolean;
+}
+
+export function extractShapeFields(
+  typeExpr: string,
+  kindFilter?: 'array' | 'object'
+): ShapeField[] {
+  const clean = stripNullable(typeExpr);
+  if (!clean) return [];
+
+  const unionBranches = splitTopLevelChar(clean, '|');
+  if (unionBranches.length > 1) {
+    const merged = new Map<string, { field: ShapeField; count: number; types: string[] }>();
+    let shapeBranchCount = 0;
+
+    for (const branch of unionBranches) {
+      const bFields = extractShapeFields(branch, kindFilter);
+      if (bFields.length === 0) continue;
+      shapeBranchCount++;
+      for (const f of bFields) {
+        const cur = merged.get(f.key);
+        if (!cur) {
+          merged.set(f.key, { field: { ...f }, count: 1, types: [f.type] });
+        } else {
+          cur.count++;
+          if (f.optional) cur.field.optional = true;
+          if (!cur.types.includes(f.type)) cur.types.push(f.type);
+        }
+      }
+    }
+
+    if (shapeBranchCount === 0) return [];
+    const out: ShapeField[] = [];
+    for (const entry of merged.values()) {
+      out.push({
+        ...entry.field,
+        optional: entry.field.optional || entry.count < shapeBranchCount,
+        type: entry.types.join('|'),
+      });
+    }
+    return out;
+  }
+
+  const shapeMatch = /^(array|non-empty-array|object|stdClass)\{([\s\S]+)\}$/.exec(clean);
+  if (!shapeMatch) return [];
+
+  const isObjectShape = shapeMatch[1] === 'object' || shapeMatch[1] === 'stdClass';
+  if (kindFilter === 'array' && isObjectShape) return [];
+  if (kindFilter === 'object' && !isObjectShape) return [];
+
+  const fields = splitTopLevelCommas(shapeMatch[2]);
+  const result: ShapeField[] = [];
+  let nextIdx = 0;
+
+  for (const field of fields) {
+    const trimmed = field.trim();
+    if (!trimmed || trimmed.startsWith('...')) continue;
+
+    const fm = /^(['"]?)([a-zA-Z0-9_-]+)\1(\??)\s*:(?!:)\s*([\s\S]+)$/.exec(trimmed);
+    if (fm) {
+      const key = fm[2];
+      const optional = fm[3] === '?';
+      const type = fm[4].trim();
+      const isNumericKey = /^\d+$/.test(key);
+      if (isNumericKey) nextIdx = Math.max(nextIdx, Number(key) + 1);
+      result.push({ key, optional, type, isNumericKey });
+    } else if (!isObjectShape) {
+      result.push({
+        key: String(nextIdx++),
+        optional: false,
+        type: trimmed,
+        isNumericKey: true,
+      });
+    }
+  }
+
+  return result;
+}
+
+export function mergeShapeTypes(branches: string[], kind: 'array' | 'object'): string | null {
+  const combined = new Map<string, ShapeField>();
+  let anyShape = false;
+
+  for (const b of branches) {
+    const fields = extractShapeFields(b, kind);
+    if (fields.length === 0) return null;
+    anyShape = true;
+    for (const f of fields) {
+      const existing = combined.get(f.key);
+      if (!existing) {
+        combined.set(f.key, { ...f });
+      } else {
+        existing.optional = existing.optional && f.optional;
+        if (existing.type !== f.type) {
+          existing.type = `${existing.type}&${f.type}`;
+        }
+      }
+    }
+  }
+
+  if (!anyShape || combined.size === 0) return null;
+  const rendered = Array.from(combined.values()).map(
+    (f) => `${f.key}${f.optional ? '?' : ''}: ${f.type}`
+  );
+  return `${kind}{${rendered.join(', ')}}`;
+}
+
+export function extractStringLiterals(typeExpr: string): string[] {
+  const clean = stripNullable(typeExpr);
+  if (!clean) return [];
+  const branches = splitTopLevelChar(clean, '|');
+  const literals: string[] = [];
+
+  for (const branch of branches) {
+    const m = /^(['"])([^'"]*)\1$/.exec(branch.trim());
+    if (m && !literals.includes(m[2])) {
+      literals.push(m[2]);
+    }
+  }
+  return literals;
+}

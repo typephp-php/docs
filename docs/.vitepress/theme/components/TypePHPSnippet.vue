@@ -120,7 +120,9 @@
           v-model="editableCode"
           :font-size="13"
           :project-files="isMultiFile ? editableFiles : undefined"
-          :active-file="isMultiFile ? activeFile : undefined"
+          :active-file="activeFile"
+          :diagnostics="diagnostics"
+          :wasm-symbols="wasmSymbols"
           @run="runSnippet"
           @update:model-value="onCodeEdited"
           @navigate="onNavigateToDefinition"
@@ -160,7 +162,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted } from 'vue';
+import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useData, withBase } from 'vitepress';
 import LZString from 'lz-string';
 import { getTypePHPEngine, type RunResult } from '../utils/typephp-engine';
@@ -172,10 +174,11 @@ import {
   type AuditReportDocument
 } from '../presets';
 import { highlightPhp } from '../utils/docblock-highlighter';
+import type { WasmProjectSymbols } from './scripts/php-symbol-index';
 import type { DefinitionTarget } from './scripts/phpdoc-goto-definition';
 import PlaygroundConfigPopover from './PlaygroundConfigPopover.vue';
 import PlaygroundOutput from './PlaygroundOutput.vue';
-import PlaygroundEditor from './PlaygroundEditor.vue';
+import PlaygroundEditor, { type EditorDiagnostic } from './PlaygroundEditor.vue';
 
 const props = withDefaults(defineProps<{
   code?: string;
@@ -267,6 +270,50 @@ const exitCode = ref<number | null>(null);
 const duration = ref<string>('');
 const report = ref<AuditReportDocument | null>(null);
 const snippetReportViewMode = ref<'cards' | 'json'>('cards');
+const diagnostics = ref<EditorDiagnostic[]>([]);
+const wasmSymbols = shallowRef<WasmProjectSymbols | null>(null);
+let lintTimer: ReturnType<typeof setTimeout> | null = null;
+let lintRevision = 0;
+let unsubscribeStatus: (() => void) | null = null;
+
+function scheduleLint(immediate = false) {
+  if (lintTimer) {
+    clearTimeout(lintTimer);
+    lintTimer = null;
+  }
+  if (currentView.value !== 'edit') return;
+
+  const run = async () => {
+    const engine = getTypePHPEngine(site.value.base || '/');
+    if (!engine.isEngineReady() || currentView.value !== 'edit') return;
+
+    const targetFile = activeFile.value || 'index.php';
+    const targetCode = editableCode.value || sourceCode.value || '';
+    const filesPayload = isMultiFile.value
+      ? { ...editableFiles.value }
+      : { [targetFile]: targetCode };
+    const rev = ++lintRevision;
+
+    try {
+      const res = await engine.lint(targetCode, targetFile, filesPayload);
+      if (res.cancelled || rev !== lintRevision || targetFile !== activeFile.value) {
+        return;
+      }
+      diagnostics.value = res.diagnostics;
+      if (res.symbols) {
+        wasmSymbols.value = res.symbols;
+      }
+    } catch {}
+  };
+
+  if (immediate) {
+    void run();
+  } else {
+    lintTimer = setTimeout(() => {
+      void run();
+    }, 450);
+  }
+}
 
 const localConfig = ref<PlaygroundConfig>(createSnippetConfig(props.config));
 
@@ -408,14 +455,30 @@ onMounted(() => {
   statusMessage.value = engine.getStatus();
   bootProgress.value = engine.getProgress();
 
-  engine.onStatus((status, progress) => {
+  unsubscribeStatus = engine.onStatus((status, progress) => {
+    const wasReady = isEngineReady.value;
     statusMessage.value = status;
     bootProgress.value = progress;
     isEngineReady.value = engine.isEngineReady();
+    if (!wasReady && isEngineReady.value && currentView.value === 'edit') {
+      scheduleLint(true);
+    }
   });
+
+  if (props.defaultView === 'edit' && isEngineReady.value) {
+    scheduleLint(true);
+  }
 
   if (props.defaultView === 'transformed') {
     toggleTransformedView();
+  }
+});
+
+onUnmounted(() => {
+  if (lintTimer) clearTimeout(lintTimer);
+  if (unsubscribeStatus) {
+    unsubscribeStatus();
+    unsubscribeStatus = null;
   }
 });
 
@@ -445,6 +508,10 @@ function selectFile(fileName: string) {
   editableCode.value = editableFiles.value[fileName] ?? '';
   sourceCode.value = editableCode.value;
   transformedCode.value = '';
+  diagnostics.value = [];
+  if (currentView.value === 'edit') {
+    scheduleLint(true);
+  }
   if (currentView.value === 'transformed') {
     toggleTransformedView();
   }
@@ -453,6 +520,7 @@ function selectFile(fileName: string) {
 function toggleEditView() {
   hasMountedEditor.value = true;
   currentView.value = 'edit';
+  scheduleLint(true);
 }
 
 function onCodeEdited(newCode: string) {
@@ -465,6 +533,7 @@ function onCodeEdited(newCode: string) {
     };
   }
   transformedCode.value = '';
+  scheduleLint(false);
 }
 
 function onNavigateToDefinition(target: DefinitionTarget) {
@@ -486,6 +555,10 @@ function resetCode() {
     sourceCode.value = initialCode.value;
   }
   transformedCode.value = '';
+  diagnostics.value = [];
+  if (currentView.value === 'edit') {
+    scheduleLint(true);
+  }
   if (hasRun.value) {
     runSnippet();
   }

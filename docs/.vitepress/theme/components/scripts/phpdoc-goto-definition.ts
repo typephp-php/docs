@@ -8,10 +8,15 @@ import {
 } from '@codemirror/view';
 import { Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { forEachDiagnostic } from '@codemirror/lint';
-import { parseGenericTypeExpr, substituteTemplates } from './php-type-algebra';
+import {
+  extractShapeFields,
+  parseGenericTypeExpr,
+  substituteTemplates,
+} from './php-type-algebra';
 import {
   buildProjectIndex,
   computeEffectiveVarTypes,
+  expandTypeAliases,
   extractArrowChainBeforePos,
   findConstOrCaseInHierarchy,
   findMethodInHierarchy,
@@ -450,9 +455,25 @@ function resolveSymbolAtPos(
       project
     );
     if (!resolvedType) return null;
-    const { base } = parseGenericTypeExpr(resolvedType);
+    const expandedType = expandTypeAliases(resolvedType, project);
+    const { base } = parseGenericTypeExpr(expandedType);
     const cls = resolveClassInfo(base, activeBlock, project);
-    if (!cls) return null;
+    if (!cls) {
+      const objFields = extractShapeFields(expandedType, 'object');
+      const hitField = objFields.find((f) => f.key === word);
+      if (!hitField) return null;
+      return finalizeHit(
+        {
+          file: activeFile,
+          line: line.number,
+          kind: 'property',
+          name: hitField.key,
+          signature: `${hitField.key}${hitField.optional ? '?' : ''}: ${hitField.type}`,
+          inferredType: hitField.type,
+        },
+        true
+      );
+    }
 
     const isCall = /^\s*\(/.test(text.slice(end));
     const methodHit = findMethodInHierarchy(cls, word, false, activeBlock, project);

@@ -5,10 +5,12 @@ import {
   extractInlineVarType,
   extractLeadingTypeExpr,
   extractParamDocTag,
+  extractShapeFields,
   formatMagicMethodDetail,
   formatMagicPropDetail,
   hashContent,
   matchTemplatePattern,
+  mergeShapeTypes,
   parseDocblockTags,
   parseGenericTypeExpr,
   parseMagicMethodLine,
@@ -16,6 +18,7 @@ import {
   parseParamListStrings,
   readBalancedGroup,
   splitCallArgs,
+  splitTopLevelChar,
   splitTopLevelCommas,
   splitTopLevelOp,
   stripLeadingAttributes,
@@ -123,6 +126,8 @@ export interface IndexedTypeAlias {
   signature: string;
   docType: string;
   ownerFqcn?: string;
+  importedFrom?: string;
+  importedAlias?: string;
 }
 
 export interface NamespaceBlock {
@@ -265,6 +270,8 @@ export interface WasmSerializedTypeAlias {
   signature: string;
   docType: string;
   ownerFqcn?: string | null;
+  importedFrom?: string | null;
+  importedAlias?: string | null;
 }
 
 export interface WasmActiveFileScope {
@@ -1118,16 +1125,22 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         }
       } else if (/@(?:phpstan-|psalm-)?import-type$/.test(pt.tag)) {
         const im =
-          /^([A-Za-z_][A-Za-z0-9_]*)(?:[\s\S]*?\bas\s+([A-Za-z_][A-Za-z0-9_]*))?/.exec(pt.body);
+          /^([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([\\A-Za-z_][\\A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?/.exec(
+            pt.body
+          );
         if (im) {
-          const localName = im[2] || im[1];
+          const importedAlias = im[1];
+          const importedFrom = resolveNameInBlock(im[2], activeNs);
+          const localName = im[3] || importedAlias;
           if (!symbols.typeAliases.has(localName)) {
             symbols.typeAliases.set(localName, {
               name: localName,
               sourceFile,
               line: pt.line,
-              signature: `import-type ${localName}`,
+              signature: `import-type ${importedAlias} from ${im[2]}${im[3] ? ` as ${im[3]}` : ''}`,
               docType: '',
+              importedFrom,
+              importedAlias,
             });
           }
         }
@@ -3144,7 +3157,8 @@ export function resolveExpressionType(
       const closeBracket = readBalancedGroup(normalized, pos, '[', ']');
       if (closeBracket === -1) break;
       const keyExpr = normalized.slice(pos + 1, closeBracket);
-      currentType = unwrapArrayElementType(currentType, keyExpr);
+      const expanded = expandTypeAliases(currentType, project);
+      currentType = unwrapArrayElementType(expanded, keyExpr);
       pos = closeBracket + 1;
       continue;
     }
@@ -3173,9 +3187,21 @@ export function resolveExpressionType(
         pos = closeParen + 1;
       }
 
-      const { base, args } = parseGenericTypeExpr(currentType);
+      const expandedCurrent = expandTypeAliases(currentType, project);
+      const { base, args } = parseGenericTypeExpr(expandedCurrent);
       const cls = resolveClassInfo(base, activeBlock, project);
-      if (!cls) return null;
+
+      if (!cls) {
+        if (!isCall) {
+          const objFields = extractShapeFields(expandedCurrent, 'object');
+          const hitField = objFields.find((f) => f.key === memberName);
+          if (hitField) {
+            currentType = hitField.type;
+            continue;
+          }
+        }
+        return null;
+      }
 
       const subs = new Map<string, string>();
       for (let i = 0; i < cls.templateParams.length && i < args.length; i++) {
@@ -3319,8 +3345,9 @@ export function computeEffectiveVarTypes(
         project
       );
       if (sourceType) {
+        const expandedSource = expandTypeAliases(sourceType, project);
         for (const t of ev.destructureTargets) {
-          const elemType = unwrapArrayElementType(sourceType, t.keyExpr);
+          const elemType = unwrapArrayElementType(expandedSource, t.keyExpr);
           if (elemType) effective.set(t.varName, elemType);
         }
       }
@@ -3354,10 +3381,11 @@ export function computeEffectiveVarTypes(
         project
       );
       if (sourceType) {
-        const elemType = unwrapArrayElementType(sourceType);
+        const expandedSource = expandTypeAliases(sourceType, project);
+        const elemType = unwrapArrayElementType(expandedSource);
         if (elemType) effective.set(ev.varName, elemType);
         if (ev.keyVarName) {
-          const keyType = unwrapArrayKeyType(sourceType);
+          const keyType = unwrapArrayKeyType(expandedSource);
           if (keyType) effective.set(ev.keyVarName, keyType);
         }
       }
@@ -3397,6 +3425,467 @@ export function computeEffectiveVarTypes(
     varCounts,
     varDeclLines,
     varTypes: effective,
+  };
+}
+
+export function expandTypeAliases(
+  typeExpr: string,
+  project: ProjectIndex,
+  depth = 0
+): string {
+  if (!typeExpr || depth > 8) return typeExpr;
+  const trimmed = typeExpr.trim();
+  if (!trimmed) return trimmed;
+
+  const intersectParts = splitTopLevelChar(trimmed, '&');
+  if (intersectParts.length > 1) {
+    const expandedParts = intersectParts.map((p) => expandTypeAliases(p, project, depth + 1));
+    const mergedArray = mergeShapeTypes(expandedParts, 'array');
+    if (mergedArray) return mergedArray;
+    const mergedObj = mergeShapeTypes(expandedParts, 'object');
+    if (mergedObj) return mergedObj;
+    return expandedParts.join(' & ');
+  }
+
+  const unionParts = splitTopLevelChar(trimmed, '|');
+  if (unionParts.length > 1) {
+    return unionParts.map((p) => expandTypeAliases(p, project, depth + 1)).join(' | ');
+  }
+
+  if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+    const inner = expandTypeAliases(trimmed.slice(1, -1), project, depth + 1);
+    return inner;
+  }
+
+  if (trimmed.startsWith('?')) {
+    return `?${expandTypeAliases(trimmed.slice(1), project, depth + 1)}`;
+  }
+
+  if (trimmed.endsWith('[]')) {
+    return `${expandTypeAliases(trimmed.slice(0, -2), project, depth + 1)}[]`;
+  }
+
+  const cleanIdent = trimmed.replace(/^\\+/, '');
+  const shortIdent = cleanIdent.split('\\').pop() || cleanIdent;
+  const alias = project.allTypeAliases.get(shortIdent);
+  if (alias) {
+    if (alias.docType) {
+      return expandTypeAliases(alias.docType, project, depth + 1);
+    }
+    if (alias.importedAlias && alias.importedAlias !== shortIdent) {
+      return expandTypeAliases(alias.importedAlias, project, depth + 1);
+    }
+  }
+
+  const shapeMatch = /^(array|non-empty-array|object|stdClass)\{([\s\S]+)\}$/.exec(trimmed);
+  if (shapeMatch) {
+    const fields = splitTopLevelCommas(shapeMatch[2]).map((f) => {
+      const fm = /^(['"]?[a-zA-Z0-9_-]+['"]?\??\s*:(?!:)\s*)([\s\S]+)$/.exec(f.trim());
+      if (!fm) return f.trim();
+      return `${fm[1]}${expandTypeAliases(fm[2], project, depth + 1)}`;
+    });
+    return `${shapeMatch[1]}{${fields.join(', ')}}`;
+  }
+
+  const ltIdx = trimmed.indexOf('<');
+  if (ltIdx !== -1 && trimmed.endsWith('>')) {
+    const base = trimmed.slice(0, ltIdx).trim();
+    const args = splitTopLevelCommas(trimmed.slice(ltIdx + 1, -1));
+    const expandedArgs = args.map((a) => expandTypeAliases(a, project, depth + 1));
+    return `${base}<${expandedArgs.join(', ')}>`;
+  }
+
+  return trimmed;
+}
+
+export interface EnclosingCallContext {
+  openParenPos: number;
+  params: MemberParam[];
+  usedNamedArgs: Set<string>;
+  positionalCount: number;
+  currentArgFragment: string;
+  activeParamName: string | null;
+  activeParamType: string | null;
+}
+
+function stripCommentsKeepingLength(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < text.length) {
+        out += text[i];
+        if (text[i] === '\\' && i + 1 < text.length) {
+          i++;
+          out += text[i];
+        } else if (text[i] === quote) {
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < text.length && text[i] !== '\n') {
+        out += ' ';
+        i++;
+      }
+      if (i < text.length) out += '\n';
+      continue;
+    }
+    if (ch === '#' && next !== '[') {
+      while (i < text.length && text[i] !== '\n') {
+        out += ' ';
+        i++;
+      }
+      if (i < text.length) out += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        out += text[i] === '\n' ? '\n' : ' ';
+        i++;
+      }
+      if (i + 1 < text.length) {
+        out += '  ';
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+export function findEnclosingCallContext(
+  doc: Text,
+  pos: number,
+  project: ProjectIndex,
+  enclosingClass: IndexedClass | null,
+  activeBlock: NamespaceBlock,
+  varTypes: Map<string, string>
+): EnclosingCallContext | null {
+  const start = doc.lineAt(Math.max(0, pos - 2000)).from;
+  const raw = doc.sliceString(start, pos);
+  const cleaned = stripCommentsKeepingLength(raw);
+
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let quote: string | null = null;
+  let openParenLocal = -1;
+
+  for (let i = cleaned.length - 1; i >= 0; i--) {
+    const ch = cleaned[i];
+    if (quote) {
+      if (ch === quote) {
+        let slashes = 0;
+        for (let s = i - 1; s >= 0 && cleaned[s] === '\\'; s--) slashes++;
+        if (slashes % 2 === 0) quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === ')') paren++;
+    else if (ch === ']') bracket++;
+    else if (ch === '}') brace++;
+    else if (ch === '[') {
+      if (bracket > 0) bracket--;
+      else return null;
+    } else if (ch === '{') {
+      if (brace > 0) brace--;
+      else return null;
+    } else if (ch === '(') {
+      if (paren > 0) paren--;
+      else {
+        openParenLocal = i;
+        break;
+      }
+    }
+  }
+
+  if (openParenLocal === -1) return null;
+
+  const openParenPos = start + openParenLocal;
+  const beforeParen = cleaned.slice(0, openParenLocal).trimEnd();
+  if (!beforeParen) return null;
+
+  let params: MemberParam[] | null = null;
+  const subs = new Map<string, string>();
+
+  const methodTail = /(\??->)\s*([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(beforeParen);
+  if (methodTail) {
+    const methodName = methodTail[2];
+    const arrowStartPos = start + beforeParen.length - methodTail[0].length;
+    const chainExpr = extractArrowChainBeforePos(doc, arrowStartPos);
+    if (chainExpr) {
+      const recvType = resolveExpressionType(
+        chainExpr,
+        enclosingClass,
+        activeBlock,
+        varTypes,
+        project
+      );
+      if (recvType) {
+        const { base, args } = parseGenericTypeExpr(recvType);
+        const cls = resolveClassInfo(base, activeBlock, project);
+        if (cls) {
+          for (let i = 0; i < cls.templateParams.length && i < args.length; i++) {
+            subs.set(cls.templateParams[i], args[i]);
+          }
+          const m = findMethodInHierarchy(cls, methodName, false, activeBlock, project);
+          if (m?.params) params = m.params;
+        }
+      }
+    }
+  }
+
+  if (!params) {
+    const staticTail = /([\\A-Za-z_][\\A-Za-z0-9_]*)::\s*([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(
+      beforeParen
+    );
+    if (staticTail) {
+      const rawCls = staticTail[1];
+      const methodName = staticTail[2];
+      const lr = rawCls.toLowerCase();
+      const cls =
+        lr === 'self' || lr === 'static'
+          ? enclosingClass
+          : lr === 'parent' && enclosingClass?.parents[0]
+            ? resolveClassInfo(enclosingClass.parents[0], activeBlock, project)
+            : resolveClassInfo(rawCls, activeBlock, project);
+      if (cls) {
+        const sm =
+          findMethodInHierarchy(cls, methodName, true, activeBlock, project) ||
+          (lr === 'parent'
+            ? findMethodInHierarchy(cls, methodName, false, activeBlock, project)
+            : null);
+        if (sm?.params) params = sm.params;
+      }
+    }
+  }
+
+  if (!params) {
+    const newTail = /\bnew\s+([\\A-Za-z_][\\A-Za-z0-9_]*)$/.exec(beforeParen);
+    if (newTail) {
+      const lr = newTail[1].toLowerCase();
+      const cls =
+        lr === 'self' || lr === 'static'
+          ? enclosingClass
+          : resolveClassInfo(newTail[1], activeBlock, project);
+      if (cls) {
+        const ctor = findMethodInHierarchy(cls, '__construct', false, activeBlock, project);
+        if (ctor?.params) params = ctor.params;
+      }
+    }
+  }
+
+  if (!params) {
+    const fnTail = /([\\A-Za-z_][\\A-Za-z0-9_]*)$/.exec(beforeParen);
+    if (fnTail && !NON_CALL_KEYWORDS.has(fnTail[1].toLowerCase())) {
+      const fn = resolveFunctionInfo(fnTail[1], activeBlock, project);
+      if (fn?.params) params = fn.params;
+    }
+  }
+
+  if (!params || params.length === 0) return null;
+
+  const resolvedParams = params.map((p) => ({
+    name: p.name,
+    type: p.type ? expandTypeAliases(substituteTemplates(p.type, subs), project) : null,
+  }));
+
+  const insideArgsRaw = cleaned.slice(openParenLocal + 1);
+  const argSegments: string[] = [];
+  let p = 0;
+  let b = 0;
+  let c = 0;
+  let q: string | null = null;
+  let segStart = 0;
+
+  for (let i = 0; i < insideArgsRaw.length; i++) {
+    const ch = insideArgsRaw[i];
+    if (q) {
+      if (ch === '\\') i++;
+      else if (ch === q) q = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') q = ch;
+    else if (ch === '(') p++;
+    else if (ch === ')') p = Math.max(0, p - 1);
+    else if (ch === '[') b++;
+    else if (ch === ']') b = Math.max(0, b - 1);
+    else if (ch === '{') c++;
+    else if (ch === '}') c = Math.max(0, c - 1);
+    else if (ch === ',' && p === 0 && b === 0 && c === 0) {
+      argSegments.push(insideArgsRaw.slice(segStart, i).trim());
+      segStart = i + 1;
+    }
+  }
+  const currentArgFragment = insideArgsRaw.slice(segStart);
+
+  const usedNamedArgs = new Set<string>();
+  let positionalCount = 0;
+  for (const seg of argSegments) {
+    const nm = /^([a-zA-Z_][a-zA-Z0-9_]*)\s*:(?!:)/.exec(seg);
+    if (nm) usedNamedArgs.add(nm[1]);
+    else if (seg) positionalCount++;
+  }
+
+  const curNamed = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:(?!:)/.exec(currentArgFragment);
+  let activeParamName: string | null = null;
+  let activeParamType: string | null = null;
+  if (curNamed) {
+    activeParamName = curNamed[1];
+    const hit = resolvedParams.find((rp) => rp.name === activeParamName);
+    activeParamType = hit?.type ?? null;
+  } else if (usedNamedArgs.size === 0 && positionalCount < resolvedParams.length) {
+    activeParamName = resolvedParams[positionalCount].name;
+    activeParamType = resolvedParams[positionalCount].type;
+  }
+
+  return {
+    openParenPos,
+    params: resolvedParams,
+    usedNamedArgs,
+    positionalCount,
+    currentArgFragment,
+    activeParamName,
+    activeParamType,
+  };
+}
+
+export interface EnclosingArrayLiteralContext {
+  expectedType: string;
+  usedKeys: Set<string>;
+  isValuePosition: boolean;
+  valueKeyName: string | null;
+}
+
+export function findEnclosingArrayLiteralContext(
+  doc: Text,
+  quoteStartPos: number,
+  project: ProjectIndex,
+  enclosingClass: IndexedClass | null,
+  activeBlock: NamespaceBlock,
+  varTypes: Map<string, string>
+): EnclosingArrayLiteralContext | null {
+  const start = doc.lineAt(Math.max(0, quoteStartPos - 2000)).from;
+  const raw = doc.sliceString(start, quoteStartPos);
+  const cleaned = stripCommentsKeepingLength(raw);
+
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let quote: string | null = null;
+  let openBracketLocal = -1;
+
+  for (let i = cleaned.length - 1; i >= 0; i--) {
+    const ch = cleaned[i];
+    if (quote) {
+      if (ch === quote) {
+        let slashes = 0;
+        for (let s = i - 1; s >= 0 && cleaned[s] === '\\'; s--) slashes++;
+        if (slashes % 2 === 0) quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === ')') paren++;
+    else if (ch === ']') bracket++;
+    else if (ch === '}') brace++;
+    else if (ch === '(') {
+      if (paren > 0) paren--;
+      else return null;
+    } else if (ch === '{') {
+      if (brace > 0) brace--;
+      else return null;
+    } else if (ch === '[') {
+      if (bracket > 0) bracket--;
+      else {
+        openBracketLocal = i;
+        break;
+      }
+    }
+  }
+
+  if (openBracketLocal === -1) return null;
+
+  const openBracketPos = start + openBracketLocal;
+  const insideBracket = cleaned.slice(openBracketLocal + 1);
+
+  const entries = splitCallArgs(insideBracket);
+  const lastCommaIdx = (() => {
+    let p = 0;
+    let b = 0;
+    let q: string | null = null;
+    let last = -1;
+    for (let i = 0; i < insideBracket.length; i++) {
+      const ch = insideBracket[i];
+      if (q) {
+        if (ch === '\\') i++;
+        else if (ch === q) q = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"') q = ch;
+      else if (ch === '(') p++;
+      else if (ch === ')') p = Math.max(0, p - 1);
+      else if (ch === '[') b++;
+      else if (ch === ']') b = Math.max(0, b - 1);
+      else if (ch === ',' && p === 0 && b === 0) last = i;
+    }
+    return last;
+  })();
+
+  const tailAfterComma = insideBracket.slice(lastCommaIdx + 1).trim();
+  const valueArrow = /^(['"])([a-zA-Z0-9_-]+)\1\s*=>$/.exec(tailAfterComma);
+  const isValuePosition = Boolean(valueArrow);
+  const valueKeyName = valueArrow ? valueArrow[2] : null;
+  if (!isValuePosition && tailAfterComma !== '') {
+    return null;
+  }
+
+  const usedKeys = new Set<string>();
+  for (const e of entries) {
+    const km = /^(['"])([a-zA-Z0-9_-]+)\1\s*=>/.exec(e);
+    if (km) usedKeys.add(km[2]);
+  }
+
+  let expectedType: string | null = null;
+  const callCtx = findEnclosingCallContext(
+    doc,
+    openBracketPos,
+    project,
+    enclosingClass,
+    activeBlock,
+    varTypes
+  );
+  if (callCtx?.activeParamType) {
+    expectedType = callCtx.activeParamType;
+  }
+
+  if (!expectedType) {
+    const beforeBracket = cleaned.slice(0, openBracketLocal).trimEnd();
+    const varAssign = /(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=$/.exec(beforeBracket);
+    if (varAssign) {
+      expectedType = varTypes.get(varAssign[1]) || null;
+    }
+  }
+
+  if (!expectedType) return null;
+
+  return {
+    expectedType: expandTypeAliases(expectedType, project),
+    usedKeys,
+    isValuePosition,
+    valueKeyName,
   };
 }
 
