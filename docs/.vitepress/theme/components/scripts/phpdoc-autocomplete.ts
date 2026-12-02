@@ -13,6 +13,7 @@ import {
   collectClassHierarchyMembers,
   computeAutoImportChange,
   computeEffectiveVarTypes,
+  extractArrowChainBeforePos,
   findDocblockTargetScope,
   resolveClassInfo,
   resolveExpressionType,
@@ -831,14 +832,11 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       };
     }
 
-    const anyArrowBefore = /\??->([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor);
+    const anyArrowBefore = /(\??->)([a-zA-Z0-9_]*)$/.exec(lineBeforeCursor);
     if (anyArrowBefore) {
-      const from = pos - anyArrowBefore[1].length;
-      const chainMatch =
-        /((?:\$[a-zA-Z_][a-zA-Z0-9_]*)(?:(?:\??->[a-zA-Z_][a-zA-Z0-9_]*(?:\([^()]*\))?)|(?:\[[^\]]*\]))*)\??->([a-zA-Z0-9_]*)$/.exec(
-          lineBeforeCursor
-        );
-      const chainExpr = chainMatch ? chainMatch[1] : null;
+      const from = pos - anyArrowBefore[2].length;
+      const arrowStartPos = pos - anyArrowBefore[0].length;
+      const chainExpr = extractArrowChainBeforePos(state.doc, arrowStartPos);
 
       const resolvedExpr = chainExpr
         ? resolveExpressionType(chainExpr, enclosingClass, activeBlock, effectiveVarTypes, project)

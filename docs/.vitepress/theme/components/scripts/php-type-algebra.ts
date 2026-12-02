@@ -12,6 +12,213 @@ export interface ParsedMagicMethod {
   zeroArgs: boolean;
 }
 
+export interface ParsedDocblockTag {
+  tag: string;
+  line: number;
+  body: string;
+  fullText: string;
+}
+
+export function readBalancedGroup(
+  input: string,
+  openIdx: number,
+  openCh: string,
+  closeCh: string
+): number {
+  if (input[openIdx] !== openCh) return -1;
+  let depth = 0;
+  let quote: string | null = null;
+
+  for (let i = openIdx; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === openCh) {
+      depth++;
+    } else if (ch === closeCh) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+export function stripLeadingAttributes(fragment: string): string {
+  let text = fragment.trimStart();
+  while (text.startsWith('#[')) {
+    const closeIdx = readBalancedGroup(text, 1, '[', ']');
+    if (closeIdx === -1) break;
+    text = text.slice(closeIdx + 1).trimStart();
+  }
+  return text;
+}
+
+export function extractLeadingTypeExpr(body: string): { typeExpr: string; rest: string } {
+  const input = body.trimStart();
+  if (!input) return { typeExpr: '', rest: '' };
+
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+  let bracket = 0;
+  let quote: string | null = null;
+  let end = input.length;
+
+  const isContinuationStart = (rem: string): boolean => {
+    if (!rem) return false;
+    const ch = rem[0];
+    if (ch === '|' || ch === '&' || ch === ':' || ch === '?') return true;
+    return /^(?:is|not)\b/.test(rem);
+  };
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '<') {
+      angle++;
+      continue;
+    }
+    if (ch === '>') {
+      angle = Math.max(0, angle - 1);
+      continue;
+    }
+    if (ch === '{') {
+      brace++;
+      continue;
+    }
+    if (ch === '}') {
+      brace = Math.max(0, brace - 1);
+      continue;
+    }
+    if (ch === '(') {
+      paren++;
+      continue;
+    }
+    if (ch === ')') {
+      paren = Math.max(0, paren - 1);
+      continue;
+    }
+    if (ch === '[') {
+      bracket++;
+      continue;
+    }
+    if (ch === ']') {
+      bracket = Math.max(0, bracket - 1);
+      continue;
+    }
+
+    if (angle === 0 && brace === 0 && paren === 0 && bracket === 0 && /\s/.test(ch)) {
+      const prevChunk = input.slice(0, i).trimEnd();
+      const nextChunk = input.slice(i).trimStart();
+      const prevEndsWithOp =
+        /[|&:?(\[]$/.test(prevChunk) || /\b(?:is|not|of)$/.test(prevChunk);
+      if (prevEndsWithOp || isContinuationStart(nextChunk)) {
+        continue;
+      }
+      end = i;
+      break;
+    }
+  }
+
+  return {
+    typeExpr: input.slice(0, end).trim(),
+    rest: input.slice(end).trim(),
+  };
+}
+
+export function parseDocblockTags(
+  docLines: Array<{ line: number; text: string }>
+): ParsedDocblockTag[] {
+  const tags: ParsedDocblockTag[] = [];
+  let current: ParsedDocblockTag | null = null;
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+
+  const updateDepths = (segment: string) => {
+    let quote: string | null = null;
+    for (let i = 0; i < segment.length; i++) {
+      const ch = segment[i];
+      if (quote) {
+        if (ch === '\\') i++;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === '<') angle++;
+      else if (ch === '>') angle = Math.max(0, angle - 1);
+      else if (ch === '{') brace++;
+      else if (ch === '}') brace = Math.max(0, brace - 1);
+      else if (ch === '(') paren++;
+      else if (ch === ')') paren = Math.max(0, paren - 1);
+    }
+  };
+
+  for (const entry of docLines) {
+    let content = entry.text.trim();
+    if (content.startsWith('/**')) content = content.slice(3);
+    if (content.endsWith('*/')) content = content.slice(0, -2);
+    content = content.trim();
+    if (content.startsWith('*')) content = content.slice(1).trim();
+
+    if (!content) {
+      if (current && angle === 0 && brace === 0 && paren === 0) {
+        current = null;
+      }
+      continue;
+    }
+
+    const tagStart = /^(@[a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(content);
+    if (tagStart && angle === 0 && brace === 0 && paren === 0) {
+      const body = (tagStart[2] || '').trim();
+      current = {
+        tag: tagStart[1],
+        line: entry.line,
+        body,
+        fullText: body ? `${tagStart[1]} ${body}` : tagStart[1],
+      };
+      tags.push(current);
+      angle = 0;
+      brace = 0;
+      paren = 0;
+      updateDepths(body);
+      continue;
+    }
+
+    if (current) {
+      const isContinuation =
+        angle > 0 ||
+        brace > 0 ||
+        paren > 0 ||
+        /^[|&?:}$>)]/.test(content) ||
+        /[|&?:]$/.test(current.body);
+
+      if (isContinuation) {
+        current.body = current.body ? `${current.body} ${content}` : content;
+        current.fullText = `${current.tag} ${current.body}`;
+        updateDepths(content);
+      } else {
+        current = null;
+      }
+    }
+  }
+
+  return tags;
+}
+
 export const CALLABLE_TYPE_NAMES: ReadonlySet<string> = new Set([
   'callable',
   'Closure',
@@ -282,82 +489,52 @@ export function buildSpecializedType(
   return `${baseCls}<${args.join(', ')}>`;
 }
 
-export function extractInlineVarType(line: string): { typeExpr: string; varName: string | null } | null {
-  const tagMatch = /@(?:phpstan-|psalm-)?var\s+(.+)/.exec(line);
+export function extractInlineVarType(
+  line: string
+): { typeExpr: string; varName: string | null } | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?var\s+([\s\S]+)/.exec(line);
   if (!tagMatch) return null;
   const body = tagMatch[1].replace(/\*\/\s*$/, '').trim();
+  if (!body) return null;
 
-  let angle = 0;
-  let brace = 0;
-  let paren = 0;
-  let varIndex = -1;
-
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i];
-    if (ch === '<') angle++;
-    else if (ch === '>') angle = Math.max(0, angle - 1);
-    else if (ch === '{') brace++;
-    else if (ch === '}') brace = Math.max(0, brace - 1);
-    else if (ch === '(') paren++;
-    else if (ch === ')') paren = Math.max(0, paren - 1);
-    else if (ch === '$' && angle === 0 && brace === 0 && paren === 0) {
-      varIndex = i;
-      break;
-    }
+  // Support reverse legacy syntax: @var $foo Type
+  const reverseVar = /^\$([a-zA-Z_][a-zA-Z0-9_]*)\s+([\s\S]+)/.exec(body);
+  if (reverseVar && reverseVar[1] !== 'this') {
+    const { typeExpr } = extractLeadingTypeExpr(reverseVar[2]);
+    return typeExpr ? { typeExpr, varName: `$${reverseVar[1]}` } : null;
   }
 
-  if (varIndex !== -1) {
-    const vm = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
-    const typeExpr = body.slice(0, varIndex).trim();
-    if (vm && typeExpr) {
-      return { typeExpr, varName: `$${vm[1]}` };
-    }
-    return null;
-  }
+  const { typeExpr, rest } = extractLeadingTypeExpr(body);
+  if (!typeExpr) return null;
 
-  return body ? { typeExpr: body, varName: null } : null;
+  const vm = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(rest);
+  return {
+    typeExpr,
+    varName: vm ? `$${vm[1]}` : null,
+  };
 }
 
 export function extractParamDocTag(
   line: string
 ): { prio: number; typeExpr: string; paramName: string } | null {
-  const tagMatch = /@((?:phpstan-|psalm-)?)param\s+(.+)/.exec(line);
+  const tagMatch = /@((?:phpstan-|psalm-)?)param\s+([\s\S]+)/.exec(line);
   if (!tagMatch) return null;
 
   const prio = tagMatch[1] === 'phpstan-' ? 3 : tagMatch[1] === 'psalm-' ? 2 : 1;
   const body = tagMatch[2].replace(/\*\/\s*$/, '').trim();
+  const { typeExpr, rest } = extractLeadingTypeExpr(body);
+  if (!typeExpr) return null;
 
-  let angle = 0;
-  let brace = 0;
-  let paren = 0;
-  let varIndex = -1;
-
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i];
-    if (ch === '<') angle++;
-    else if (ch === '>') angle = Math.max(0, angle - 1);
-    else if (ch === '{') brace++;
-    else if (ch === '}') brace = Math.max(0, brace - 1);
-    else if (ch === '(') paren++;
-    else if (ch === ')') paren = Math.max(0, paren - 1);
-    else if (ch === '$' && angle === 0 && brace === 0 && paren === 0) {
-      varIndex = i;
-      break;
-    }
-  }
-
-  if (varIndex === -1) return null;
-  const vm = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
+  const vm = /^(?:(?:\.\.\.|&)\s*)*\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(rest);
   if (!vm) return null;
 
-  const typeExpr = body
-    .slice(0, varIndex)
+  const cleanType = typeExpr
     .replace(/\.\.\.\s*$/, '')
     .replace(/&\s*$/, '')
     .trim();
 
-  if (!typeExpr) return null;
-  return { prio, typeExpr, paramName: vm[1] };
+  if (!cleanType) return null;
+  return { prio, typeExpr: cleanType, paramName: vm[1] };
 }
 
 export function parseMagicPropertyLine(line: string): ParsedMagicProperty | null {
@@ -529,6 +706,7 @@ export function stripLineNonCode(line: string, blockState: { inBlock: boolean })
 
     if (ch === "'" || ch === '"') {
       const quote = ch;
+      const start = i + 1;
       i++;
       while (i < line.length) {
         if (line[i] === '\\') {
@@ -538,7 +716,18 @@ export function stripLineNonCode(line: string, blockState: { inBlock: boolean })
         if (line[i] === quote) break;
         i++;
       }
-      out += ' ';
+      const inner = line.slice(start, i);
+      const beforeTrim = out.trimEnd();
+      const afterTrim = line.slice(i + 1).trimStart();
+      if (
+        beforeTrim.endsWith('[') &&
+        afterTrim.startsWith(']') &&
+        /^[a-zA-Z0-9_-]{1,40}$/.test(inner)
+      ) {
+        out += `'${inner}'`;
+      } else {
+        out += "''";
+      }
       continue;
     }
 

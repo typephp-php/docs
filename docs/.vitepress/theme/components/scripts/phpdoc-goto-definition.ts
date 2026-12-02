@@ -12,6 +12,7 @@ import { parseGenericTypeExpr, substituteTemplates } from './php-type-algebra';
 import {
   buildProjectIndex,
   computeEffectiveVarTypes,
+  extractArrowChainBeforePos,
   findConstOrCaseInHierarchy,
   findMethodInHierarchy,
   findPropertyInHierarchy,
@@ -436,13 +437,13 @@ function resolveSymbolAtPos(
     return null;
   }
 
-  const arrowBefore =
-    /(\$[A-Za-z_][A-Za-z0-9_]*(?:(?:\??->[A-Za-z_][A-Za-z0-9_]*(?:\([^()]*\))?)|(?:\[[^\]]*\]))*)\??->\s*$/.exec(
-      beforeWord
-    );
-  if (arrowBefore) {
+  const arrowOnly = /(\??->)\s*$/.exec(beforeWord);
+  if (arrowOnly) {
+    const arrowStartPos = from - arrowOnly[0].length;
+    const chainExpr = extractArrowChainBeforePos(view.state.doc, arrowStartPos);
+    if (!chainExpr) return null;
     const resolvedType = resolveExpressionType(
-      arrowBefore[1],
+      chainExpr,
       enclosingClass,
       activeBlock,
       varTypes,
