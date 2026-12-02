@@ -599,6 +599,53 @@ defineExpose({
   text-overflow: ellipsis;
 }
 
+.playground-editor-wrapper :deep(.cm-goto-kind.kind-variable) {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-decl) {
+  font-size: 11px;
+  color: var(--vp-c-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-decl code) {
+  color: var(--vp-c-text-2);
+}
+
+.playground-editor-wrapper :deep(.cm-goto-inferred) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-inferred-badge) {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--vp-font-family-base);
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-inferred-code) {
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--vp-c-brand-1, #38bdf8);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .playground-editor-wrapper :deep(.cm-goto-tooltip-bottom) {
   display: flex;
   align-items: center;
