@@ -1,7 +1,119 @@
 import { EditorView, keymap } from '@codemirror/view';
-import { Prec, Text } from '@codemirror/state';
+import { Prec, Text, type Extension } from '@codemirror/state';
+import { indentService } from '@codemirror/language';
 
 const INDENT_UNIT = '    ';
+
+interface BracketFrame {
+  ch: '(' | '[' | '{';
+  lineNumber: number;
+  indent: string;
+}
+
+interface ScanResult {
+  inNonCode: boolean;
+  topFrame: BracketFrame | null;
+}
+
+function scanEnclosingDelimiter(doc: Text, pos: number): ScanResult {
+  const startOffset = pos > 12000 ? doc.lineAt(pos - 12000).from : 0;
+  const text = doc.sliceString(startOffset, pos);
+
+  const stack: BracketFrame[] = [];
+  let lineNumber = doc.lineAt(startOffset).number;
+  let lineIndent = /^([ \t]*)/.exec(doc.line(lineNumber).text)?.[1] || '';
+
+  let inSingle = false;
+  let inDouble = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (ch === '\n') {
+      lineNumber++;
+      if (lineNumber <= doc.lines) {
+        lineIndent = /^([ \t]*)/.exec(doc.line(lineNumber).text)?.[1] || '';
+      }
+      if (inLineComment) inLineComment = false;
+      continue;
+    }
+
+    if (inLineComment) continue;
+
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+
+    if (inSingle) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+
+    if (inDouble) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+
+    if (ch === '#' && next !== '[') {
+      inLineComment = true;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+
+    if (ch === '(' || ch === '[' || ch === '{') {
+      stack.push({ ch, lineNumber, indent: lineIndent });
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      const expected = ch === ')' ? '(' : ch === ']' ? '[' : '{';
+      for (let s = stack.length - 1; s >= 0; s--) {
+        if (stack[s].ch === expected) {
+          stack.splice(s);
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    inNonCode: inSingle || inDouble || inLineComment || inBlockComment,
+    topFrame: stack.length > 0 ? stack[stack.length - 1] : null,
+  };
+}
 
 function isInsideBlockComment(doc: Text, lineNumber: number): boolean {
   for (let i = lineNumber - 1; i >= 1; i--) {
@@ -54,13 +166,24 @@ function isPsr12DeclarationHeader(beforeCursor: string): string | null {
     return null;
   }
 
-  const classLike = /^([ \t]*)(?:(?:abstract|final|readonly)\s+)*(?:class|interface|trait|enum)\b/.exec(beforeCursor);
+  const classLike =
+    /^([ \t]*)(?:(?:abstract|final|readonly)\s+)*(?:class|interface|trait|enum)\b/.exec(
+      beforeCursor
+    );
   if (classLike && hasBalancedParens(beforeCursor)) {
     return classLike[1];
   }
 
-  const fnLike = /^([ \t]*)(?:(?:public|protected|private|static|final|abstract)\s+)*function\b/.exec(beforeCursor);
-  if (fnLike && beforeCursor.includes('(') && beforeCursor.includes(')') && hasBalancedParens(beforeCursor)) {
+  const fnLike =
+    /^([ \t]*)(?:(?:public|protected|private|static|final|abstract)\s+)*function\b/.exec(
+      beforeCursor
+    );
+  if (
+    fnLike &&
+    beforeCursor.includes('(') &&
+    beforeCursor.includes(')') &&
+    hasBalancedParens(beforeCursor)
+  ) {
     return fnLike[1];
   }
 
@@ -70,6 +193,12 @@ function isPsr12DeclarationHeader(beforeCursor: string): string | null {
   }
 
   return null;
+}
+
+function matchingCloserFor(opener: string): string {
+  if (opener === '{') return '}';
+  if (opener === '[') return ']';
+  return ')';
 }
 
 function handlePhpdocEnter(view: EditorView): boolean {
@@ -88,6 +217,7 @@ function handlePhpdocEnter(view: EditorView): boolean {
 
   const beforeCursor = startLine.text.slice(0, from - startLine.from);
   const afterCursor = startLine.text.slice(to - startLine.from);
+  const baseIndent = /^([ \t]*)/.exec(beforeCursor)?.[1] || '';
 
   const openMatch = /^([ \t]*)\/\*\*/.exec(beforeCursor);
   if (openMatch && !beforeCursor.includes('*/')) {
@@ -180,18 +310,63 @@ function handlePhpdocEnter(view: EditorView): boolean {
     }
   }
 
-  const braceIndentMatch = /^([ \t]*)/.exec(beforeCursor);
+  const scan = scanEnclosingDelimiter(state.doc, from);
+  if (scan.inNonCode) {
+    return false;
+  }
+
+  const trimmedBefore = beforeCursor.trimEnd();
+  const trimmedAfter = afterCursor.trimStart();
+  const lastCodeChar = trimmedBefore.slice(-1);
+
   if (
-    braceIndentMatch &&
-    beforeCursor.trimEnd().endsWith('{') &&
-    afterCursor.trimStart().startsWith('}')
+    (lastCodeChar === '{' || lastCodeChar === '[' || lastCodeChar === '(') &&
+    trimmedAfter.startsWith(matchingCloserFor(lastCodeChar))
   ) {
-    const baseIndent = braceIndentMatch[1];
     const innerLine = `\n${baseIndent}${INDENT_UNIT}`;
     const closeLine = `\n${baseIndent}`;
+    const leadingSpacesAfter = afterCursor.length - trimmedAfter.length;
     view.dispatch({
-      changes: { from, to, insert: `${innerLine}${closeLine}` },
+      changes: { from, to: to + leadingSpacesAfter, insert: `${innerLine}${closeLine}` },
       selection: { anchor: from + innerLine.length },
+      scrollIntoView: true,
+    });
+    return true;
+  }
+
+  if ((lastCodeChar === '[' || lastCodeChar === '(') && trimmedAfter === '') {
+    const insert = `\n${baseIndent}${INDENT_UNIT}`;
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      scrollIntoView: true,
+    });
+    return true;
+  }
+
+  if (scan.topFrame && (scan.topFrame.ch === '[' || scan.topFrame.ch === '(')) {
+    const expectedCloser = matchingCloserFor(scan.topFrame.ch);
+    const leadingSpacesAfter = afterCursor.length - trimmedAfter.length;
+
+    if (trimmedAfter.startsWith(expectedCloser)) {
+      const insert = `\n${scan.topFrame.indent}`;
+      view.dispatch({
+        changes: { from, to: to + leadingSpacesAfter, insert },
+        selection: { anchor: from + insert.length },
+        scrollIntoView: true,
+      });
+      return true;
+    }
+
+    const nextIndent =
+      scan.topFrame.lineNumber === startLine.number
+        ? `${scan.topFrame.indent}${INDENT_UNIT}`
+        : baseIndent;
+
+    const insert = `\n${nextIndent}`;
+    view.dispatch({
+      changes: { from, to: to + leadingSpacesAfter, insert },
+      selection: { anchor: from + insert.length },
       scrollIntoView: true,
     });
     return true;
@@ -200,11 +375,35 @@ function handlePhpdocEnter(view: EditorView): boolean {
   return false;
 }
 
-export const phpdocKeymap = Prec.high(
-  keymap.of([
-    {
-      key: 'Enter',
-      run: handlePhpdocEnter,
-    },
-  ])
+const phpBracketIndentService = Prec.high(
+  indentService.of((context, pos) => {
+    const line = context.state.doc.lineAt(pos);
+    const trimmed = line.text.trimStart();
+
+    if (trimmed.startsWith(']') || trimmed.startsWith(')')) {
+      const scan = scanEnclosingDelimiter(context.state.doc, line.from);
+      if (
+        !scan.inNonCode &&
+        scan.topFrame &&
+        ((trimmed.startsWith(']') && scan.topFrame.ch === '[') ||
+          (trimmed.startsWith(')') && scan.topFrame.ch === '('))
+      ) {
+        return scan.topFrame.indent.length;
+      }
+    }
+
+    return null;
+  })
 );
+
+export const phpdocKeymap: Extension = [
+  Prec.high(
+    keymap.of([
+      {
+        key: 'Enter',
+        run: handlePhpdocEnter,
+      },
+    ])
+  ),
+  phpBracketIndentService,
+];

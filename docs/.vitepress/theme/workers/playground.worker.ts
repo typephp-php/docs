@@ -969,6 +969,136 @@ function extractNativeTypeStr($typeNode): ?string {
     return null;
 }
 
+function extractMemberVisibility(object $node): string {
+    if (method_exists($node, 'isPrivate') && $node->isPrivate()) return 'private';
+    if (method_exists($node, 'isProtected') && $node->isProtected()) return 'protected';
+    return 'public';
+}
+
+function extractPropertyVisibilities($nodeOrFlags, bool $isReadonlyClass = false): array {
+    if (is_object($nodeOrFlags)) {
+        $vis = extractMemberVisibility($nodeOrFlags);
+        $isReadonly = $isReadonlyClass || (method_exists($nodeOrFlags, 'isReadonly') && $nodeOrFlags->isReadonly());
+        $setVis = $vis;
+        if (method_exists($nodeOrFlags, 'isPrivateSet') && $nodeOrFlags->isPrivateSet()) {
+            $setVis = 'private';
+        } elseif (method_exists($nodeOrFlags, 'isProtectedSet') && $nodeOrFlags->isProtectedSet()) {
+            $setVis = 'protected';
+        } elseif (method_exists($nodeOrFlags, 'isPublicSet') && $nodeOrFlags->isPublicSet()) {
+            $setVis = 'public';
+        } elseif ($isReadonly) {
+            $setVis = $vis === 'public' ? 'protected' : $vis;
+        }
+        return ['visibility' => $vis, 'setVisibility' => $setVis, 'isReadonly' => $isReadonly];
+    }
+    $flags = (int) $nodeOrFlags;
+    $privMask = defined('\\\\PhpParser\\\\Modifiers::PRIVATE') ? \\PhpParser\\Modifiers::PRIVATE : 4;
+    $protMask = defined('\\\\PhpParser\\\\Modifiers::PROTECTED') ? \\PhpParser\\Modifiers::PROTECTED : 2;
+    $roMask = defined('\\\\PhpParser\\\\Modifiers::READONLY') ? \\PhpParser\\Modifiers::READONLY : 64;
+    $privSetMask = defined('\\\\PhpParser\\\\Modifiers::PRIVATE_SET') ? \\PhpParser\\Modifiers::PRIVATE_SET : 512;
+    $protSetMask = defined('\\\\PhpParser\\\\Modifiers::PROTECTED_SET') ? \\PhpParser\\Modifiers::PROTECTED_SET : 256;
+    $pubSetMask = defined('\\\\PhpParser\\\\Modifiers::PUBLIC_SET') ? \\PhpParser\\Modifiers::PUBLIC_SET : 128;
+
+    $vis = ($flags & $privMask) ? 'private' : (($flags & $protMask) ? 'protected' : 'public');
+    $isReadonly = $isReadonlyClass || (($flags & $roMask) !== 0);
+    $setVis = $vis;
+    if ($flags & $privSetMask) {
+        $setVis = 'private';
+    } elseif ($flags & $protSetMask) {
+        $setVis = 'protected';
+    } elseif ($flags & $pubSetMask) {
+        $setVis = 'public';
+    } elseif ($isReadonly) {
+        $setVis = $vis === 'public' ? 'protected' : $vis;
+    }
+    return ['visibility' => $vis, 'setVisibility' => $setVis, 'isReadonly' => $isReadonly];
+}
+
+function isPhpSubclassOf(string $childFqcn, string $parentFqcn, array $classMeta): bool {
+    $cLower = strtolower(ltrim($childFqcn, '\\\\'));
+    $pLower = strtolower(ltrim($parentFqcn, '\\\\'));
+    if ($cLower === '' || $pLower === '') return false;
+    if ($cLower === $pLower) return true;
+    $visited = [$cLower => true];
+    $queue = [$cLower];
+    while (!empty($queue)) {
+        $cur = array_shift($queue);
+        if (isset($classMeta[$cur])) {
+            foreach (array_merge($classMeta[$cur]['parents'] ?? [], $classMeta[$cur]['traits'] ?? []) as $p) {
+                $pl = strtolower(ltrim((string) $p, '\\\\'));
+                if ($pl === $pLower) return true;
+                if ($pl !== '' && !isset($visited[$pl])) {
+                    $visited[$pl] = true;
+                    $queue[] = $pl;
+                }
+            }
+        } else {
+            $autoload = str_starts_with($cur, 'typephp\\\\');
+            if (class_exists($cur, $autoload) || interface_exists($cur, $autoload)) {
+                try {
+                    $rc = new \\ReflectionClass($cur);
+                    $pr = $rc->getParentClass();
+                    if ($pr) {
+                        $pl = strtolower($pr->getName());
+                        if ($pl === $pLower) return true;
+                        if (!isset($visited[$pl])) {
+                            $visited[$pl] = true;
+                            $queue[] = $pl;
+                        }
+                    }
+                    foreach ($rc->getInterfaceNames() as $iface) {
+                        $il = strtolower($iface);
+                        if ($il === $pLower) return true;
+                        if (!isset($visited[$il])) {
+                            $visited[$il] = true;
+                            $queue[] = $il;
+                        }
+                    }
+                } catch (\\Throwable $e) {
+                }
+            }
+        }
+    }
+    return false;
+}
+
+function isPhpMemberAccessible(string $visibility, ?string $ownerFqcn, ?string $enclosingClass, array $classMeta): bool {
+    if ($visibility === 'public') return true;
+    if ($enclosingClass === null || $enclosingClass === '' || $ownerFqcn === null || $ownerFqcn === '') {
+        return false;
+    }
+    $encLower = strtolower(ltrim($enclosingClass, '\\\\'));
+    $ownLower = strtolower(ltrim($ownerFqcn, '\\\\'));
+    if ($encLower === $ownLower) return true;
+    if ($visibility === 'private') {
+        $encTraits = $classMeta[$encLower]['traits'] ?? [];
+        if (in_array($ownLower, $encTraits, true)) return true;
+        $ownTraits = $classMeta[$ownLower]['traits'] ?? [];
+        if (in_array($encLower, $ownTraits, true)) return true;
+        return false;
+    }
+    return isPhpSubclassOf($encLower, $ownLower, $classMeta)
+        || isPhpSubclassOf($ownLower, $encLower, $classMeta);
+}
+
+function markPropWriteTargets(\\PhpParser\\Node $node, array &$writePropIds): void {
+    if (
+        $node instanceof \\PhpParser\\Node\\Expr\\PropertyFetch ||
+        $node instanceof \\PhpParser\\Node\\Expr\\NullsafePropertyFetch ||
+        $node instanceof \\PhpParser\\Node\\Expr\\StaticPropertyFetch
+    ) {
+        $writePropIds[spl_object_id($node)] = true;
+    } elseif ($node instanceof \\PhpParser\\Node\\Expr\\ArrayDimFetch) {
+        markPropWriteTargets($node->var, $writePropIds);
+    } elseif ($node instanceof \\PhpParser\\Node\\Expr\\List_ || $node instanceof \\PhpParser\\Node\\Expr\\Array_) {
+        foreach ($node->items as $item) {
+            if ($item instanceof \\PhpParser\\Node\\Expr\\ArrayItem) {
+                markPropWriteTargets($item->value, $writePropIds);
+            }
+        }
+    }
+}
+
 function formatAstTypeNode($typeNode): ?string {
     if ($typeNode === null) return null;
     if ($typeNode instanceof \\PhpParser\\Node\\Identifier) return $typeNode->toString();
@@ -1061,6 +1191,7 @@ function serializeBuiltinClass(string $fqcn, array &$extraTargets): ?array {
                 'file' => '',
                 'line' => 0,
                 'isStatic' => $rm->isStatic(),
+                'visibility' => 'public',
                 'signature' => $sig,
                 'zeroArgs' => $rm->getNumberOfParameters() === 0,
                 'returnType' => $ret,
@@ -1076,12 +1207,21 @@ function serializeBuiltinClass(string $fqcn, array &$extraTargets): ?array {
         $staticProperties = [];
         foreach ($rc->getProperties(\\ReflectionProperty::IS_PUBLIC) as $rp) {
             $pt = formatReflectionType($rp->getType());
+            $isRo = method_exists($rp, 'isReadOnly') && $rp->isReadOnly();
+            $setVis = (method_exists($rp, 'isPrivateSet') && $rp->isPrivateSet())
+                ? 'private'
+                : ((method_exists($rp, 'isProtectedSet') && $rp->isProtectedSet())
+                    ? 'protected'
+                    : ($isRo ? 'protected' : 'public'));
             $entry = [
                 'name' => $rp->getName(),
                 'file' => '',
                 'line' => 0,
                 'isStatic' => $rp->isStatic(),
-                'signature' => ($rp->isStatic() ? 'public static ' : 'public ') . ($pt ? $pt . ' ' : '') . '$' . $rp->getName(),
+                'visibility' => 'public',
+                'setVisibility' => $setVis,
+                'isReadonly' => $isRo,
+                'signature' => ($rp->isStatic() ? 'public static ' : 'public ') . ($isRo ? 'readonly ' : '') . ($pt ? $pt . ' ' : '') . '$' . $rp->getName(),
                 'rawType' => $pt,
                 'docType' => null,
             ];
@@ -1098,6 +1238,7 @@ function serializeBuiltinClass(string $fqcn, array &$extraTargets): ?array {
                 'file' => '',
                 'line' => 0,
                 'kind' => $isCase ? 'case' : 'constant',
+                'visibility' => 'public',
                 'signature' => ($isCase ? 'case ' : 'public const ') . $rcConst->getName(),
             ];
             if ($isCase) $cases[] = $entry;
@@ -1519,6 +1660,7 @@ function indexAstIntoWorkspace(
                     'isInterface' => $st instanceof \\PhpParser\\Node\\Stmt\\Interface_,
                     'isEnum' => $st instanceof \\PhpParser\\Node\\Stmt\\Enum_,
                     'isBackedEnum' => $st instanceof \\PhpParser\\Node\\Stmt\\Enum_ && $st->scalarType !== null,
+                    'isReadonlyClass' => $st instanceof \\PhpParser\\Node\\Stmt\\Class_ && method_exists($st, 'isReadonly') && $st->isReadonly(),
                     'allowDynamicProps' => false,
                     'hasCall' => false,
                     'hasCallStatic' => false,
@@ -1535,6 +1677,11 @@ function indexAstIntoWorkspace(
                     'methodByRef' => [],
                     'properties' => [],
                     'staticProperties' => [],
+                    'methodVis' => [],
+                    'staticMethodVis' => [],
+                    'propVis' => [],
+                    'staticPropVis' => [],
+                    'constVis' => [],
                     'methodDetails' => [],
                     'staticMethodDetails' => [],
                     'propertyDetails' => [],
@@ -1550,6 +1697,7 @@ function indexAstIntoWorkspace(
                 $classMeta[$lowerFqcn]['kind'] = $kind;
                 $classMeta[$lowerFqcn]['signature'] = $clsSignature;
                 $classMeta[$lowerFqcn]['heritageSummary'] = $heritageSummary;
+                $classMeta[$lowerFqcn]['isReadonlyClass'] = $st instanceof \\PhpParser\\Node\\Stmt\\Class_ && method_exists($st, 'isReadonly') && $st->isReadonly();
             }
 
             $meta = &$classMeta[$lowerFqcn];
@@ -1616,11 +1764,22 @@ function indexAstIntoWorkspace(
                             $pType = resolveDocTypeString((string) $t->value->type, $nsCtx, $classTemplates);
                             $meta['properties'][$pName] = $pType ?: null;
                             $rawPType = (string) $t->value->type;
+                            $isReadOnlyTag = $t->name === '@property-read' || $t->name === '@phpstan-property-read' || $t->name === '@psalm-property-read';
+                            $docSetVis = $isReadOnlyTag ? 'private' : 'public';
+                            $meta['propVis'][$pName] = [
+                                'visibility' => 'public',
+                                'setVisibility' => $docSetVis,
+                                'isReadonly' => $isReadOnlyTag,
+                                'owner' => $fqcn,
+                            ];
                             $meta['propertyDetails'][$pName] = [
                                 'name' => $pName,
                                 'file' => $fileName,
                                 'line' => $st->getStartLine(),
                                 'isStatic' => false,
+                                'visibility' => 'public',
+                                'setVisibility' => $docSetVis,
+                                'isReadonly' => $isReadOnlyTag,
                                 'signature' => $t->name . ' ' . $rawPType . ' $' . $pName,
                                 'rawType' => $pType ?: $rawPType,
                                 'docType' => $pType ?: $rawPType,
@@ -1631,8 +1790,10 @@ function indexAstIntoWorkspace(
                             $mRet = $t->value->returnType ? resolveDocTypeString((string) $t->value->returnType, $nsCtx, $classTemplates) : null;
                             if ($t->value->isStatic) {
                                 $meta['staticMethods'][$mLower] = $mRet;
+                                $meta['staticMethodVis'][$mLower] = ['visibility' => 'public', 'owner' => $fqcn];
                             } else {
                                 $meta['methods'][$mLower] = $mRet;
+                                $meta['methodVis'][$mLower] = ['visibility' => 'public', 'owner' => $fqcn];
                             }
                             $mParams = [];
                             $sigParams = [];
@@ -1647,6 +1808,7 @@ function indexAstIntoWorkspace(
                                 'file' => $fileName,
                                 'line' => $st->getStartLine(),
                                 'isStatic' => $t->value->isStatic,
+                                'visibility' => 'public',
                                 'signature' => '@method ' . ($t->value->isStatic ? 'static ' : '') . ($t->value->returnType ? (string) $t->value->returnType . ' ' : '') . $mName . '(' . implode(', ', $sigParams) . ')',
                                 'zeroArgs' => count($mParams) === 0,
                                 'returnType' => $mRet,
@@ -1680,23 +1842,28 @@ function indexAstIntoWorkspace(
                     }
                 } elseif ($member instanceof \\PhpParser\\Node\\Stmt\\ClassConst) {
                     $cType = formatAstTypeNode($member->type);
+                    $cVis = extractMemberVisibility($member);
                     foreach ($member->consts as $constItem) {
                         $cName = $constItem->name->toString();
+                        $meta['constVis'][$cName] = ['visibility' => $cVis, 'owner' => $fqcn];
                         $meta['constDetails'][$cName] = [
                             'name' => $cName,
                             'file' => $fileName,
                             'line' => $member->getStartLine(),
                             'kind' => 'constant',
-                            'signature' => 'const ' . ($cType !== null ? $cType . ' ' : '') . $cName,
+                            'visibility' => $cVis,
+                            'signature' => $cVis . ' const ' . ($cType !== null ? $cType . ' ' : '') . $cName,
                         ];
                     }
                 } elseif (class_exists(\\PhpParser\\Node\\Stmt\\EnumCase::class) && $member instanceof \\PhpParser\\Node\\Stmt\\EnumCase) {
                     $ecName = $member->name->toString();
+                    $meta['constVis'][$ecName] = ['visibility' => 'public', 'owner' => $fqcn];
                     $meta['caseDetails'][$ecName] = [
                         'name' => $ecName,
                         'file' => $fileName,
                         'line' => $member->getStartLine(),
                         'kind' => 'case',
+                        'visibility' => 'public',
                         'signature' => 'case ' . $ecName,
                     ];
                 } elseif ($member instanceof \\PhpParser\\Node\\Stmt\\Property) {
@@ -1720,10 +1887,14 @@ function indexAstIntoWorkspace(
                         } catch (\\Throwable $e) {
                         }
                     }
-                    $vis = $member->isPrivate() ? 'private' : ($member->isProtected() ? 'protected' : 'public');
+                    $pVisInfo = extractPropertyVisibilities($member, (bool) ($meta['isReadonlyClass'] ?? false));
+                    $vis = $pVisInfo['visibility'];
+                    $setVis = $pVisInfo['setVisibility'];
+                    $isRo = $pVisInfo['isReadonly'];
                     $mods = [$vis];
+                    if ($setVis !== $vis && !$isRo) $mods[] = $setVis . '(set)';
                     if ($member->isStatic()) $mods[] = 'static';
-                    if (method_exists($member, 'isReadonly') && $member->isReadonly()) $mods[] = 'readonly';
+                    if ($isRo) $mods[] = 'readonly';
                     if ($natPropStr !== null) $mods[] = $natPropStr;
                     foreach ($member->props as $propItem) {
                         $pName = $propItem->name->toString();
@@ -1732,16 +1903,27 @@ function indexAstIntoWorkspace(
                             'file' => $fileName,
                             'line' => $member->getStartLine(),
                             'isStatic' => $member->isStatic(),
+                            'visibility' => $vis,
+                            'setVisibility' => $setVis,
+                            'isReadonly' => $isRo,
                             'signature' => implode(' ', $mods) . ' $' . $pName,
                             'rawType' => $propType,
                             'docType' => $docPropStr,
                         ];
+                        $visMeta = [
+                            'visibility' => $vis,
+                            'setVisibility' => $setVis,
+                            'isReadonly' => $isRo,
+                            'owner' => $fqcn,
+                        ];
                         if ($member->isStatic()) {
                             $meta['staticProperties'][$pName] = $propType;
                             $meta['staticPropertyDetails'][$pName] = $pEntry;
+                            $meta['staticPropVis'][$pName] = $visMeta;
                         } else {
                             $meta['properties'][$pName] = $propType;
                             $meta['propertyDetails'][$pName] = $pEntry;
+                            $meta['propVis'][$pName] = $visMeta;
                         }
                     }
                 } elseif ($member instanceof \\PhpParser\\Node\\Stmt\\ClassMethod) {
@@ -1826,12 +2008,22 @@ function indexAstIntoWorkspace(
                             $methodParamList[$pi] = ['name' => $pName, 'type' => $pType];
                             $sigParams[] = ($natParamStr !== null ? $natParamStr . ' ' : '') . ($mp->byRef ? '&' : '') . ($mp->variadic ? '...' : '') . '$' . $pName;
                             if ($mLower === '__construct' && $mp->flags !== 0) {
+                                $pVisInfo = extractPropertyVisibilities($mp->flags, (bool) ($meta['isReadonlyClass'] ?? false));
                                 $meta['properties'][$pName] = $pType;
+                                $meta['propVis'][$pName] = [
+                                    'visibility' => $pVisInfo['visibility'],
+                                    'setVisibility' => $pVisInfo['setVisibility'],
+                                    'isReadonly' => $pVisInfo['isReadonly'],
+                                    'owner' => $fqcn,
+                                ];
                                 $meta['propertyDetails'][$pName] = [
                                     'name' => $pName,
                                     'file' => $fileName,
                                     'line' => $mp->getStartLine(),
                                     'isStatic' => false,
+                                    'visibility' => $pVisInfo['visibility'],
+                                    'setVisibility' => $pVisInfo['setVisibility'],
+                                    'isReadonly' => $pVisInfo['isReadonly'],
                                     'signature' => trim(($natParamStr !== null ? $natParamStr . ' ' : '') . '$' . $pName),
                                     'rawType' => $pType,
                                     'docType' => $docPropType,
@@ -1845,7 +2037,7 @@ function indexAstIntoWorkspace(
                         $meta['methodTemplates'][$mLower] = $mTmplKeys;
                     }
 
-                    $vis = $member->isPrivate() ? 'private' : ($member->isProtected() ? 'protected' : 'public');
+                    $vis = extractMemberVisibility($member);
                     $mMods = [$vis];
                     if ($member->isStatic()) $mMods[] = 'static';
                     if ($member->isAbstract()) $mMods[] = 'abstract';
@@ -1858,6 +2050,7 @@ function indexAstIntoWorkspace(
                         'file' => $fileName,
                         'line' => $member->getStartLine(),
                         'isStatic' => $member->isStatic(),
+                        'visibility' => $vis,
                         'signature' => $mSig,
                         'zeroArgs' => count($member->params) === 0,
                         'returnType' => $retType,
@@ -1867,8 +2060,10 @@ function indexAstIntoWorkspace(
                     ];
                     if ($member->isStatic()) {
                         $meta['staticMethodDetails'][$mName] = $mDetailEntry;
+                        $meta['staticMethodVis'][$mLower] = ['visibility' => $vis, 'owner' => $fqcn];
                     } else {
                         $meta['methodDetails'][$mName] = $mDetailEntry;
+                        $meta['methodVis'][$mLower] = ['visibility' => $vis, 'owner' => $fqcn];
                     }
                 }
             }
@@ -1895,6 +2090,8 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
         'skipInstanceMethods' => false,
         'skipStaticMethods' => false,
         'skipProperties' => false,
+        'hasGet' => false,
+        'hasSet' => false,
         'methods' => [],
         'staticMethods' => [],
         'methodParams' => [],
@@ -1902,6 +2099,11 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
         'properties' => [],
         'staticProperties' => [],
         'templateParams' => [],
+        'methodVis' => [],
+        'staticMethodVis' => [],
+        'propVis' => [],
+        'staticPropVis' => [],
+        'constVis' => [],
     ];
 
     if ($lower === '' || $lower === 'stdclass' || $lower === 'traversable' || $lower === 'object' || $lower === 'mixed') {
@@ -1933,11 +2135,19 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
             }
             if ($m['hasCall']) $result['skipInstanceMethods'] = true;
             if ($m['hasCallStatic']) $result['skipStaticMethods'] = true;
+            if ($m['hasGet']) $result['hasGet'] = true;
+            if ($m['hasSet']) $result['hasSet'] = true;
             if ($m['hasGet'] || $m['hasSet'] || $m['allowDynamicProps']) $result['skipProperties'] = true;
             if ($m['isEnum']) {
                 $result['properties']['name'] = 'string';
+                if (!array_key_exists('name', $result['propVis'])) {
+                    $result['propVis']['name'] = ['visibility' => 'public', 'setVisibility' => 'private', 'isReadonly' => true, 'owner' => $m['fqcn']];
+                }
                 if ($m['isBackedEnum']) {
                     $result['properties']['value'] = 'string';
+                    if (!array_key_exists('value', $result['propVis'])) {
+                        $result['propVis']['value'] = ['visibility' => 'public', 'setVisibility' => 'private', 'isReadonly' => true, 'owner' => $m['fqcn']];
+                    }
                 }
             }
             foreach ($m['methods'] as $k => $v) {
@@ -1958,6 +2168,21 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
             foreach ($m['staticProperties'] as $k => $v) {
                 if (!array_key_exists($k, $result['staticProperties'])) $result['staticProperties'][$k] = $v;
             }
+            foreach ($m['methodVis'] ?? [] as $k => $v) {
+                if (!array_key_exists($k, $result['methodVis'])) $result['methodVis'][$k] = $v;
+            }
+            foreach ($m['staticMethodVis'] ?? [] as $k => $v) {
+                if (!array_key_exists($k, $result['staticMethodVis'])) $result['staticMethodVis'][$k] = $v;
+            }
+            foreach ($m['propVis'] ?? [] as $k => $v) {
+                if (!array_key_exists($k, $result['propVis'])) $result['propVis'][$k] = $v;
+            }
+            foreach ($m['staticPropVis'] ?? [] as $k => $v) {
+                if (!array_key_exists($k, $result['staticPropVis'])) $result['staticPropVis'][$k] = $v;
+            }
+            foreach ($m['constVis'] ?? [] as $k => $v) {
+                if (!array_key_exists($k, $result['constVis'])) $result['constVis'][$k] = $v;
+            }
             foreach (array_merge($m['parents'], $m['traits']) as $parent) {
                 if (!isset($visited[$parent])) $queue[] = $parent;
             }
@@ -1969,6 +2194,8 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
                     $rc = new \\ReflectionClass($cur);
                     if ($rc->hasMethod('__call')) $result['skipInstanceMethods'] = true;
                     if ($rc->hasMethod('__callStatic')) $result['skipStaticMethods'] = true;
+                    if ($rc->hasMethod('__get')) $result['hasGet'] = true;
+                    if ($rc->hasMethod('__set')) $result['hasSet'] = true;
                     if ($rc->hasMethod('__get') || $rc->hasMethod('__set') || !empty($rc->getAttributes(\\AllowDynamicProperties::class))) {
                         $result['skipProperties'] = true;
                     }
@@ -1987,10 +2214,14 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
                             }
                             if (count($clsTypes) === 1) $rt = $clsTypes[0];
                         }
+                        $rVis = $rm->isPrivate() ? 'private' : ($rm->isProtected() ? 'protected' : 'public');
+                        $rOwner = $rm->getDeclaringClass()->getName();
                         if ($rm->isStatic()) {
                             if (!array_key_exists($ml, $result['staticMethods'])) $result['staticMethods'][$ml] = $rt;
+                            if (!array_key_exists($ml, $result['staticMethodVis'])) $result['staticMethodVis'][$ml] = ['visibility' => $rVis, 'owner' => $rOwner];
                         } else {
                             if (!array_key_exists($ml, $result['methods'])) $result['methods'][$ml] = $rt;
+                            if (!array_key_exists($ml, $result['methodVis'])) $result['methodVis'][$ml] = ['visibility' => $rVis, 'owner' => $rOwner];
                         }
                     }
                     foreach ($rc->getProperties() as $rp) {
@@ -2000,10 +2231,29 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
                         if ($pType instanceof \\ReflectionNamedType && !$pType->isBuiltin()) {
                             $pt = $pType->getName();
                         }
+                        $pVis = $rp->isPrivate() ? 'private' : ($rp->isProtected() ? 'protected' : 'public');
+                        $isRo = method_exists($rp, 'isReadOnly') && $rp->isReadOnly();
+                        $pSetVis = (method_exists($rp, 'isPrivateSet') && $rp->isPrivateSet())
+                            ? 'private'
+                            : ((method_exists($rp, 'isProtectedSet') && $rp->isProtectedSet())
+                                ? 'protected'
+                                : ($isRo ? ($pVis === 'public' ? 'protected' : $pVis) : $pVis));
+                        $pOwner = $rp->getDeclaringClass()->getName();
+                        $pVisEntry = ['visibility' => $pVis, 'setVisibility' => $pSetVis, 'isReadonly' => $isRo, 'owner' => $pOwner];
                         if ($rp->isStatic()) {
                             if (!array_key_exists($pn, $result['staticProperties'])) $result['staticProperties'][$pn] = $pt;
+                            if (!array_key_exists($pn, $result['staticPropVis'])) $result['staticPropVis'][$pn] = $pVisEntry;
                         } else {
                             if (!array_key_exists($pn, $result['properties'])) $result['properties'][$pn] = $pt;
+                            if (!array_key_exists($pn, $result['propVis'])) $result['propVis'][$pn] = $pVisEntry;
+                        }
+                    }
+                    foreach ($rc->getReflectionConstants() as $rcConst) {
+                        $cn = $rcConst->getName();
+                        $cVis = $rcConst->isPrivate() ? 'private' : ($rcConst->isProtected() ? 'protected' : 'public');
+                        $cOwner = $rcConst->getDeclaringClass()->getName();
+                        if (!array_key_exists($cn, $result['constVis'])) {
+                            $result['constVis'][$cn] = ['visibility' => $cVis, 'owner' => $cOwner];
                         }
                     }
                 } catch (\\Throwable $e) {
@@ -2498,6 +2748,7 @@ if ($ast !== null) {
                 public array $nsStack = [''];
                 public array $referencedBuiltins = [];
                 public array $activeFileScopes = [];
+                public array $writePropIds = [];
 
                 public function __construct(
                     array &$wc,
@@ -2547,6 +2798,7 @@ if ($ast !== null) {
                         if ($arg instanceof \\PhpParser\\Node\\Arg && isset($byRefMap[$idx])) {
                             $names = [];
                             collectAssignLhsVars($arg->value, $this->writeVarIds, $names);
+                            markPropWriteTargets($arg->value, $this->writePropIds);
                             foreach ($names as $n) {
                                 $this->defineVar($n);
                             }
@@ -2727,9 +2979,25 @@ if ($ast !== null) {
                         $this->scopeDisabledStack[] = false;
                     }
 
+                    if ($node instanceof \\PhpParser\\Node\\Expr\\AssignOp) {
+                        markPropWriteTargets($node->var, $this->writePropIds);
+                    } elseif (
+                        $node instanceof \\PhpParser\\Node\\Expr\\PreInc ||
+                        $node instanceof \\PhpParser\\Node\\Expr\\PostInc ||
+                        $node instanceof \\PhpParser\\Node\\Expr\\PreDec ||
+                        $node instanceof \\PhpParser\\Node\\Expr\\PostDec
+                    ) {
+                        markPropWriteTargets($node->var, $this->writePropIds);
+                    } elseif ($node instanceof \\PhpParser\\Node\\Stmt\\Unset_) {
+                        foreach ($node->vars as $uVar) {
+                            markPropWriteTargets($uVar, $this->writePropIds);
+                        }
+                    }
+
                     if ($node instanceof \\PhpParser\\Node\\Expr\\Assign || $node instanceof \\PhpParser\\Node\\Expr\\AssignRef) {
                         $names = [];
                         collectAssignLhsVars($node->var, $this->writeVarIds, $names);
+                        markPropWriteTargets($node->var, $this->writePropIds);
                         $this->pendingAssignNames[spl_object_id($node)] = $names;
                     } elseif ($node instanceof \\PhpParser\\Node\\Stmt\\Foreach_) {
                         $names = [];
@@ -2800,6 +3068,27 @@ if ($ast !== null) {
                         $this->checkClassRef($node->class);
                     } elseif ($node instanceof \\PhpParser\\Node\\Expr\\ClassConstFetch && $node->class instanceof \\PhpParser\\Node\\Name) {
                         $this->checkClassRef($node->class);
+                        if ($node->name instanceof \\PhpParser\\Node\\Identifier && $node->name->toLowerString() !== 'class') {
+                            $rawCls = strtolower($node->class->toString());
+                            if ($rawCls === 'self' || $rawCls === 'static') {
+                                $clsFqcn = $this->currentClass();
+                            } elseif ($rawCls === 'parent') {
+                                $cur = $this->currentClass();
+                                $curMeta = $cur ? ($this->classMeta[strtolower($cur)] ?? null) : null;
+                                $clsFqcn = $curMeta['parents'][0] ?? null;
+                            } else {
+                                $r = $node->class->getAttribute('resolvedName');
+                                $clsFqcn = $r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $node->class->toString();
+                            }
+                            if ($clsFqcn !== null && classLikeExists($clsFqcn, $this->workspaceClasses)) {
+                                $cap = collectClassCapabilities($clsFqcn, $this->classMeta);
+                                $cName = $node->name->toString();
+                                $visEntry = $cap['constVis'][$cName] ?? null;
+                                if ($visEntry !== null && !isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
+                                    ($this->emitNodeDiag)($node->name, 'error', "Cannot access {$visEntry['visibility']} constant {$clsFqcn}::{$cName}");
+                                }
+                            }
+                        }
                     } elseif ($node instanceof \\PhpParser\\Node\\Expr\\Instanceof_ && $node->class instanceof \\PhpParser\\Node\\Name) {
                         $this->checkClassRef($node->class);
                     } elseif ($node instanceof \\PhpParser\\Node\\Stmt\\TraitUse) {
@@ -2903,6 +3192,12 @@ if ($ast !== null) {
                                         || (($isParent || $rawCls === 'self' || $rawCls === 'static') && array_key_exists($mLower, $cap['methods']));
                                     if (!$found) {
                                         ($this->emitNodeDiag)($node->name, 'error', "Undefined static method {$clsFqcn}::{$mName}()");
+                                    } else {
+                                        $visEntry = $cap['staticMethodVis'][$mLower]
+                                            ?? (($isParent || $rawCls === 'self' || $rawCls === 'static') ? ($cap['methodVis'][$mLower] ?? null) : null);
+                                        if ($visEntry !== null && !isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
+                                            ($this->emitNodeDiag)($node->name, 'error', "Call to {$visEntry['visibility']} method {$clsFqcn}::{$mName}()");
+                                        }
                                     }
                                 }
                             }
@@ -2911,16 +3206,38 @@ if ($ast !== null) {
                         $this->checkClassRef($node->class);
                         if ($node->name instanceof \\PhpParser\\Node\\VarLikeIdentifier) {
                             $rawCls = strtolower($node->class->toString());
-                            $clsFqcn = ($rawCls === 'self' || $rawCls === 'static')
-                                ? $this->currentClass()
-                                : (($node->class->getAttribute('resolvedName') instanceof \\PhpParser\\Node\\Name)
-                                    ? $node->class->getAttribute('resolvedName')->toString()
-                                    : $node->class->toString());
+                            if ($rawCls === 'self' || $rawCls === 'static') {
+                                $clsFqcn = $this->currentClass();
+                            } elseif ($rawCls === 'parent') {
+                                $cur = $this->currentClass();
+                                $curMeta = $cur ? ($this->classMeta[strtolower($cur)] ?? null) : null;
+                                $clsFqcn = $curMeta['parents'][0] ?? null;
+                            } else {
+                                $r = $node->class->getAttribute('resolvedName');
+                                $clsFqcn = $r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $node->class->toString();
+                            }
                             if ($clsFqcn !== null && classLikeExists($clsFqcn, $this->workspaceClasses)) {
                                 $cap = collectClassCapabilities($clsFqcn, $this->classMeta);
                                 $pName = $node->name->toString();
-                                if ($cap['known'] && !$cap['skipProperties'] && !array_key_exists($pName, $cap['staticProperties'])) {
+                                $isWrite = isset($this->writePropIds[spl_object_id($node)]);
+                                $existsInClass = array_key_exists($pName, $cap['staticProperties']);
+                                if ($cap['known'] && !$cap['skipProperties'] && !$existsInClass) {
                                     ($this->emitNodeDiag)($node->name, 'error', 'Undefined static property ' . $clsFqcn . '::$' . $pName);
+                                } elseif ($existsInClass) {
+                                    $visEntry = $cap['staticPropVis'][$pName] ?? null;
+                                    if ($visEntry !== null) {
+                                        if (!isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
+                                            ($this->emitNodeDiag)($node->name, 'error', 'Cannot access ' . $visEntry['visibility'] . ' property ' . $clsFqcn . '::$' . $pName);
+                                        } elseif ($isWrite) {
+                                            $setVis = $visEntry['setVisibility'] ?? $visEntry['visibility'];
+                                            if (!isPhpMemberAccessible($setVis, $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
+                                                $msg = !empty($visEntry['isReadonly'])
+                                                    ? 'Cannot modify readonly property ' . $clsFqcn . '::$' . $pName
+                                                    : 'Cannot modify ' . $setVis . '(set) property ' . $clsFqcn . '::$' . $pName;
+                                                ($this->emitNodeDiag)($node->name, 'error', $msg);
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2936,8 +3253,14 @@ if ($ast !== null) {
                                 $cap = collectClassCapabilities($baseCls, $this->classMeta);
                                 $mName = $node->name->toString();
                                 $mLower = strtolower($mName);
-                                if ($cap['known'] && !$cap['skipInstanceMethods'] && !array_key_exists($mLower, $cap['methods']) && !array_key_exists($mLower, $cap['staticMethods'])) {
+                                $existsInClass = array_key_exists($mLower, $cap['methods']) || array_key_exists($mLower, $cap['staticMethods']);
+                                if ($cap['known'] && !$cap['skipInstanceMethods'] && !$existsInClass) {
                                     ($this->emitNodeDiag)($node->name, 'error', "Undefined method {$baseCls}::{$mName}()");
+                                } elseif ($existsInClass && !$cap['skipInstanceMethods']) {
+                                    $visEntry = $cap['methodVis'][$mLower] ?? $cap['staticMethodVis'][$mLower] ?? null;
+                                    if ($visEntry !== null && !isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
+                                        ($this->emitNodeDiag)($node->name, 'error', "Call to {$visEntry['visibility']} method {$baseCls}::{$mName}()");
+                                    }
                                 }
                             }
                         }
@@ -2952,8 +3275,26 @@ if ($ast !== null) {
                             if (classLikeExists($baseCls, $this->workspaceClasses)) {
                                 $cap = collectClassCapabilities($baseCls, $this->classMeta);
                                 $pName = $node->name->toString();
-                                if ($cap['known'] && !$cap['skipProperties'] && !array_key_exists($pName, $cap['properties'])) {
+                                $isWrite = isset($this->writePropIds[spl_object_id($node)]);
+                                $existsInClass = array_key_exists($pName, $cap['properties']);
+                                if ($cap['known'] && !$cap['skipProperties'] && !$existsInClass) {
                                     ($this->emitNodeDiag)($node->name, 'error', 'Undefined property ' . $baseCls . '::$' . $pName);
+                                } elseif ($existsInClass) {
+                                    $visEntry = $cap['propVis'][$pName] ?? null;
+                                    if ($visEntry !== null) {
+                                        $canRead = isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta);
+                                        if (!$canRead && !$cap['hasGet'] && !($isWrite && $cap['hasSet'])) {
+                                            ($this->emitNodeDiag)($node->name, 'error', 'Cannot access ' . $visEntry['visibility'] . ' property ' . $baseCls . '::$' . $pName);
+                                        } elseif ($isWrite && !$cap['hasSet']) {
+                                            $setVis = $visEntry['setVisibility'] ?? $visEntry['visibility'];
+                                            if (!isPhpMemberAccessible($setVis, $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
+                                                $msg = !empty($visEntry['isReadonly'])
+                                                    ? 'Cannot modify readonly property ' . $baseCls . '::$' . $pName
+                                                    : 'Cannot modify ' . $setVis . '(set) property ' . $baseCls . '::$' . $pName;
+                                                ($this->emitNodeDiag)($node->name, 'error', $msg);
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3398,6 +3739,7 @@ foreach ($classMeta as $m) {
         'file' => $m['file'],
         'line' => $m['line'] ?? 1,
         'kind' => $m['kind'] ?? 'class',
+        'isReadonly' => !empty($m['isReadonlyClass']),
         'signature' => $m['signature'] ?? ('class ' . $m['fqcn']),
         'heritageSummary' => $m['heritageSummary'] ?? null,
         'templateParams' => $m['templateParams'] ?? [],

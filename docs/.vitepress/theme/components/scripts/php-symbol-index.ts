@@ -30,6 +30,8 @@ import {
   type ParsedDocblockTag,
 } from './php-type-algebra';
 
+export type Visibility = 'public' | 'protected' | 'private';
+
 export interface MemberParam {
   name: string;
   type: string | null;
@@ -41,6 +43,7 @@ export interface IndexedMethod {
   line: number;
   ownerFqcn: string;
   isStatic: boolean;
+  visibility?: Visibility;
   signature: string;
   detail: string;
   zeroArgs: boolean;
@@ -56,6 +59,9 @@ export interface IndexedProperty {
   line: number;
   ownerFqcn: string;
   isStatic: boolean;
+  visibility?: Visibility;
+  setVisibility?: Visibility;
+  isReadonly?: boolean;
   signature: string;
   detail: string;
   rawType?: string;
@@ -68,6 +74,7 @@ export interface IndexedClassConst {
   line: number;
   ownerFqcn: string;
   kind: 'constant' | 'case';
+  visibility?: Visibility;
   signature: string;
 }
 
@@ -81,6 +88,7 @@ export interface IndexedClass {
   endLine: number;
   enterBraceDepth: number;
   kind: 'class' | 'interface' | 'trait' | 'enum';
+  isReadonly?: boolean;
   signature: string;
   heritageSummary?: string;
   templateParams: string[];
@@ -192,6 +200,7 @@ export interface WasmSerializedMethod {
   file: string;
   line: number;
   isStatic: boolean;
+  visibility?: Visibility;
   signature: string;
   zeroArgs: boolean;
   returnType?: string | null;
@@ -205,6 +214,9 @@ export interface WasmSerializedProperty {
   file: string;
   line: number;
   isStatic: boolean;
+  visibility?: Visibility;
+  setVisibility?: Visibility;
+  isReadonly?: boolean;
   signature: string;
   rawType?: string | null;
   docType?: string | null;
@@ -215,6 +227,7 @@ export interface WasmSerializedConst {
   file: string;
   line: number;
   kind: 'constant' | 'case';
+  visibility?: Visibility;
   signature: string;
 }
 
@@ -225,6 +238,7 @@ export interface WasmSerializedClass {
   file: string;
   line: number;
   kind: 'class' | 'interface' | 'trait' | 'enum';
+  isReadonly?: boolean;
   signature: string;
   heritageSummary?: string | null;
   templateParams: string[];
@@ -476,6 +490,53 @@ function cloneIndexedClass(cls: IndexedClass): IndexedClass {
   };
 }
 
+function parseMemberVisibility(modifiersText: string): Visibility {
+  const cleaned = modifiersText.replace(/\b(?:public|protected|private)\s*\(\s*set\s*\)/g, ' ');
+  if (/\bprivate\b/.test(cleaned)) return 'private';
+  if (/\bprotected\b/.test(cleaned)) return 'protected';
+  return 'public';
+}
+
+function parsePropertyVisibilities(
+  modifiersText: string,
+  isReadonlyClass: boolean
+): { visibility: Visibility; setVisibility: Visibility; isReadonly: boolean } {
+  let explicitSet: Visibility | null = null;
+  if (/\bprivate\s*\(\s*set\s*\)/.test(modifiersText)) explicitSet = 'private';
+  else if (/\bprotected\s*\(\s*set\s*\)/.test(modifiersText)) explicitSet = 'protected';
+  else if (/\bpublic\s*\(\s*set\s*\)/.test(modifiersText)) explicitSet = 'public';
+
+  const visibility = parseMemberVisibility(modifiersText);
+  const cleaned = modifiersText.replace(/\b(?:public|protected|private)\s*\(\s*set\s*\)/g, ' ');
+  const isReadonly = isReadonlyClass || /\breadonly\b/.test(cleaned);
+  const setVisibility: Visibility =
+    explicitSet ?? (isReadonly && visibility === 'public' ? 'protected' : visibility);
+
+  return { visibility, setVisibility, isReadonly };
+}
+
+function formatPropertyDetail(
+  rawType: string | undefined,
+  ownerName: string,
+  visibility: Visibility,
+  setVisibility: Visibility,
+  isReadonly?: boolean
+): string {
+  const shortType = rawType ? rawType.split('\\').pop() || rawType : '';
+  const asymTag =
+    setVisibility !== visibility
+      ? `${setVisibility}(set)`
+      : isReadonly
+        ? 'readonly'
+        : visibility !== 'public'
+          ? visibility
+          : '';
+
+  if (shortType && asymTag) return `${shortType} · ${asymTag}`;
+  if (shortType) return `${shortType} · ${ownerName}`;
+  return asymTag ? `${asymTag} · ${ownerName}` : ownerName;
+}
+
 function hydrateWasmClass(raw: WasmSerializedClass): IndexedClass {
   const methods = new Map<string, IndexedMethod>();
   for (const m of raw.methods || []) {
@@ -485,6 +546,7 @@ function hydrateWasmClass(raw: WasmSerializedClass): IndexedClass {
       line: m.line,
       ownerFqcn: raw.fqcn,
       isStatic: false,
+      visibility: m.visibility || 'public',
       signature: m.signature,
       detail: formatMethodCompletionDetail(raw.name, false, m.params, m.returnType || undefined),
       zeroArgs: m.zeroArgs,
@@ -503,6 +565,7 @@ function hydrateWasmClass(raw: WasmSerializedClass): IndexedClass {
       line: sm.line,
       ownerFqcn: raw.fqcn,
       isStatic: true,
+      visibility: sm.visibility || 'public',
       signature: sm.signature,
       detail: formatMethodCompletionDetail(raw.name, true, sm.params, sm.returnType || undefined),
       zeroArgs: sm.zeroArgs,
@@ -517,15 +580,19 @@ function hydrateWasmClass(raw: WasmSerializedClass): IndexedClass {
   const properties = new Map<string, IndexedProperty>();
   for (const p of raw.properties || []) {
     const rt = p.rawType || undefined;
-    const shortType = rt ? rt.split('\\').pop() || rt : '';
+    const vis = p.visibility || 'public';
+    const setVis = p.setVisibility || vis;
     properties.set(p.name, {
       name: p.name,
       file: p.file,
       line: p.line,
       ownerFqcn: raw.fqcn,
       isStatic: false,
+      visibility: vis,
+      setVisibility: setVis,
+      isReadonly: p.isReadonly,
       signature: p.signature,
-      detail: shortType ? `${shortType} · ${raw.name}` : raw.name,
+      detail: formatPropertyDetail(rt, raw.name, vis, setVis, p.isReadonly),
       rawType: rt,
       docType: p.docType || undefined,
     });
@@ -534,15 +601,19 @@ function hydrateWasmClass(raw: WasmSerializedClass): IndexedClass {
   const staticProperties = new Map<string, IndexedProperty>();
   for (const sp of raw.staticProperties || []) {
     const rt = sp.rawType || undefined;
-    const shortType = rt ? rt.split('\\').pop() || rt : '';
+    const vis = sp.visibility || 'public';
+    const setVis = sp.setVisibility || vis;
     staticProperties.set(sp.name, {
       name: sp.name,
       file: sp.file,
       line: sp.line,
       ownerFqcn: raw.fqcn,
       isStatic: true,
+      visibility: vis,
+      setVisibility: setVis,
+      isReadonly: sp.isReadonly,
       signature: sp.signature,
-      detail: shortType ? `${shortType} · ${raw.name}` : raw.name,
+      detail: formatPropertyDetail(rt, raw.name, vis, setVis, sp.isReadonly),
       rawType: rt,
       docType: sp.docType || undefined,
     });
@@ -556,6 +627,7 @@ function hydrateWasmClass(raw: WasmSerializedClass): IndexedClass {
       line: c.line,
       ownerFqcn: raw.fqcn,
       kind: 'constant',
+      visibility: c.visibility || 'public',
       signature: c.signature,
     });
   }
@@ -568,6 +640,7 @@ function hydrateWasmClass(raw: WasmSerializedClass): IndexedClass {
       line: ec.line,
       ownerFqcn: raw.fqcn,
       kind: 'case',
+      visibility: 'public',
       signature: ec.signature,
     });
   }
@@ -582,6 +655,7 @@ function hydrateWasmClass(raw: WasmSerializedClass): IndexedClass {
     endLine: raw.line,
     enterBraceDepth: 0,
     kind: raw.kind,
+    isReadonly: raw.isReadonly,
     signature: raw.signature,
     heritageSummary: raw.heritageSummary || undefined,
     templateParams: raw.templateParams || [],
@@ -696,6 +770,7 @@ interface PendingFnSignature {
   fnName: string;
   isClosure: boolean;
   isStatic: boolean;
+  visibility: Visibility;
   hostClass: IndexedClass | null;
   startLine: number;
   parenDepth: number;
@@ -759,7 +834,9 @@ function parseParameterFragment(
 
   const paramName = varMatch[1];
   const beforeVar = cleaned.slice(0, varMatch.index).trim();
-  const hasVisibility = /\b(?:public|protected|private)\b/.test(beforeVar);
+  const hasVisibility =
+    /\b(?:public|protected|private)(?:\s*\(\s*set\s*\))?\b/.test(beforeVar) ||
+    /\breadonly\b/.test(beforeVar);
 
   const typePart = beforeVar
     .replace(/\b(?:public|protected|private|readonly|static)\b/g, ' ')
@@ -784,12 +861,11 @@ function parseParameterFragment(
     pendingSig.scope.varTypes.set(vKey, effectiveType);
   }
 
-  if (
-    hasVisibility &&
-    pendingSig.hostClass &&
-    pendingSig.fnName === '__construct'
-  ) {
-    const shortType = effectiveType ? effectiveType.split('\\').pop() || effectiveType : '';
+  if (hasVisibility && pendingSig.hostClass && pendingSig.fnName === '__construct') {
+    const { visibility, setVisibility, isReadonly } = parsePropertyVisibilities(
+      beforeVar,
+      Boolean(pendingSig.hostClass.isReadonly)
+    );
     const sigPart = cleaned.replace(/\s*=[\s\S]*$/, '').trim();
     pendingSig.hostClass.properties.set(paramName, {
       name: paramName,
@@ -797,8 +873,17 @@ function parseParameterFragment(
       line: lineNum,
       ownerFqcn: pendingSig.hostClass.fqcn,
       isStatic: false,
+      visibility,
+      setVisibility,
+      isReadonly,
       signature: sigPart,
-      detail: shortType ? `${shortType} · ${pendingSig.hostClass.name}` : pendingSig.hostClass.name,
+      detail: formatPropertyDetail(
+        effectiveType ?? undefined,
+        pendingSig.hostClass.name,
+        visibility,
+        setVisibility,
+        isReadonly
+      ),
       rawType: effectiveType ?? undefined,
       docType: effectiveDoc,
     });
@@ -827,6 +912,7 @@ function finalizePendingSignature(
         line: pendingSig.startLine,
         ownerFqcn: pendingSig.hostClass.fqcn,
         isStatic: pendingSig.isStatic,
+        visibility: pendingSig.visibility,
         signature: fullSig,
         detail: formatMethodCompletionDetail(
           pendingSig.hostClass.name,
@@ -1385,6 +1471,8 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       const kind = classDeclMatch[1] as IndexedClass['kind'];
       const name = classDeclMatch[2];
       const tail = classDeclMatch[3] || '';
+      const beforeKind = codeText.slice(0, classDeclMatch.index + classDeclMatch[0].indexOf(kind));
+      const isReadonlyClass = /\breadonly\b/.test(beforeKind);
       const parents: string[] = [];
       extractHeritageTargets(tail, activeNs, parents);
 
@@ -1417,6 +1505,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         endLine: lines.length,
         enterBraceDepth: braceDepth,
         kind,
+        isReadonly: isReadonlyClass,
         signature: cleanSig,
         heritageSummary: heritageMatch ? heritageMatch[0].trim() : undefined,
         templateParams,
@@ -1573,6 +1662,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         fnName,
         isClosure,
         isStatic,
+        visibility: parseMemberVisibility(beforeFn),
         hostClass: activeClass,
         startLine: lineNum,
         parenDepth: 0,
@@ -1650,23 +1740,39 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       }
 
       const propRegex =
-        /\b(?:public|protected|private)\s+(?:(?:static|readonly|private\(set\)|protected\(set\))\s+)*(?:([?\\a-zA-Z0-9_|&]+)\s+)?\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
+        /\b(?:(?:public|protected|private)(?:\s*\(\s*set\s*\))?|var|readonly)\s+(?:(?:(?:public|protected|private)(?:\s*\(\s*set\s*\))?|static|readonly)\s+)*(?:([?\\a-zA-Z0-9_|&]+)\s+)?\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
       let pm: RegExpExecArray | null;
       while ((pm = propRegex.exec(codeText)) !== null) {
+        if (!inClassDirectBody && !/\b(?:public|protected|private)(?:\s*\(\s*set\s*\))?\b/.test(pm[0])) {
+          continue;
+        }
         if (inClassDirectBody) isClassPropertyLine = true;
         const propName = pm[2];
         const isStatic = /\bstatic\b/.test(pm[0]);
+        const modifiersPart = pm[0].slice(0, pm[0].lastIndexOf('$'));
+        const { visibility, setVisibility, isReadonly } = parsePropertyVisibilities(
+          modifiersPart,
+          Boolean(classForMembers.isReadonly)
+        );
         const natPropType = pm[1] ? resolveTypeInBlock(pm[1], activeNs, clsTmplSet) : undefined;
         const rawType = docPropType ?? natPropType;
-        const shortType = rawType ? rawType.split('\\').pop() || rawType : '';
         const propInfo: IndexedProperty = {
           name: propName,
           file: sourceFile,
           line: lineNum,
           ownerFqcn: classForMembers.fqcn,
           isStatic,
+          visibility,
+          setVisibility,
+          isReadonly,
           signature: pm[0].trim(),
-          detail: shortType ? `${shortType} · ${classForMembers.name}` : classForMembers.name,
+          detail: formatPropertyDetail(
+            rawType,
+            classForMembers.name,
+            visibility,
+            setVisibility,
+            isReadonly
+          ),
           rawType,
           docType: docPropType,
         };
@@ -1677,12 +1783,14 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       if (inClassDirectBody) {
         const constMatch = /\bconst\s+([A-Z_][A-Z0-9_]*)\b/.exec(codeText);
         if (constMatch) {
+          const constVis = parseMemberVisibility(codeText.slice(0, constMatch.index));
           classForMembers.constants.set(constMatch[1], {
             name: constMatch[1],
             file: sourceFile,
             line: lineNum,
             ownerFqcn: classForMembers.fqcn,
             kind: 'constant',
+            visibility: constVis,
             signature: trimmed.replace(/\s*;$/, ''),
           });
         }
@@ -2298,10 +2406,78 @@ export function resolveClassInfo(
   return project.allClassesByShort.get(short) || null;
 }
 
+export interface MemberAccessContext {
+  enclosingClass: IndexedClass | null;
+  accessMode?: 'read' | 'write';
+}
+
+export function isClassSubclassOf(
+  subCls: IndexedClass,
+  ancestorFqcn: string,
+  activeBlock: NamespaceBlock,
+  project: ProjectIndex
+): boolean {
+  const target = ancestorFqcn.replace(/^\\+/, '').toLowerCase();
+  if (subCls.fqcn.toLowerCase() === target) return true;
+
+  const visited = new Set<string>([subCls.fqcn.toLowerCase()]);
+  const queue: IndexedClass[] = [subCls];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const pRef of [...cur.parents, ...cur.traits]) {
+      const pCls = resolveClassInfo(pRef, activeBlock, project);
+      const pKey = pCls ? pCls.fqcn.toLowerCase() : pRef.replace(/^\\+/, '').toLowerCase();
+      if (pKey === target) return true;
+      if (pCls && !visited.has(pKey)) {
+        visited.add(pKey);
+        queue.push(pCls);
+      }
+    }
+  }
+  return false;
+}
+
+export function isMemberAccessible(
+  visibility: Visibility | undefined,
+  ownerFqcn: string,
+  enclosingClass: IndexedClass | null,
+  activeBlock: NamespaceBlock,
+  project: ProjectIndex,
+  effectiveOwnerFqcn?: string
+): boolean {
+  const vis = visibility || 'public';
+  if (vis === 'public') return true;
+  if (!enclosingClass) return false;
+
+  const encLower = enclosingClass.fqcn.toLowerCase();
+  const ownerLower = ownerFqcn.toLowerCase();
+  const effLower = (effectiveOwnerFqcn || ownerFqcn).toLowerCase();
+
+  if (vis === 'private') {
+    if (encLower === ownerLower || encLower === effLower) return true;
+    for (const trRef of enclosingClass.traits) {
+      const trCls = resolveClassInfo(trRef, activeBlock, project);
+      const trKey = trCls ? trCls.fqcn.toLowerCase() : trRef.replace(/^\\+/, '').toLowerCase();
+      if (trKey === ownerLower) return true;
+    }
+    return false;
+  }
+
+  if (encLower === ownerLower || encLower === effLower) return true;
+  if (isClassSubclassOf(enclosingClass, ownerFqcn, activeBlock, project)) return true;
+  const ownerCls = resolveClassInfo(ownerFqcn, activeBlock, project);
+  if (ownerCls && isClassSubclassOf(ownerCls, enclosingClass.fqcn, activeBlock, project)) {
+    return true;
+  }
+  return false;
+}
+
 export function collectClassHierarchyMembers(
   startClass: IndexedClass,
   activeBlock: NamespaceBlock,
-  project: ProjectIndex
+  project: ProjectIndex,
+  accessContext?: MemberAccessContext
 ): {
   methods: IndexedMethod[];
   properties: IndexedProperty[];
@@ -2310,39 +2486,96 @@ export function collectClassHierarchyMembers(
   constants: IndexedClassConst[];
   cases: IndexedClassConst[];
 } {
-  const methods: IndexedMethod[] = [];
-  const properties: IndexedProperty[] = [];
-  const staticMethods: IndexedMethod[] = [];
-  const staticProperties: IndexedProperty[] = [];
-  const constants: IndexedClassConst[] = [];
-  const cases: IndexedClassConst[] = [];
+  const methodsMap = new Map<string, IndexedMethod>();
+  const propertiesMap = new Map<string, IndexedProperty>();
+  const staticMethodsMap = new Map<string, IndexedMethod>();
+  const staticPropertiesMap = new Map<string, IndexedProperty>();
+  const constantsMap = new Map<string, IndexedClassConst>();
+  const casesMap = new Map<string, IndexedClassConst>();
 
   const visited = new Set<string>();
-  const queue: IndexedClass[] = [startClass];
+  const queue: Array<{ cls: IndexedClass; effectiveOwner: string }> = [
+    { cls: startClass, effectiveOwner: startClass.fqcn },
+  ];
+
+  const canAccess = (vis: Visibility | undefined, ownerFqcn: string, effOwner: string): boolean => {
+    if (!accessContext) return true;
+    return isMemberAccessible(
+      vis,
+      ownerFqcn,
+      accessContext.enclosingClass,
+      activeBlock,
+      project,
+      effOwner
+    );
+  };
 
   while (queue.length > 0) {
-    const cls = queue.shift()!;
-    if (visited.has(cls.fqcn.toLowerCase())) continue;
-    visited.add(cls.fqcn.toLowerCase());
+    const { cls, effectiveOwner } = queue.shift()!;
+    const key = cls.fqcn.toLowerCase();
+    if (visited.has(key)) continue;
+    visited.add(key);
 
     for (const m of cls.methods.values()) {
-      if (m.name !== '__construct') methods.push(m);
+      if (m.name === '__construct') continue;
+      if (!methodsMap.has(m.name) && canAccess(m.visibility, m.ownerFqcn, effectiveOwner)) {
+        methodsMap.set(m.name, m);
+      }
     }
-    for (const p of cls.properties.values()) properties.push(p);
-    for (const sm of cls.staticMethods.values()) staticMethods.push(sm);
-    for (const sp of cls.staticProperties.values()) staticProperties.push(sp);
-    for (const c of cls.constants.values()) constants.push(c);
-    for (const ec of cls.cases.values()) cases.push(ec);
+    for (const p of cls.properties.values()) {
+      const checkVis =
+        accessContext?.accessMode === 'write'
+          ? p.setVisibility || p.visibility
+          : p.visibility;
+      if (!propertiesMap.has(p.name) && canAccess(checkVis, p.ownerFqcn, effectiveOwner)) {
+        propertiesMap.set(p.name, p);
+      }
+    }
+    for (const sm of cls.staticMethods.values()) {
+      if (!staticMethodsMap.has(sm.name) && canAccess(sm.visibility, sm.ownerFqcn, effectiveOwner)) {
+        staticMethodsMap.set(sm.name, sm);
+      }
+    }
+    for (const sp of cls.staticProperties.values()) {
+      const checkVis =
+        accessContext?.accessMode === 'write'
+          ? sp.setVisibility || sp.visibility
+          : sp.visibility;
+      if (!staticPropertiesMap.has(sp.name) && canAccess(checkVis, sp.ownerFqcn, effectiveOwner)) {
+        staticPropertiesMap.set(sp.name, sp);
+      }
+    }
+    for (const c of cls.constants.values()) {
+      if (!constantsMap.has(c.name) && canAccess(c.visibility, c.ownerFqcn, effectiveOwner)) {
+        constantsMap.set(c.name, c);
+      }
+    }
+    for (const ec of cls.cases.values()) {
+      if (!casesMap.has(ec.name)) casesMap.set(ec.name, ec);
+    }
 
-    for (const parentRef of [...cls.parents, ...cls.traits]) {
+    for (const trRef of cls.traits) {
+      const trCls = resolveClassInfo(trRef, activeBlock, project);
+      if (trCls && !visited.has(trCls.fqcn.toLowerCase())) {
+        queue.push({ cls: trCls, effectiveOwner });
+      }
+    }
+    for (const parentRef of cls.parents) {
       const parentCls = resolveClassInfo(parentRef, activeBlock, project);
       if (parentCls && !visited.has(parentCls.fqcn.toLowerCase())) {
-        queue.push(parentCls);
+        queue.push({ cls: parentCls, effectiveOwner: parentCls.fqcn });
       }
     }
   }
 
-  return { methods, properties, staticMethods, staticProperties, constants, cases };
+  return {
+    methods: Array.from(methodsMap.values()),
+    properties: Array.from(propertiesMap.values()),
+    staticMethods: Array.from(staticMethodsMap.values()),
+    staticProperties: Array.from(staticPropertiesMap.values()),
+    constants: Array.from(constantsMap.values()),
+    cases: Array.from(casesMap.values()),
+  };
 }
 
 export function findMethodInHierarchy(

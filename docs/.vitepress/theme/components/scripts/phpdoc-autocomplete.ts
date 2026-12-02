@@ -955,7 +955,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
             : resolveClassInfo(rawTarget, activeBlock, project);
 
         if (cls) {
-          const members = collectClassHierarchyMembers(cls, activeBlock, project);
+          const members = collectClassHierarchyMembers(cls, activeBlock, project, { enclosingClass });
           const options: Completion[] = [
             { label: '*', type: 'constant', detail: `All ${cls.name} constants/cases`, boost: 4 },
           ];
@@ -1127,7 +1127,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
           methodCompletion('__construct', 'parent constructor', false, 4),
         ];
         if (parentCls) {
-          const members = collectClassHierarchyMembers(parentCls, activeBlock, project);
+          const members = collectClassHierarchyMembers(parentCls, activeBlock, project, { enclosingClass });
           for (const m of members.methods) options.push(methodCompletion(m.name, m.detail, m.zeroArgs, 3));
           for (const sm of members.staticMethods) options.push(methodCompletion(sm.name, sm.detail, sm.zeroArgs, 3));
           for (const c of members.constants) options.push({ label: c.name, type: 'constant', detail: c.ownerFqcn.split('\\').pop() || c.ownerFqcn, boost: 2 });
@@ -1141,7 +1141,13 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
           : resolveClassInfo(rawTarget, activeBlock, project);
 
       if (cls) {
-        const members = collectClassHierarchyMembers(cls, activeBlock, project);
+        const isExplicitStaticWrite = /(?:unset\s*\(|=&\s*)$/.test(
+          lineBeforeCursor.slice(0, lineBeforeCursor.length - staticMatch.text.length).trimEnd()
+        );
+        const members = collectClassHierarchyMembers(cls, activeBlock, project, {
+          enclosingClass,
+          accessMode: isExplicitStaticWrite ? 'write' : 'read',
+        });
         const options: Completion[] = [{ label: 'class', type: 'constant', detail: 'class-string' }];
         for (const c of members.constants) {
           options.push({
@@ -1213,7 +1219,12 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       }
 
       if (targetClass) {
-        const members = collectClassHierarchyMembers(targetClass, activeBlock, project);
+        const beforeChain = lineBeforeCursor.slice(0, Math.max(0, arrowStartPos - lineObj.from));
+        const isExplicitWrite = /(?:unset\s*\(\s*|=&\s*)$/.test(beforeChain);
+        const members = collectClassHierarchyMembers(targetClass, activeBlock, project, {
+          enclosingClass,
+          accessMode: isExplicitWrite ? 'write' : 'read',
+        });
         const options: Completion[] = [];
         for (const p of members.properties) {
           options.push({ label: p.name, type: 'property', detail: p.detail, boost: 3 });
