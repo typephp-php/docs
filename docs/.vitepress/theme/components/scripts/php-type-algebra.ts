@@ -1,0 +1,548 @@
+export interface ParsedMagicProperty {
+  name: string;
+  type: string;
+  access: 'property' | 'read' | 'write';
+}
+
+export interface ParsedMagicMethod {
+  name: string;
+  isStatic: boolean;
+  returnType: string;
+  params: string;
+  zeroArgs: boolean;
+}
+
+export const CALLABLE_TYPE_NAMES: ReadonlySet<string> = new Set([
+  'callable',
+  'Closure',
+  'closure',
+  'pure-callable',
+  'pure-Closure',
+  'pure-closure',
+  'static-closure',
+  'static-Closure',
+]);
+
+export const SKIP_TYPE_BASES: ReadonlySet<string> = new Set([
+  'int', 'integer', 'string', 'float', 'double', 'bool', 'boolean', 'array',
+  'list', 'non-empty-list', 'non-empty-array', 'iterable', 'traversable',
+  'iterator', 'generator', 'object', 'mixed', 'void', 'never', 'null',
+  'true', 'false', 'callable', 'closure', 'self', 'static', 'parent',
+  '$this', 'positive-int', 'negative-int', 'non-negative-int', 'non-positive-int',
+  'non-zero-int', 'unsigned-int', 'non-empty-string', 'numeric-string', 'array-key',
+  'class-string', 'interface-string', 'trait-string', 'enum-string', 'key-of', 'value-of',
+  'numeric', 'number', 'scalar', 'truthy', 'falsy', 'falsey', 'resource',
+  'open-resource', 'closed-resource', 'literal-string', 'lowercase-string',
+  'uppercase-string', 'non-empty-lowercase-string', 'non-empty-uppercase-string',
+  'truthy-string', 'callable-string', 'covariant', 'contravariant',
+]);
+
+export function hashContent(content: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < content.length; i++) {
+    hash ^= content.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${content.length}:${(hash >>> 0).toString(16)}`;
+}
+
+export function splitTopLevelChar(input: string, separator: string): string[] {
+  const parts: string[] = [];
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+  let bracket = 0;
+  let quote: string | null = null;
+  let start = 0;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '<') angle++;
+    else if (ch === '>') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (ch === separator && angle === 0 && brace === 0 && paren === 0 && bracket === 0) {
+      parts.push(input.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+
+  const tail = input.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+export function splitTopLevelCommas(input: string): string[] {
+  return splitTopLevelChar(input, ',');
+}
+
+export function splitCallArgs(argsText: string): string[] {
+  const result: string[] = [];
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let quote: string | null = null;
+  let start = 0;
+
+  for (let i = 0; i < argsText.length; i++) {
+    const ch = argsText[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === ',' && paren === 0 && bracket === 0 && brace === 0) {
+      result.push(argsText.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+
+  const tail = argsText.slice(start).trim();
+  if (tail) result.push(tail);
+  return result;
+}
+
+export function stripNullable(typeExpr: string): string {
+  let clean = typeExpr.trim();
+  if (clean.startsWith('?')) clean = clean.slice(1).trim();
+  if (clean.startsWith('(') && clean.endsWith(')')) clean = clean.slice(1, -1).trim();
+  if (clean.includes('|')) {
+    const branches = splitTopLevelChar(clean, '|')
+      .map((b) => b.trim())
+      .filter((b) => b !== '' && b.toLowerCase() !== 'null');
+    const nonFalse = branches.filter((b) => b.toLowerCase() !== 'false');
+    if (nonFalse.length === 1) return nonFalse[0];
+    if (branches.length > 0) clean = branches[0];
+  }
+  return clean;
+}
+
+export function parseGenericTypeExpr(typeExpr: string): { base: string; args: string[] } {
+  const clean = stripNullable(typeExpr);
+  const ltIdx = clean.indexOf('<');
+  if (ltIdx !== -1 && clean.endsWith('>')) {
+    const base = clean.slice(0, ltIdx).trim();
+    const inner = clean.slice(ltIdx + 1, -1).trim();
+    return { base, args: splitTopLevelCommas(inner) };
+  }
+  return { base: clean, args: [] };
+}
+
+export function substituteTemplates(typeExpr: string, subs: Map<string, string>): string {
+  if (subs.size === 0) return typeExpr;
+  return typeExpr.replace(
+    /(?<![A-Za-z0-9_\\])([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])/g,
+    (m) => subs.get(m) ?? m
+  );
+}
+
+export function unwrapArrayElementType(typeExpr: string, keyExpr?: string): string | null {
+  const clean = stripNullable(typeExpr);
+  if (!clean) return null;
+
+  if (clean.endsWith('[]')) {
+    return clean.slice(0, -2).trim();
+  }
+
+  const shapeMatch = /^(?:array|non-empty-array)\{([\s\S]+)\}$/.exec(clean);
+  if (shapeMatch && keyExpr) {
+    const litKey = /^['"]([^'"]+)['"]$/.exec(keyExpr.trim())?.[1] || keyExpr.trim();
+    const fields = splitTopLevelCommas(shapeMatch[1]);
+    for (const field of fields) {
+      const fm = /^([a-zA-Z0-9_-]+)\??\s*:\s*([\s\S]+)$/.exec(field);
+      if (fm && fm[1] === litKey) {
+        return fm[2].trim();
+      }
+    }
+  }
+
+  const { base, args } = parseGenericTypeExpr(clean);
+  const lb = base.toLowerCase();
+  if (
+    lb === 'list' ||
+    lb === 'non-empty-list' ||
+    lb === 'array' ||
+    lb === 'non-empty-array' ||
+    lb === 'iterable' ||
+    lb === 'traversable' ||
+    lb === 'iterator' ||
+    lb === 'generator'
+  ) {
+    if (args.length === 1) return args[0];
+    if (args.length >= 2) return args[1];
+  }
+
+  return null;
+}
+
+export function matchTemplatePattern(
+  pattern: string,
+  actualType: string,
+  templateSet: Set<string>,
+  bindings: Map<string, string>
+): void {
+  const cleanPat = stripNullable(pattern);
+  const cleanAct = stripNullable(actualType);
+  if (!cleanPat || !cleanAct) return;
+
+  if (templateSet.has(cleanPat)) {
+    if (!bindings.has(cleanPat)) {
+      bindings.set(cleanPat, cleanAct);
+    }
+    return;
+  }
+
+  if (cleanPat.endsWith('[]')) {
+    const elem = unwrapArrayElementType(cleanAct);
+    if (elem) {
+      matchTemplatePattern(cleanPat.slice(0, -2), elem, templateSet, bindings);
+    }
+    return;
+  }
+
+  const p = parseGenericTypeExpr(cleanPat);
+  const a = parseGenericTypeExpr(cleanAct);
+  if (p.args.length === 0) return;
+
+  const pl = p.base.toLowerCase();
+  const al = a.base.toLowerCase();
+
+  if (
+    (pl === 'array' || pl === 'non-empty-array') &&
+    p.args.length === 2 &&
+    (al === 'list' || al === 'non-empty-list') &&
+    a.args.length === 1
+  ) {
+    matchTemplatePattern(p.args[0], 'int', templateSet, bindings);
+    matchTemplatePattern(p.args[1], a.args[0], templateSet, bindings);
+    return;
+  }
+
+  if (
+    (pl === 'list' || pl === 'non-empty-list' || pl === 'iterable' || pl === 'traversable' || pl === 'iterator') &&
+    p.args.length === 1 &&
+    (al === 'array' || al === 'non-empty-array') &&
+    a.args.length === 2
+  ) {
+    matchTemplatePattern(p.args[0], a.args[1], templateSet, bindings);
+    return;
+  }
+
+  const pShort = (p.base.split('\\').pop() || p.base).toLowerCase();
+  const aShort = (a.base.split('\\').pop() || a.base).toLowerCase();
+  if (pl === al || pShort === aShort) {
+    for (let i = 0; i < p.args.length && i < a.args.length; i++) {
+      matchTemplatePattern(p.args[i], a.args[i], templateSet, bindings);
+    }
+  }
+}
+
+export function buildSpecializedType(
+  baseCls: string,
+  templateParams: string[],
+  bindings: Map<string, string>
+): string | null {
+  if (templateParams.length === 0 || bindings.size === 0) return null;
+  let lastBoundIdx = -1;
+  for (let i = 0; i < templateParams.length; i++) {
+    if (bindings.has(templateParams[i])) {
+      lastBoundIdx = i;
+    }
+  }
+  if (lastBoundIdx < 0) return null;
+  const args: string[] = [];
+  for (let i = 0; i <= lastBoundIdx; i++) {
+    args.push(bindings.get(templateParams[i]) || 'mixed');
+  }
+  return `${baseCls}<${args.join(', ')}>`;
+}
+
+export function extractInlineVarType(line: string): { typeExpr: string; varName: string | null } | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?var\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+  const body = tagMatch[1].replace(/\*\/\s*$/, '').trim();
+
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+  let varIndex = -1;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angle++;
+    else if (ch === '>') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '$' && angle === 0 && brace === 0 && paren === 0) {
+      varIndex = i;
+      break;
+    }
+  }
+
+  if (varIndex !== -1) {
+    const vm = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
+    const typeExpr = body.slice(0, varIndex).trim();
+    if (vm && typeExpr) {
+      return { typeExpr, varName: `$${vm[1]}` };
+    }
+    return null;
+  }
+
+  return body ? { typeExpr: body, varName: null } : null;
+}
+
+export function extractParamDocTag(
+  line: string
+): { prio: number; typeExpr: string; paramName: string } | null {
+  const tagMatch = /@((?:phpstan-|psalm-)?)param\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+
+  const prio = tagMatch[1] === 'phpstan-' ? 3 : tagMatch[1] === 'psalm-' ? 2 : 1;
+  const body = tagMatch[2].replace(/\*\/\s*$/, '').trim();
+
+  let angle = 0;
+  let brace = 0;
+  let paren = 0;
+  let varIndex = -1;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angle++;
+    else if (ch === '>') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '$' && angle === 0 && brace === 0 && paren === 0) {
+      varIndex = i;
+      break;
+    }
+  }
+
+  if (varIndex === -1) return null;
+  const vm = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
+  if (!vm) return null;
+
+  const typeExpr = body
+    .slice(0, varIndex)
+    .replace(/\.\.\.\s*$/, '')
+    .replace(/&\s*$/, '')
+    .trim();
+
+  if (!typeExpr) return null;
+  return { prio, typeExpr, paramName: vm[1] };
+}
+
+export function parseMagicPropertyLine(line: string): ParsedMagicProperty | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?property(?:-(read|write))?\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+
+  const access = (tagMatch[1] as 'read' | 'write' | undefined) || 'property';
+  const body = tagMatch[2].replace(/\*\/\s*$/, '').trim();
+
+  let angleDepth = 0;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let varIndex = -1;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angleDepth++;
+    else if (ch === '>') angleDepth = Math.max(0, angleDepth - 1);
+    else if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '(') parenDepth++;
+    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === '$' && angleDepth === 0 && braceDepth === 0 && parenDepth === 0) {
+      varIndex = i;
+      break;
+    }
+  }
+
+  if (varIndex === -1) return null;
+  const varMatch = /^\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(body.slice(varIndex));
+  if (!varMatch) return null;
+
+  return {
+    name: varMatch[1],
+    type: body.slice(0, varIndex).trim() || 'mixed',
+    access,
+  };
+}
+
+export function parseMagicMethodLine(line: string): ParsedMagicMethod | null {
+  const tagMatch = /@(?:phpstan-|psalm-)?method\s+(.+)/.exec(line);
+  if (!tagMatch) return null;
+
+  let body = tagMatch[1].replace(/\*\/\s*$/, '').trim();
+  let isStatic = false;
+  if (/^static\s+/.test(body)) {
+    isStatic = true;
+    body = body.replace(/^static\s+/, '');
+  }
+
+  let angleDepth = 0;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let methodMatch: { name: string; nameStart: number; openParen: number } | null = null;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '<') angleDepth++;
+    else if (ch === '>') angleDepth = Math.max(0, angleDepth - 1);
+    else if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '(') {
+      if (angleDepth === 0 && braceDepth === 0 && parenDepth === 0) {
+        const before = body.slice(0, i).trimEnd();
+        const identMatch = /([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(before);
+        if (identMatch && !CALLABLE_TYPE_NAMES.has(identMatch[1])) {
+          methodMatch = {
+            name: identMatch[1],
+            nameStart: before.length - identMatch[1].length,
+            openParen: i,
+          };
+          break;
+        }
+      }
+      parenDepth++;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    }
+  }
+
+  if (!methodMatch) return null;
+
+  let closeParen = -1;
+  let pDepth = 0;
+  for (let i = methodMatch.openParen; i < body.length; i++) {
+    if (body[i] === '(') pDepth++;
+    else if (body[i] === ')') {
+      pDepth--;
+      if (pDepth === 0) {
+        closeParen = i;
+        break;
+      }
+    }
+  }
+
+  const returnType = body.slice(0, methodMatch.nameStart).trim() || 'mixed';
+  const params =
+    closeParen !== -1 ? body.slice(methodMatch.openParen + 1, closeParen).trim() : '';
+
+  return {
+    name: methodMatch.name,
+    isStatic,
+    returnType,
+    params,
+    zeroArgs: params.length === 0,
+  };
+}
+
+export function parseParamListStrings(
+  rawParamStr: string
+): Array<{ name: string; type: string | null }> {
+  const result: Array<{ name: string; type: string | null }> = [];
+  if (!rawParamStr.trim()) return result;
+
+  for (const seg of splitTopLevelCommas(rawParamStr)) {
+    const varMatch = /\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(seg);
+    if (varMatch) {
+      const typePart = seg
+        .slice(0, varMatch.index)
+        .replace(/&\s*$/, '')
+        .replace(/\.\.\.\s*$/, '')
+        .trim();
+      result.push({
+        name: varMatch[1],
+        type: typePart || null,
+      });
+    }
+  }
+  return result;
+}
+
+export function formatMagicPropDetail(prop: ParsedMagicProperty, owner: string): string {
+  const shortType = prop.type.length > 28 ? `${prop.type.slice(0, 25)}...` : prop.type;
+  if (prop.access === 'read') return `read-only · ${shortType}`;
+  if (prop.access === 'write') return `write-only · ${shortType}`;
+  return `${shortType} · ${owner}`;
+}
+
+export function formatMagicMethodDetail(method: ParsedMagicMethod): string {
+  const shortParams =
+    method.params.length > 26 ? `${method.params.slice(0, 23)}...` : method.params;
+  const shortRet =
+    method.returnType.length > 20 ? `${method.returnType.slice(0, 17)}...` : method.returnType;
+  return `(${shortParams}): ${shortRet}`;
+}
+
+export function stripLineNonCode(line: string, blockState: { inBlock: boolean }): string {
+  let out = '';
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    const next = line[i + 1];
+
+    if (blockState.inBlock) {
+      if (ch === '*' && next === '/') {
+        blockState.inBlock = false;
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '/' && next === '/') break;
+    if (ch === '#' && next !== '[') break;
+
+    if (ch === '/' && next === '*') {
+      blockState.inBlock = true;
+      i++;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      i++;
+      while (i < line.length) {
+        if (line[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (line[i] === quote) break;
+        i++;
+      }
+      out += ' ';
+      continue;
+    }
+
+    out += ch;
+  }
+  return out;
+}

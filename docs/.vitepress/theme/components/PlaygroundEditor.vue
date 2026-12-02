@@ -19,7 +19,11 @@ import { keymap, tooltips } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
-import { createPhpdocAutocomplete, buildImportChangeForLine } from './scripts/phpdoc-autocomplete';
+import {
+  buildImportChangeForLine,
+  type WasmProjectSymbols,
+} from './scripts/php-symbol-index';
+import { createPhpdocAutocomplete } from './scripts/phpdoc-autocomplete';
 import {
   createPhpdocGotoDefinition,
   flashLineEffect,
@@ -51,12 +55,14 @@ const props = withDefaults(defineProps<{
   projectFiles?: Record<string, string>;
   activeFile?: string;
   diagnostics?: EditorDiagnostic[];
+  wasmSymbols?: WasmProjectSymbols | null;
 }>(), {
   readOnly: false,
   fontSize: 13.5,
   projectFiles: undefined,
   activeFile: undefined,
   diagnostics: () => [],
+  wasmSymbols: null,
 });
 
 const emit = defineEmits<{
@@ -142,11 +148,13 @@ onMounted(() => {
       createPhpdocAutocomplete(() => ({
         files: props.projectFiles,
         activeFile: props.activeFile,
+        wasmSymbols: props.wasmSymbols,
       })),
       createPhpdocGotoDefinition(
         () => ({
           files: props.projectFiles,
           activeFile: props.activeFile,
+          wasmSymbols: props.wasmSymbols,
         }),
         handleGotoTarget
       ),

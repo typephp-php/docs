@@ -56,6 +56,7 @@
             :project-files="files"
             :active-file="activeFile"
             :diagnostics="viewMode === 'source' ? diagnostics : []"
+            :wasm-symbols="wasmSymbols"
             @update:model-value="onCodeUpdate"
             @run="runCode"
             @navigate="onNavigateToDefinition"
@@ -85,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useData } from 'vitepress';
 import LZString from 'lz-string';
 import {
@@ -100,6 +101,7 @@ import PlaygroundToolbar from './PlaygroundToolbar.vue';
 import PlaygroundFileTabs from './PlaygroundFileTabs.vue';
 import PlaygroundLoadingOverlay from './PlaygroundLoadingOverlay.vue';
 import PlaygroundEditor, { type EditorDiagnostic } from './PlaygroundEditor.vue';
+import type { WasmProjectSymbols } from './scripts/php-symbol-index';
 import type { DefinitionTarget } from './scripts/phpdoc-goto-definition';
 import PlaygroundOutput from './PlaygroundOutput.vue';
 
@@ -165,6 +167,7 @@ const duration = ref<string>('');
 const transformedCode = ref<string>('');
 const report = ref<AuditReportDocument | null>(null);
 const diagnostics = ref<EditorDiagnostic[]>([]);
+const wasmSymbols = shallowRef<WasmProjectSymbols | null>(null);
 
 const copiedLink = ref<boolean>(false);
 const copiedCode = ref<boolean>(false);
@@ -551,6 +554,9 @@ onMounted(async () => {
         case 'LINT_RESULT':
           if (data.file === activeFile.value && data.revision === lintRevision) {
             diagnostics.value = Array.isArray(data.diagnostics) ? data.diagnostics : [];
+            if (data.symbols) {
+              wasmSymbols.value = data.symbols;
+            }
           }
           break;
       }
@@ -751,6 +757,7 @@ function onSelectPreset(presetId: string) {
     clearConsole();
     report.value = null;
     diagnostics.value = [];
+    wasmSymbols.value = null;
     triggerTransform();
     scheduleLint(true);
     runCode();

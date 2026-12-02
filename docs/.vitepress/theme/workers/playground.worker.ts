@@ -1,5 +1,6 @@
 import { PHP, loadPHPRuntime } from '@php-wasm/universal';
 import { getPHPLoaderModule } from '@php-wasm/web-8-5';
+import { hashContent } from '../components/scripts/php-type-algebra';
 
 let php: PHP | null = null;
 let isReady = false;
@@ -829,6 +830,167 @@ function extractNativeTypeStr($typeNode): ?string {
     return null;
 }
 
+function formatAstTypeNode($typeNode): ?string {
+    if ($typeNode === null) return null;
+    if ($typeNode instanceof \\PhpParser\\Node\\Identifier) return $typeNode->toString();
+    if ($typeNode instanceof \\PhpParser\\Node\\Name) {
+        $res = $typeNode->getAttribute('resolvedName');
+        return $res instanceof \\PhpParser\\Node\\Name ? $res->toString() : $typeNode->toString();
+    }
+    if ($typeNode instanceof \\PhpParser\\Node\\NullableType) {
+        $inner = formatAstTypeNode($typeNode->type);
+        return $inner !== null ? '?' . $inner : null;
+    }
+    if ($typeNode instanceof \\PhpParser\\Node\\UnionType) {
+        return implode('|', array_filter(array_map('formatAstTypeNode', $typeNode->types)));
+    }
+    if ($typeNode instanceof \\PhpParser\\Node\\IntersectionType) {
+        return implode('&', array_filter(array_map('formatAstTypeNode', $typeNode->types)));
+    }
+    return null;
+}
+
+function formatReflectionType(?\\ReflectionType $type): ?string {
+    if ($type === null) return null;
+    if ($type instanceof \\ReflectionNamedType) {
+        $name = $type->getName();
+        return ($type->allowsNull() && $name !== 'null' && $name !== 'mixed') ? '?' . $name : $name;
+    }
+    if ($type instanceof \\ReflectionUnionType) {
+        return implode('|', array_filter(array_map('formatReflectionType', $type->getTypes())));
+    }
+    if ($type instanceof \\ReflectionIntersectionType) {
+        return implode('&', array_filter(array_map('formatReflectionType', $type->getTypes())));
+    }
+    return null;
+}
+
+function serializeBuiltinClass(string $fqcn, array &$extraTargets): ?array {
+    $clean = ltrim($fqcn, '\\\\');
+    if ($clean === '') return null;
+    $autoload = str_starts_with(strtolower($clean), 'typephp\\\\');
+    if (
+        !class_exists($clean, $autoload) &&
+        !interface_exists($clean, $autoload) &&
+        !trait_exists($clean, $autoload) &&
+        !enum_exists($clean, $autoload)
+    ) {
+        return null;
+    }
+
+    try {
+        $rc = new \\ReflectionClass($clean);
+        $kind = $rc->isEnum() ? 'enum' : ($rc->isInterface() ? 'interface' : ($rc->isTrait() ? 'trait' : 'class'));
+        $parents = [];
+        $parent = $rc->getParentClass();
+        if ($parent) $parents[] = $parent->getName();
+        foreach ($rc->getInterfaceNames() as $iface) {
+            $parents[] = $iface;
+        }
+
+        $methods = [];
+        $staticMethods = [];
+        foreach ($rc->getMethods(\\ReflectionMethod::IS_PUBLIC) as $rm) {
+            $mName = $rm->getName();
+            if (str_starts_with($mName, '__') && $mName !== '__construct') continue;
+
+            $params = [];
+            $sigParams = [];
+            foreach ($rm->getParameters() as $rp) {
+                $pt = formatReflectionType($rp->getType());
+                $pName = $rp->getName();
+                $params[] = ['name' => $pName, 'type' => $pt];
+                $sigParams[] = ($pt !== null ? $pt . ' ' : '') . ($rp->isPassedByReference() ? '&' : '') . ($rp->isVariadic() ? '...' : '') . '$' . $pName;
+            }
+
+            $ret = formatReflectionType($rm->getReturnType());
+            if ($ret !== null) {
+                foreach (explode('|', ltrim($ret, '?')) as $branch) {
+                    $b = ltrim(trim($branch), '\\\\');
+                    if ($b !== '' && !in_array(strtolower($b), ['int', 'string', 'float', 'bool', 'array', 'object', 'mixed', 'void', 'never', 'null', 'true', 'false', 'callable', 'iterable', 'self', 'static', 'resource'], true)) {
+                        $extraTargets[strtolower($b)] = $b;
+                    }
+                }
+            }
+
+            $sig = ($rm->isStatic() ? 'public static function ' : 'public function ')
+                . $mName . '(' . implode(', ', $sigParams) . ')'
+                . ($ret !== null ? ': ' . $ret : '');
+
+            $entry = [
+                'name' => $mName,
+                'file' => '',
+                'line' => 0,
+                'isStatic' => $rm->isStatic(),
+                'signature' => $sig,
+                'zeroArgs' => $rm->getNumberOfParameters() === 0,
+                'returnType' => $ret,
+                'docType' => null,
+                'params' => $params,
+                'templateParams' => [],
+            ];
+            if ($rm->isStatic()) $staticMethods[] = $entry;
+            else $methods[] = $entry;
+        }
+
+        $properties = [];
+        $staticProperties = [];
+        foreach ($rc->getProperties(\\ReflectionProperty::IS_PUBLIC) as $rp) {
+            $pt = formatReflectionType($rp->getType());
+            $entry = [
+                'name' => $rp->getName(),
+                'file' => '',
+                'line' => 0,
+                'isStatic' => $rp->isStatic(),
+                'signature' => ($rp->isStatic() ? 'public static ' : 'public ') . ($pt ? $pt . ' ' : '') . '$' . $rp->getName(),
+                'rawType' => $pt,
+                'docType' => null,
+            ];
+            if ($rp->isStatic()) $staticProperties[] = $entry;
+            else $properties[] = $entry;
+        }
+
+        $constants = [];
+        $cases = [];
+        foreach ($rc->getReflectionConstants(\\ReflectionClassConstant::IS_PUBLIC) as $rcConst) {
+            $isCase = $rc->isEnum() && $rcConst->isEnumCase();
+            $entry = [
+                'name' => $rcConst->getName(),
+                'file' => '',
+                'line' => 0,
+                'kind' => $isCase ? 'case' : 'constant',
+                'signature' => ($isCase ? 'case ' : 'public const ') . $rcConst->getName(),
+            ];
+            if ($isCase) $cases[] = $entry;
+            else $constants[] = $entry;
+        }
+
+        return [
+            'name' => $rc->getShortName(),
+            'fqcn' => $rc->getName(),
+            'namespace' => $rc->getNamespaceName(),
+            'file' => '',
+            'line' => 0,
+            'kind' => $kind,
+            'signature' => $kind . ' ' . $rc->getName(),
+            'heritageSummary' => null,
+            'templateParams' => [],
+            'templateDecls' => [],
+            'parents' => $parents,
+            'traits' => [],
+            'methods' => $methods,
+            'staticMethods' => $staticMethods,
+            'properties' => $properties,
+            'staticProperties' => $staticProperties,
+            'constants' => $constants,
+            'cases' => $cases,
+            'isBuiltin' => true,
+        ];
+    } catch (\\Throwable $e) {
+        return null;
+    }
+}
+
 function classLikeExists(string $fqcn, array $workspaceClasses): bool {
     $clean = ltrim($fqcn, '\\\\');
     if ($clean === '') return true;
@@ -1006,13 +1168,16 @@ function suggestDefinedVar(string $name, array $definedVars): ?string {
 function indexAstIntoWorkspace(
     array $ast,
     bool $isStub,
+    string $fileName,
     $docLexer,
     $phpDocParser,
     array &$workspaceClasses,
     array &$workspaceByShort,
     array &$classMeta,
     array &$workspaceFunctions,
-    array &$workspaceFnByShort
+    array &$workspaceFnByShort,
+    array &$workspaceConstants,
+    array &$workspaceTypeAliases
 ): void {
     $nameTraverser = new \\PhpParser\\NodeTraverser();
     $nameTraverser->addVisitor(new \\PhpParser\\NodeVisitor\\NameResolver(null, [
@@ -1023,13 +1188,16 @@ function indexAstIntoWorkspace(
 
     $processStmts = function (array $stmts, string $nsName) use (
         $isStub,
+        $fileName,
         $docLexer,
         $phpDocParser,
         &$workspaceClasses,
         &$workspaceByShort,
         &$classMeta,
         &$workspaceFunctions,
-        &$workspaceFnByShort
+        &$workspaceFnByShort,
+        &$workspaceConstants,
+        &$workspaceTypeAliases
     ): void {
         $imports = [];
         foreach ($stmts as $st) {
@@ -1055,6 +1223,8 @@ function indexAstIntoWorkspace(
                 $fnName = $st->name->toString();
                 $fqcn = $nsName !== '' ? $nsName . '\\\\' . $fnName : $fnName;
                 $retType = extractNativeTypeStr($st->returnType);
+                $docRetType = null;
+                $paramDocTypes = [];
                 $docText = $st->getDocComment()?->getText() ?? '';
                 if ($docText !== '') {
                     try {
@@ -1062,26 +1232,73 @@ function indexAstIntoWorkspace(
                         foreach ($dNode->getTags() as $t) {
                             if ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ReturnTagValueNode) {
                                 $rt = resolveDocTypeString((string) $t->value->type, $nsCtx);
-                                if ($rt !== '') $retType = $rt;
-                                break;
+                                if ($rt !== '') {
+                                    $retType = $rt;
+                                    $docRetType = $rt;
+                                }
+                            } elseif ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ParamTagValueNode) {
+                                $pn = ltrim($t->value->parameterName, '$');
+                                $pt = resolveDocTypeString((string) $t->value->type, $nsCtx);
+                                if ($pn !== '' && $pt !== '') {
+                                    $prio = str_starts_with($t->name, '@phpstan-') ? 3 : (str_starts_with($t->name, '@psalm-') ? 2 : 1);
+                                    if (!isset($paramDocTypes[$pn]) || $prio >= $paramDocTypes[$pn]['prio']) {
+                                        $paramDocTypes[$pn] = ['type' => $pt, 'prio' => $prio];
+                                    }
+                                }
                             }
                         }
                     } catch (\\Throwable $e) {
                     }
                 }
                 $byRefParams = [];
+                $fnParams = [];
+                $sigParams = [];
                 foreach ($st->params as $pi => $pp) {
                     if ($pp->byRef) $byRefParams[$pi] = true;
+                    if ($pp->var instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($pp->var->name)) {
+                        $pName = $pp->var->name;
+                        $natType = formatAstTypeNode($pp->type);
+                        $pType = $paramDocTypes[$pName]['type'] ?? $natType;
+                        $fnParams[] = ['name' => $pName, 'type' => $pType];
+                        $sigParams[] = ($natType !== null ? $natType . ' ' : '') . ($pp->byRef ? '&' : '') . ($pp->variadic ? '...' : '') . '$' . $pName;
+                    }
                 }
+                $natRet = formatAstTypeNode($st->returnType);
+                $fnSig = 'function ' . ($st->byRef ? '&' : '') . $fnName . '(' . implode(', ', $sigParams) . ')' . ($natRet !== null ? ': ' . $natRet : '');
                 $workspaceFunctions[strtolower($fqcn)] = [
+                    'name' => $fnName,
                     'fqcn' => $fqcn,
+                    'namespace' => $nsName,
+                    'file' => $fileName,
+                    'line' => $st->getStartLine(),
+                    'signature' => $fnSig,
                     'returnType' => $retType,
+                    'docType' => $docRetType,
+                    'params' => $fnParams,
+                    'zeroArgs' => count($st->params) === 0,
                     'byRefParams' => $byRefParams,
                 ];
                 $sl = strtolower($fnName);
                 if (!isset($workspaceFnByShort[$sl])) $workspaceFnByShort[$sl] = [];
                 if (!in_array($fqcn, $workspaceFnByShort[$sl], true)) {
                     $workspaceFnByShort[$sl][] = $fqcn;
+                }
+                continue;
+            }
+
+            if ($st instanceof \\PhpParser\\Node\\Stmt\\Const_) {
+                if ($isStub) continue;
+                foreach ($st->consts as $constNode) {
+                    $cName = $constNode->name->toString();
+                    $cFqcn = $nsName !== '' ? $nsName . '\\\\' . $cName : $cName;
+                    $workspaceConstants[strtolower($cFqcn)] = [
+                        'name' => $cName,
+                        'fqcn' => $cFqcn,
+                        'namespace' => $nsName,
+                        'file' => $fileName,
+                        'line' => $st->getStartLine(),
+                        'signature' => 'const ' . $cName,
+                    ];
                 }
                 continue;
             }
@@ -1099,6 +1316,40 @@ function indexAstIntoWorkspace(
             $shortName = $st->name->toString();
             $fqcn = $nsName !== '' ? $nsName . '\\\\' . $shortName : $shortName;
             $lowerFqcn = strtolower($fqcn);
+            $kind = $st instanceof \\PhpParser\\Node\\Stmt\\Interface_
+                ? 'interface'
+                : ($st instanceof \\PhpParser\\Node\\Stmt\\Trait_
+                    ? 'trait'
+                    : ($st instanceof \\PhpParser\\Node\\Stmt\\Enum_ ? 'enum' : 'class'));
+
+            $heritageParts = [];
+            if ($st instanceof \\PhpParser\\Node\\Stmt\\Class_) {
+                if ($st->extends instanceof \\PhpParser\\Node\\Name) {
+                    $heritageParts[] = 'extends ' . $st->extends->toString();
+                }
+                if (!empty($st->implements)) {
+                    $heritageParts[] = 'implements ' . implode(', ', array_map(fn($i) => $i->toString(), $st->implements));
+                }
+            } elseif ($st instanceof \\PhpParser\\Node\\Stmt\\Interface_) {
+                if (!empty($st->extends)) {
+                    $heritageParts[] = 'extends ' . implode(', ', array_map(fn($e) => $e->toString(), $st->extends));
+                }
+            } elseif ($st instanceof \\PhpParser\\Node\\Stmt\\Enum_) {
+                if (!empty($st->implements)) {
+                    $heritageParts[] = 'implements ' . implode(', ', array_map(fn($i) => $i->toString(), $st->implements));
+                }
+            }
+            $heritageSummary = !empty($heritageParts) ? implode(' ', $heritageParts) : null;
+            $clsPrefix = $kind;
+            if ($st instanceof \\PhpParser\\Node\\Stmt\\Class_) {
+                $mods = [];
+                if ($st->isAbstract()) $mods[] = 'abstract';
+                if ($st->isFinal()) $mods[] = 'final';
+                if (method_exists($st, 'isReadonly') && $st->isReadonly()) $mods[] = 'readonly';
+                $mods[] = 'class';
+                $clsPrefix = implode(' ', $mods);
+            }
+            $clsSignature = $clsPrefix . ' ' . $shortName . ($heritageSummary !== null ? ' ' . $heritageSummary : '');
 
             if (!$isStub) {
                 $workspaceClasses[$lowerFqcn] = $fqcn;
@@ -1111,7 +1362,14 @@ function indexAstIntoWorkspace(
 
             if (!isset($classMeta[$lowerFqcn])) {
                 $classMeta[$lowerFqcn] = [
+                    'name' => $shortName,
                     'fqcn' => $fqcn,
+                    'namespace' => $nsName,
+                    'file' => $isStub ? '' : $fileName,
+                    'line' => $st->getStartLine(),
+                    'kind' => $kind,
+                    'signature' => $clsSignature,
+                    'heritageSummary' => $heritageSummary,
                     'isInterface' => $st instanceof \\PhpParser\\Node\\Stmt\\Interface_,
                     'isEnum' => $st instanceof \\PhpParser\\Node\\Stmt\\Enum_,
                     'isBackedEnum' => $st instanceof \\PhpParser\\Node\\Stmt\\Enum_ && $st->scalarType !== null,
@@ -1121,6 +1379,7 @@ function indexAstIntoWorkspace(
                     'hasGet' => false,
                     'hasSet' => false,
                     'templateParams' => [],
+                    'templateDecls' => [],
                     'parents' => [],
                     'traits' => [],
                     'methods' => [],
@@ -1130,7 +1389,21 @@ function indexAstIntoWorkspace(
                     'methodByRef' => [],
                     'properties' => [],
                     'staticProperties' => [],
+                    'methodDetails' => [],
+                    'staticMethodDetails' => [],
+                    'propertyDetails' => [],
+                    'staticPropertyDetails' => [],
+                    'constDetails' => [],
+                    'caseDetails' => [],
                 ];
+            } elseif (!$isStub && ($classMeta[$lowerFqcn]['file'] ?? '') === '') {
+                $classMeta[$lowerFqcn]['name'] = $shortName;
+                $classMeta[$lowerFqcn]['namespace'] = $nsName;
+                $classMeta[$lowerFqcn]['file'] = $fileName;
+                $classMeta[$lowerFqcn]['line'] = $st->getStartLine();
+                $classMeta[$lowerFqcn]['kind'] = $kind;
+                $classMeta[$lowerFqcn]['signature'] = $clsSignature;
+                $classMeta[$lowerFqcn]['heritageSummary'] = $heritageSummary;
             }
 
             $meta = &$classMeta[$lowerFqcn];
@@ -1174,7 +1447,20 @@ function indexAstIntoWorkspace(
                         if ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\TemplateTagValueNode) {
                             if (!in_array($t->value->name, $meta['templateParams'], true)) {
                                 $meta['templateParams'][] = $t->value->name;
+                                $decl = $t->value->name . ($t->value->bound !== null ? ' of ' . (string) $t->value->bound : '');
+                                $meta['templateDecls'][] = $decl;
                             }
+                        } elseif ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\TypeAliasTagValueNode) {
+                            $aliasDef = (string) $t->value->type;
+                            $resolvedDef = resolveDocTypeString($aliasDef, $nsCtx) ?: $aliasDef;
+                            $workspaceTypeAliases[] = [
+                                'name' => $t->value->alias,
+                                'file' => $fileName,
+                                'line' => $st->getStartLine(),
+                                'signature' => 'type ' . $t->value->alias . ' = ' . $aliasDef,
+                                'docType' => $resolvedDef,
+                                'ownerFqcn' => $fqcn,
+                            ];
                         }
                     }
                     $classTemplates = array_fill_keys($meta['templateParams'], true);
@@ -1183,13 +1469,49 @@ function indexAstIntoWorkspace(
                             $pName = ltrim($t->value->propertyName, '$');
                             $pType = resolveDocTypeString((string) $t->value->type, $nsCtx, $classTemplates);
                             $meta['properties'][$pName] = $pType ?: null;
+                            $rawPType = (string) $t->value->type;
+                            $meta['propertyDetails'][$pName] = [
+                                'name' => $pName,
+                                'file' => $fileName,
+                                'line' => $st->getStartLine(),
+                                'isStatic' => false,
+                                'signature' => $t->name . ' ' . $rawPType . ' $' . $pName,
+                                'rawType' => $pType ?: $rawPType,
+                                'docType' => $pType ?: $rawPType,
+                            ];
                         } elseif ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\MethodTagValueNode) {
-                            $mLower = strtolower($t->value->methodName);
+                            $mName = $t->value->methodName;
+                            $mLower = strtolower($mName);
                             $mRet = $t->value->returnType ? resolveDocTypeString((string) $t->value->returnType, $nsCtx, $classTemplates) : null;
                             if ($t->value->isStatic) {
                                 $meta['staticMethods'][$mLower] = $mRet;
                             } else {
                                 $meta['methods'][$mLower] = $mRet;
+                            }
+                            $mParams = [];
+                            $sigParams = [];
+                            foreach ($t->value->parameters as $mp) {
+                                $mpName = ltrim($mp->parameterName, '$');
+                                $mpType = $mp->type ? resolveDocTypeString((string) $mp->type, $nsCtx, $classTemplates) : null;
+                                $mParams[] = ['name' => $mpName, 'type' => $mpType];
+                                $sigParams[] = ($mp->type ? (string) $mp->type . ' ' : '') . '$' . $mpName;
+                            }
+                            $mEntry = [
+                                'name' => $mName,
+                                'file' => $fileName,
+                                'line' => $st->getStartLine(),
+                                'isStatic' => $t->value->isStatic,
+                                'signature' => '@method ' . ($t->value->isStatic ? 'static ' : '') . ($t->value->returnType ? (string) $t->value->returnType . ' ' : '') . $mName . '(' . implode(', ', $sigParams) . ')',
+                                'zeroArgs' => count($mParams) === 0,
+                                'returnType' => $mRet,
+                                'docType' => $mRet,
+                                'params' => $mParams,
+                                'templateParams' => [],
+                            ];
+                            if ($t->value->isStatic) {
+                                $meta['staticMethodDetails'][$mName] = $mEntry;
+                            } else {
+                                $meta['methodDetails'][$mName] = $mEntry;
                             }
                         }
                     }
@@ -1210,8 +1532,31 @@ function indexAstIntoWorkspace(
                             $meta['methods'][strtolower($adapt->newName->toString())] = null;
                         }
                     }
+                } elseif ($member instanceof \\PhpParser\\Node\\Stmt\\ClassConst) {
+                    $cType = formatAstTypeNode($member->type);
+                    foreach ($member->consts as $constItem) {
+                        $cName = $constItem->name->toString();
+                        $meta['constDetails'][$cName] = [
+                            'name' => $cName,
+                            'file' => $fileName,
+                            'line' => $member->getStartLine(),
+                            'kind' => 'constant',
+                            'signature' => 'const ' . ($cType !== null ? $cType . ' ' : '') . $cName,
+                        ];
+                    }
+                } elseif (class_exists(\\PhpParser\\Node\\Stmt\\EnumCase::class) && $member instanceof \\PhpParser\\Node\\Stmt\\EnumCase) {
+                    $ecName = $member->name->toString();
+                    $meta['caseDetails'][$ecName] = [
+                        'name' => $ecName,
+                        'file' => $fileName,
+                        'line' => $member->getStartLine(),
+                        'kind' => 'case',
+                        'signature' => 'case ' . $ecName,
+                    ];
                 } elseif ($member instanceof \\PhpParser\\Node\\Stmt\\Property) {
                     $propType = extractNativeTypeStr($member->type);
+                    $natPropStr = formatAstTypeNode($member->type);
+                    $docPropStr = null;
                     $pDoc = $member->getDocComment()?->getText() ?? '';
                     if ($pDoc !== '') {
                         try {
@@ -1219,19 +1564,38 @@ function indexAstIntoWorkspace(
                             foreach ($pDocNode->getTags() as $t) {
                                 if ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\VarTagValueNode) {
                                     $dt = resolveDocTypeString((string) $t->value->type, $nsCtx, $classTemplates);
-                                    if ($dt !== '') $propType = $dt;
+                                    if ($dt !== '') {
+                                        $propType = $dt;
+                                        $docPropStr = $dt;
+                                    }
                                     break;
                                 }
                             }
                         } catch (\\Throwable $e) {
                         }
                     }
+                    $vis = $member->isPrivate() ? 'private' : ($member->isProtected() ? 'protected' : 'public');
+                    $mods = [$vis];
+                    if ($member->isStatic()) $mods[] = 'static';
+                    if (method_exists($member, 'isReadonly') && $member->isReadonly()) $mods[] = 'readonly';
+                    if ($natPropStr !== null) $mods[] = $natPropStr;
                     foreach ($member->props as $propItem) {
                         $pName = $propItem->name->toString();
+                        $pEntry = [
+                            'name' => $pName,
+                            'file' => $fileName,
+                            'line' => $member->getStartLine(),
+                            'isStatic' => $member->isStatic(),
+                            'signature' => implode(' ', $mods) . ' $' . $pName,
+                            'rawType' => $propType,
+                            'docType' => $docPropStr,
+                        ];
                         if ($member->isStatic()) {
                             $meta['staticProperties'][$pName] = $propType;
+                            $meta['staticPropertyDetails'][$pName] = $pEntry;
                         } else {
                             $meta['properties'][$pName] = $propType;
+                            $meta['propertyDetails'][$pName] = $pEntry;
                         }
                     }
                 } elseif ($member instanceof \\PhpParser\\Node\\Stmt\\ClassMethod) {
@@ -1243,6 +1607,7 @@ function indexAstIntoWorkspace(
                     elseif ($mLower === '__set') $meta['hasSet'] = true;
 
                     $retType = extractNativeTypeStr($member->returnType);
+                    $docRetType = null;
                     $paramDocTypes = [];
                     $methodTemplates = [];
                     $mDoc = $member->getDocComment()?->getText() ?? '';
@@ -1258,7 +1623,10 @@ function indexAstIntoWorkspace(
                             foreach ($mDocNode->getTags() as $t) {
                                 if ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ReturnTagValueNode) {
                                     $rt = resolveDocTypeString((string) $t->value->type, $nsCtx, $combinedTemplates);
-                                    if ($rt !== '') $retType = $rt;
+                                    if ($rt !== '') {
+                                        $retType = $rt;
+                                        $docRetType = $rt;
+                                    }
                                 } elseif ($t->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ParamTagValueNode) {
                                     $pn = ltrim($t->value->parameterName, '$');
                                     $pt = resolveDocTypeString((string) $t->value->type, $nsCtx, $combinedTemplates);
@@ -1281,14 +1649,17 @@ function indexAstIntoWorkspace(
                     }
 
                     $methodParamList = [];
+                    $sigParams = [];
                     foreach ($member->params as $pi => $mp) {
                         if ($mp->byRef) {
                             $meta['methodByRef'][$mLower][$pi] = true;
                         }
                         if ($mp->var instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($mp->var->name)) {
                             $pName = $mp->var->name;
+                            $natParamStr = formatAstTypeNode($mp->type);
                             $pType = $paramDocTypes[$pName]['type'] ?? extractNativeTypeStr($mp->type);
-                            if ($pType === null && $mp->flags !== 0) {
+                            $promotedDoc = null;
+                            if ($mp->flags !== 0) {
                                 $pDoc = $mp->getDocComment()?->getText() ?? '';
                                 if ($pDoc !== '') {
                                     try {
@@ -1297,7 +1668,8 @@ function indexAstIntoWorkspace(
                                             if ($ptag->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\VarTagValueNode) {
                                                 $vt = resolveDocTypeString((string) $ptag->value->type, $nsCtx, $classTemplates);
                                                 if ($vt !== '') {
-                                                    $pType = $vt;
+                                                    $promotedDoc = $vt;
+                                                    if ($pType === null) $pType = $vt;
                                                     break;
                                                 }
                                             }
@@ -1307,14 +1679,51 @@ function indexAstIntoWorkspace(
                                 }
                             }
                             $methodParamList[$pi] = ['name' => $pName, 'type' => $pType];
+                            $sigParams[] = ($natParamStr !== null ? $natParamStr . ' ' : '') . ($mp->byRef ? '&' : '') . ($mp->variadic ? '...' : '') . '$' . $pName;
                             if ($mLower === '__construct' && $mp->flags !== 0) {
                                 $meta['properties'][$pName] = $pType;
+                                $meta['propertyDetails'][$pName] = [
+                                    'name' => $pName,
+                                    'file' => $fileName,
+                                    'line' => $mp->getStartLine(),
+                                    'isStatic' => false,
+                                    'signature' => ($natParamStr !== null ? $natParamStr . ' ' : '') . '$' . $pName,
+                                    'rawType' => $pType,
+                                    'docType' => $promotedDoc ?? ($paramDocTypes[$pName]['type'] ?? null),
+                                ];
                             }
                         }
                     }
                     $meta['methodParams'][$mLower] = $methodParamList;
-                    if (!empty($methodTemplates)) {
-                        $meta['methodTemplates'][$mLower] = array_keys($methodTemplates);
+                    $mTmplKeys = !empty($methodTemplates) ? array_keys($methodTemplates) : [];
+                    if (!empty($mTmplKeys)) {
+                        $meta['methodTemplates'][$mLower] = $mTmplKeys;
+                    }
+
+                    $vis = $member->isPrivate() ? 'private' : ($member->isProtected() ? 'protected' : 'public');
+                    $mMods = [$vis];
+                    if ($member->isStatic()) $mMods[] = 'static';
+                    if ($member->isAbstract()) $mMods[] = 'abstract';
+                    if ($member->isFinal()) $mMods[] = 'final';
+                    $natRetStr = formatAstTypeNode($member->returnType);
+                    $mSig = implode(' ', $mMods) . ' function ' . ($member->byRef ? '&' : '') . $mName . '(' . implode(', ', $sigParams) . ')' . ($natRetStr !== null ? ': ' . $natRetStr : '');
+
+                    $mDetailEntry = [
+                        'name' => $mName,
+                        'file' => $fileName,
+                        'line' => $member->getStartLine(),
+                        'isStatic' => $member->isStatic(),
+                        'signature' => $mSig,
+                        'zeroArgs' => count($member->params) === 0,
+                        'returnType' => $retType,
+                        'docType' => $docRetType,
+                        'params' => array_values($methodParamList),
+                        'templateParams' => $mTmplKeys,
+                    ];
+                    if ($member->isStatic()) {
+                        $meta['staticMethodDetails'][$mName] = $mDetailEntry;
+                    } else {
+                        $meta['methodDetails'][$mName] = $mDetailEntry;
                     }
                 }
             }
@@ -1496,6 +1905,10 @@ $workspaceByShort = [
 $classMeta = [];
 $workspaceFunctions = [];
 $workspaceFnByShort = [];
+$workspaceConstants = [];
+$workspaceTypeAliases = [];
+$referencedBuiltins = [];
+$activeFileScopes = [];
 
 $ast = null;
 $hasSyntaxError = false;
@@ -1551,7 +1964,7 @@ foreach ($allFiles as $fileName => $fileContent) {
         $eh = new \\PhpParser\\ErrorHandler\\Collecting();
         $sibAst = $parser->parse(str_replace(["\\r\\n", "\\r"], "\\n", $fileContent), $eh);
         if ($sibAst !== null) {
-            indexAstIntoWorkspace($sibAst, false, $docLexer, $phpDocParser, $workspaceClasses, $workspaceByShort, $classMeta, $workspaceFunctions, $workspaceFnByShort);
+            indexAstIntoWorkspace($sibAst, false, $fileName, $docLexer, $phpDocParser, $workspaceClasses, $workspaceByShort, $classMeta, $workspaceFunctions, $workspaceFnByShort, $workspaceConstants, $workspaceTypeAliases);
         }
     } catch (\\Throwable $e) {
     }
@@ -1559,7 +1972,7 @@ foreach ($allFiles as $fileName => $fileContent) {
 
 if ($ast !== null) {
     try {
-        indexAstIntoWorkspace($ast, $isStubFile, $docLexer, $phpDocParser, $workspaceClasses, $workspaceByShort, $classMeta, $workspaceFunctions, $workspaceFnByShort);
+        indexAstIntoWorkspace($ast, $isStubFile, $activeFile, $docLexer, $phpDocParser, $workspaceClasses, $workspaceByShort, $classMeta, $workspaceFunctions, $workspaceFnByShort, $workspaceConstants, $workspaceTypeAliases);
     } catch (\\Throwable $e) {
     }
 }
@@ -1569,7 +1982,7 @@ foreach ($stubFilesToIndex as $fileName => $fileContent) {
         $eh = new \\PhpParser\\ErrorHandler\\Collecting();
         $stubAst = $parser->parse(str_replace(["\\r\\n", "\\r"], "\\n", $fileContent), $eh);
         if ($stubAst !== null) {
-            indexAstIntoWorkspace($stubAst, true, $docLexer, $phpDocParser, $workspaceClasses, $workspaceByShort, $classMeta, $workspaceFunctions, $workspaceFnByShort);
+            indexAstIntoWorkspace($stubAst, true, $fileName, $docLexer, $phpDocParser, $workspaceClasses, $workspaceByShort, $classMeta, $workspaceFunctions, $workspaceFnByShort, $workspaceConstants, $workspaceTypeAliases);
         }
     } catch (\\Throwable $e) {
     }
@@ -1583,25 +1996,39 @@ if ($ast !== null) {
         $buildNsInfo = function (array $stmts, string $nsName, int $startLine, int $endLine) use (&$nsContexts, &$classDocMeta): void {
             $imports = [];
             $fnImports = [];
+            $rawImports = [];
+            $rawFnImports = [];
+            $rawConstImports = [];
             foreach ($stmts as $st) {
                 if ($st instanceof \\PhpParser\\Node\\Stmt\\Use_) {
                     foreach ($st->uses as $u) {
-                        $alias = strtolower($u->getAlias()->toString());
+                        $origAlias = $u->getAlias()->toString();
+                        $alias = strtolower($origAlias);
                         if ($st->type === \\PhpParser\\Node\\Stmt\\Use_::TYPE_NORMAL) {
                             $imports[$alias] = $u->name->toString();
+                            $rawImports[$origAlias] = $u->name->toString();
                         } elseif ($st->type === \\PhpParser\\Node\\Stmt\\Use_::TYPE_FUNCTION) {
                             $fnImports[$alias] = $u->name->toString();
+                            $rawFnImports[$origAlias] = $u->name->toString();
+                        } elseif ($st->type === \\PhpParser\\Node\\Stmt\\Use_::TYPE_CONSTANT) {
+                            $rawConstImports[$origAlias] = $u->name->toString();
                         }
                     }
                 } elseif ($st instanceof \\PhpParser\\Node\\Stmt\\GroupUse) {
                     $prefix = $st->prefix->toString();
                     foreach ($st->uses as $u) {
                         $eff = $u->type === \\PhpParser\\Node\\Stmt\\Use_::TYPE_UNKNOWN ? $st->type : $u->type;
-                        $alias = strtolower($u->getAlias()->toString());
+                        $origAlias = $u->getAlias()->toString();
+                        $alias = strtolower($origAlias);
+                        $targetFqcn = $prefix . '\\\\' . $u->name->toString();
                         if ($eff === \\PhpParser\\Node\\Stmt\\Use_::TYPE_NORMAL) {
-                            $imports[$alias] = $prefix . '\\\\' . $u->name->toString();
+                            $imports[$alias] = $targetFqcn;
+                            $rawImports[$origAlias] = $targetFqcn;
                         } elseif ($eff === \\PhpParser\\Node\\Stmt\\Use_::TYPE_FUNCTION) {
-                            $fnImports[$alias] = $prefix . '\\\\' . $u->name->toString();
+                            $fnImports[$alias] = $targetFqcn;
+                            $rawFnImports[$origAlias] = $targetFqcn;
+                        } elseif ($eff === \\PhpParser\\Node\\Stmt\\Use_::TYPE_CONSTANT) {
+                            $rawConstImports[$origAlias] = $targetFqcn;
                         }
                     }
                 } elseif (
@@ -1623,6 +2050,9 @@ if ($ast !== null) {
                 'endLine' => $endLine,
                 'imports' => $imports,
                 'fnImports' => $fnImports,
+                'rawImports' => $rawImports,
+                'rawFnImports' => $rawFnImports,
+                'rawConstImports' => $rawConstImports,
             ];
         };
 
@@ -1874,6 +2304,8 @@ if ($ast !== null) {
                 public array $classStack = [];
                 public array $classTemplatesStack = [[]];
                 public array $nsStack = [''];
+                public array $referencedBuiltins = [];
+                public array $activeFileScopes = [];
 
                 public function __construct(
                     array &$wc,
@@ -1938,6 +2370,10 @@ if ($ast !== null) {
                     $resolved = $nameNode->getAttribute('resolvedName');
                     $fqcn = $resolved instanceof \\PhpParser\\Node\\Name ? $resolved->toString() : $rawName;
                     if (classLikeExists($fqcn, $this->workspaceClasses)) {
+                        $cleanFqcn = ltrim($fqcn, '\\\\');
+                        if (!isset($this->workspaceClasses[strtolower($cleanFqcn)])) {
+                            $this->referencedBuiltins[strtolower($cleanFqcn)] = $cleanFqcn;
+                        }
                         return;
                     }
                     $parts = explode('\\\\', $rawName);
@@ -2408,6 +2844,25 @@ if ($ast !== null) {
                         $node instanceof \\PhpParser\\Node\\Expr\\ArrowFunction ||
                         (class_exists(\\PhpParser\\Node\\PropertyHook::class) && $node instanceof \\PhpParser\\Node\\PropertyHook)
                     ) {
+                        if (
+                            $node instanceof \\PhpParser\\Node\\Stmt\\Function_ ||
+                            $node instanceof \\PhpParser\\Node\\Stmt\\ClassMethod ||
+                            $node instanceof \\PhpParser\\Node\\Expr\\Closure ||
+                            $node instanceof \\PhpParser\\Node\\Expr\\ArrowFunction
+                        ) {
+                            $topVars = end($this->varScopeStack);
+                            if (!empty($topVars)) {
+                                $prefixed = [];
+                                foreach ($topVars as $vk => $vt) {
+                                    $prefixed['$' . $vk] = $vt;
+                                }
+                                $this->activeFileScopes[] = [
+                                    'startLine' => $node->getStartLine(),
+                                    'endLine' => $node->getEndLine(),
+                                    'varTypes' => $prefixed,
+                                ];
+                            }
+                        }
                         array_pop($this->varScopeStack);
                         array_pop($this->definedScopeStack);
                         array_pop($this->scopeDisabledStack);
@@ -2419,6 +2874,30 @@ if ($ast !== null) {
             $walkTraverser = new \\PhpParser\\NodeTraverser();
             $walkTraverser->addVisitor($checkVisitor);
             $walkTraverser->traverse($ast);
+
+            $activeFileScopes = $checkVisitor->activeFileScopes;
+            $topGlobalVars = $checkVisitor->varScopeStack[0] ?? [];
+            if (!empty($topGlobalVars)) {
+                $prefixedGlobal = [];
+                foreach ($topGlobalVars as $vk => $vt) {
+                    $prefixedGlobal['$' . $vk] = $vt;
+                }
+                $activeFileScopes[] = [
+                    'startLine' => 1,
+                    'endLine' => substr_count($source, "\\n") + 1,
+                    'varTypes' => $prefixedGlobal,
+                ];
+            }
+            $referencedBuiltins = $checkVisitor->referencedBuiltins;
+            foreach ($nsContexts as $ctx) {
+                foreach ($ctx['imports'] ?? [] as $impFqcn) {
+                    $cleanImp = ltrim($impFqcn, '\\\\');
+                    $impLower = strtolower($cleanImp);
+                    if (!isset($workspaceClasses[$impLower]) && classLikeExists($cleanImp, $workspaceClasses)) {
+                        $referencedBuiltins[$impLower] = $cleanImp;
+                    }
+                }
+            }
         }
     } catch (\\Throwable $e) {
     }
@@ -2708,7 +3187,75 @@ try {
 } catch (\\Throwable $e) {
 }
 
-echo json_encode($diagnostics);
+$serializedClasses = [];
+foreach ($classMeta as $m) {
+    if (($m['file'] ?? '') === '') continue;
+    $serializedClasses[] = [
+        'name' => $m['name'] ?? basename(str_replace('\\\\', '/', $m['fqcn'])),
+        'fqcn' => $m['fqcn'],
+        'namespace' => $m['namespace'] ?? '',
+        'file' => $m['file'],
+        'line' => $m['line'] ?? 1,
+        'kind' => $m['kind'] ?? 'class',
+        'signature' => $m['signature'] ?? ('class ' . $m['fqcn']),
+        'heritageSummary' => $m['heritageSummary'] ?? null,
+        'templateParams' => $m['templateParams'] ?? [],
+        'templateDecls' => $m['templateDecls'] ?? [],
+        'parents' => array_values(array_unique($m['parents'] ?? [])),
+        'traits' => array_values(array_unique($m['traits'] ?? [])),
+        'methods' => array_values($m['methodDetails'] ?? []),
+        'staticMethods' => array_values($m['staticMethodDetails'] ?? []),
+        'properties' => array_values($m['propertyDetails'] ?? []),
+        'staticProperties' => array_values($m['staticPropertyDetails'] ?? []),
+        'constants' => array_values($m['constDetails'] ?? []),
+        'cases' => array_values($m['caseDetails'] ?? []),
+        'isBuiltin' => false,
+    ];
+}
+
+$serializedBuiltins = [];
+$seenBuiltins = [];
+$extraTargets = [];
+$builtinQueue = array_values($referencedBuiltins ?? []);
+foreach ($builtinQueue as $bFqcn) {
+    $bl = strtolower(ltrim($bFqcn, '\\\\'));
+    if (isset($seenBuiltins[$bl]) || isset($workspaceClasses[$bl]) || count($serializedBuiltins) >= 25) continue;
+    $seenBuiltins[$bl] = true;
+    $entry = serializeBuiltinClass($bFqcn, $extraTargets);
+    if ($entry !== null) $serializedBuiltins[] = $entry;
+}
+foreach ($extraTargets as $bl => $bFqcn) {
+    if (isset($seenBuiltins[$bl]) || isset($workspaceClasses[$bl]) || count($serializedBuiltins) >= 35) continue;
+    $seenBuiltins[$bl] = true;
+    $dummy = [];
+    $entry = serializeBuiltinClass($bFqcn, $dummy);
+    if ($entry !== null) $serializedBuiltins[] = $entry;
+}
+
+$serializedActiveImports = [];
+foreach ($nsContexts as $ctx) {
+    $serializedActiveImports[] = [
+        'startLine' => $ctx['startLine'],
+        'endLine' => $ctx['endLine'],
+        'imports' => $ctx['rawImports'] ?? [],
+        'functionImports' => $ctx['rawFnImports'] ?? [],
+        'constImports' => $ctx['rawConstImports'] ?? [],
+    ];
+}
+
+echo json_encode([
+    'diagnostics' => $diagnostics,
+    'symbols' => [
+        'activeFile' => $activeFile,
+        'classes' => $serializedClasses,
+        'builtins' => $serializedBuiltins,
+        'functions' => array_values($workspaceFunctions),
+        'constants' => array_values($workspaceConstants ?? []),
+        'typeAliases' => $workspaceTypeAliases ?? [],
+        'activeFileImports' => $serializedActiveImports,
+        'activeFileScopes' => $activeFileScopes ?? [],
+    ],
+]);
 `;
 
 function sanitizeOutput(text: string): string {
@@ -3135,12 +3682,18 @@ async function lintCode(
   if (!php || !isReady) return;
 
   try {
+    const resolvedActive = activeFile || 'index.php';
+    const filesMap: Record<string, string> =
+      files && typeof files === 'object'
+        ? files
+        : { [resolvedActive]: code || '' };
+
     php.writeFile(
       '/workspace/lint_payload.json',
       JSON.stringify({
-        activeFile: activeFile || 'index.php',
+        activeFile: resolvedActive,
         code: code || '',
-        files: files && typeof files === 'object' ? files : { [activeFile || 'index.php']: code || '' },
+        files: filesMap,
       })
     );
     const runResult = await php.runStream({
@@ -3148,11 +3701,22 @@ async function lintCode(
     });
 
     const rawJson = await runResult.stdoutText;
-    let diagnostics = [];
+    let diagnostics: any[] = [];
+    let symbols: any = null;
     try {
-      const parsed = JSON.parse(rawJson || '[]');
+      const parsed = JSON.parse(rawJson || '{}');
       if (Array.isArray(parsed)) {
         diagnostics = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.diagnostics)) diagnostics = parsed.diagnostics;
+        if (parsed.symbols && typeof parsed.symbols === 'object') {
+          const fileHashes: Record<string, string> = {};
+          for (const [fName, fContent] of Object.entries(filesMap)) {
+            fileHashes[fName] = hashContent(fContent || '');
+          }
+          parsed.symbols.fileHashes = fileHashes;
+          symbols = parsed.symbols;
+        }
       }
     } catch {}
 
@@ -3161,6 +3725,7 @@ async function lintCode(
       file: activeFile,
       revision,
       diagnostics,
+      symbols,
     });
   } catch {
     self.postMessage({
@@ -3168,6 +3733,7 @@ async function lintCode(
       file: activeFile,
       revision,
       diagnostics: [],
+      symbols: null,
     });
   }
 }
