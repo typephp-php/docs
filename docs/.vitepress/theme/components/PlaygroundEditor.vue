@@ -15,10 +15,14 @@ import { linter, lintGutter, setDiagnostics, type Diagnostic } from '@codemirror
 import { php } from '@codemirror/lang-php';
 import { oneDark } from './scripts/theme-one-dark';
 import { oneLight } from './scripts/theme-one-light';
-import { keymap } from '@codemirror/view';
+import { keymap, tooltips } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
+import {
+  buildImportChangeForLine,
+  type WasmProjectSymbols,
+} from './scripts/php-symbol-index';
 import { createPhpdocAutocomplete } from './scripts/phpdoc-autocomplete';
 import {
   createPhpdocGotoDefinition,
@@ -28,12 +32,20 @@ import {
 import { formatPhpCode } from './scripts/php-formatter';
 import { indentUnit } from '@codemirror/language';
 
+export interface EditorDiagnosticQuickFix {
+  kind: 'import' | 'import-function';
+  fqcn: string;
+  shortName: string;
+  line: number;
+}
+
 export interface EditorDiagnostic {
   from: number;
   to: number;
   severity: 'error' | 'warning' | 'info';
   message: string;
   source?: string;
+  quickFix?: EditorDiagnosticQuickFix;
 }
 
 const props = withDefaults(defineProps<{
@@ -43,12 +55,14 @@ const props = withDefaults(defineProps<{
   projectFiles?: Record<string, string>;
   activeFile?: string;
   diagnostics?: EditorDiagnostic[];
+  wasmSymbols?: WasmProjectSymbols | null;
 }>(), {
   readOnly: false,
   fontSize: 13.5,
   projectFiles: undefined,
   activeFile: undefined,
   diagnostics: () => [],
+  wasmSymbols: null,
 });
 
 const emit = defineEmits<{
@@ -115,6 +129,17 @@ onMounted(() => {
       phpdocKeymap,
       basicSetup,
       indentUnit.of('    '),
+      tooltips({
+        position: 'fixed',
+        tooltipSpace() {
+          return {
+            top: 64,
+            left: 8,
+            right: window.innerWidth - 8,
+            bottom: window.innerHeight - 8,
+          };
+        },
+      }),
       linter(null),
       lintGutter(),
       php(),
@@ -122,11 +147,13 @@ onMounted(() => {
       createPhpdocAutocomplete(() => ({
         files: props.projectFiles,
         activeFile: props.activeFile,
+        wasmSymbols: props.wasmSymbols,
       })),
       createPhpdocGotoDefinition(
         () => ({
           files: props.projectFiles,
           activeFile: props.activeFile,
+          wasmSymbols: props.wasmSymbols,
         }),
         handleGotoTarget
       ),
@@ -148,6 +175,10 @@ onMounted(() => {
     state: startState,
     parent: editorContainer.value
   });
+
+  if (props.diagnostics && props.diagnostics.length > 0) {
+    applyDiagnostics(props.diagnostics);
+  }
 });
 
 watch(isDark, (newDark) => {
@@ -189,12 +220,33 @@ function applyDiagnostics(items: EditorDiagnostic[]) {
   const mapped: Diagnostic[] = (items || []).map((item) => {
     const from = Math.max(0, Math.min(maxLen, item.from));
     const to = Math.max(from, Math.min(maxLen, item.to));
+    const fix = item.quickFix;
     return {
       from,
       to,
       severity: item.severity,
       message: item.message,
       source: item.source,
+      actions: fix
+        ? [
+            {
+              name: fix.kind === 'import-function'
+                ? `Import function ${fix.fqcn}`
+                : `Import ${fix.fqcn}`,
+              apply(editorView) {
+                const change = buildImportChangeForLine(
+                  editorView.state.doc,
+                  fix.line,
+                  fix.fqcn,
+                  fix.kind === 'import-function' ? 'function' : 'class'
+                );
+                if (change) {
+                  editorView.dispatch({ changes: change });
+                }
+              },
+            },
+          ]
+        : undefined,
     };
   });
   view.dispatch(setDiagnostics(view.state, mapped));
@@ -558,6 +610,53 @@ defineExpose({
   text-overflow: ellipsis;
 }
 
+.playground-editor-wrapper :deep(.cm-goto-kind.kind-variable) {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-decl) {
+  font-size: 11px;
+  color: var(--vp-c-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-decl code) {
+  color: var(--vp-c-text-2);
+}
+
+.playground-editor-wrapper :deep(.cm-goto-inferred) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-inferred-badge) {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--vp-font-family-base);
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.playground-editor-wrapper :deep(.cm-goto-inferred-code) {
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--vp-c-brand-1, #38bdf8);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .playground-editor-wrapper :deep(.cm-goto-tooltip-bottom) {
   display: flex;
   align-items: center;
@@ -685,6 +784,27 @@ defineExpose({
   color: var(--vp-c-text-3);
 }
 
+.playground-editor-wrapper :deep(.cm-diagnosticAction) {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 3px 8px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--vp-c-brand-soft, rgba(56, 189, 248, 0.14));
+  color: var(--vp-c-brand-1, #38bdf8);
+  cursor: pointer;
+}
+
+.playground-editor-wrapper :deep(.cm-diagnosticAction:hover) {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
 .playground-editor-wrapper :deep(.cm-matchingBracket) {
   background-color: rgba(56, 189, 248, 0.18) !important;
   outline: 1px solid rgba(56, 189, 248, 0.45);
@@ -692,8 +812,7 @@ defineExpose({
 }
 
 .playground-editor-wrapper :deep(.cm-nonmatchingBracket) {
-  background-color: rgba(239, 68, 68, 0.22) !important;
-  outline: 1px solid rgba(239, 68, 68, 0.55);
-  border-radius: 2px;
+  background-color: transparent !important;
+  outline: none !important;
 }
 </style>

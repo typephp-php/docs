@@ -37,7 +37,7 @@ export default withMermaid(
         }
       ],
       ['meta', { name: 'author', content: 'Reymart Calicdan' }],
-      ['meta', { name: 'keywords', content: 'TypePHP, PHP, Runtime Type Safety, Reified Generics, PHPDoc, PHPStan, Psalm, Pest, Type Enforcement, Static Analysis' }],
+      ['meta', { name: 'keywords', content: 'TypePHP, PHP Generics, PHP, Runtime Type Safety, Reified Generics, PHPDoc, PHPStan, Psalm, Pest, Type Enforcement, Static Analysis' }],
       ['link', { rel: 'prefetch', href: '/wasm/typephp-runtime.json.gz', as: 'fetch', crossorigin: 'anonymous' }],
       ['link', { rel: 'prefetch', href: '/wasm/typephp-runtime.json', as: 'fetch' }],
 
