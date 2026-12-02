@@ -11,6 +11,7 @@ import { forEachDiagnostic } from '@codemirror/lint';
 import {
   extractShapeFields,
   parseGenericTypeExpr,
+  readBalancedGroup,
   substituteTemplates,
 } from './php-type-algebra';
 import {
@@ -272,13 +273,15 @@ function resolveSymbolAtPos(
   if (col > text.length) return null;
 
   let start = col;
-  if (start > 0 && !isIdentChar(text[start] || '') && isIdentChar(text[start - 1])) {
+  if (text[start] === '$' && isIdentChar(text[start + 1] || '')) {
+    start++;
+  } else if (start > 0 && !isIdentChar(text[start] || '') && isIdentChar(text[start - 1])) {
     start--;
   }
   if (!isIdentChar(text[start] || '')) return null;
 
   while (start > 0 && isIdentChar(text[start - 1])) start--;
-  let end = col;
+  let end = start;
   while (end < text.length && isIdentChar(text[end])) end++;
 
   const word = text.slice(start, end);
@@ -292,7 +295,8 @@ function resolveSymbolAtPos(
   const { activeBlock, enclosingClass, varDeclLines, varTypes } = computeEffectiveVarTypes(
     project,
     line.number,
-    true
+    true,
+    view.state.doc
   );
 
   const from = line.from + start;
@@ -504,7 +508,30 @@ function resolveSymbolAtPos(
   if (alias) return finalizeHit(aliasToTarget(alias));
 
   const cls = resolveClassInfo(word, activeBlock, project);
-  if (cls) return finalizeHit(classToTarget(cls));
+  if (cls) {
+    const target = classToTarget(cls);
+    if (cls.templateParams.length > 0 && /\bnew\s+$/.test(beforeWord)) {
+      const restLine = text.slice(end);
+      const openIdx = restLine.search(/\S/);
+      if (openIdx !== -1 && restLine[openIdx] === '(') {
+        const closeIdx = readBalancedGroup(restLine, openIdx, '(', ')');
+        if (closeIdx !== -1) {
+          const newExpr = `new ${word}${restLine.slice(0, closeIdx + 1)}`;
+          const inferred = resolveExpressionType(
+            newExpr,
+            enclosingClass,
+            activeBlock,
+            varTypes,
+            project
+          );
+          if (inferred && inferred.includes('<')) {
+            target.inferredType = inferred;
+          }
+        }
+      }
+    }
+    return finalizeHit(target);
+  }
 
   const importedFn = activeBlock.functionImports.get(word);
   if (importedFn) {

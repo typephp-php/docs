@@ -535,6 +535,18 @@ export function matchTemplatePattern(
     return;
   }
 
+  const pCall = parseCallableTypeExpr(cleanPat);
+  const aCall = parseCallableTypeExpr(cleanAct);
+  if (pCall && aCall) {
+    for (let i = 0; i < pCall.params.length && i < aCall.params.length; i++) {
+      matchTemplatePattern(pCall.params[i].type, aCall.params[i].type, templateSet, bindings);
+    }
+    if (pCall.returnType && aCall.returnType) {
+      matchTemplatePattern(pCall.returnType, aCall.returnType, templateSet, bindings);
+    }
+    return;
+  }
+
   const p = parseGenericTypeExpr(cleanPat);
   const a = parseGenericTypeExpr(cleanAct);
   if (p.args.length === 0) return;
@@ -963,4 +975,55 @@ export function extractStringLiterals(typeExpr: string): string[] {
     }
   }
   return literals;
+}
+
+export interface ParsedCallableType {
+  kind: string;
+  params: Array<{ name: string | null; type: string }>;
+  returnType: string | null;
+}
+
+export function parseCallableTypeExpr(typeExpr: string): ParsedCallableType | null {
+  const clean = stripNullable(typeExpr);
+  if (!clean) return null;
+
+  const head =
+    /^(?:\\)?(callable|Closure|closure|pure-callable|pure-Closure|pure-closure|static-closure|static-Closure)\s*\(/.exec(
+      clean
+    );
+  if (!head) return null;
+
+  const openParen = head[0].length - 1;
+  const closeParen = readBalancedGroup(clean, openParen, '(', ')');
+  if (closeParen === -1) return null;
+
+  const paramsInner = clean.slice(openParen + 1, closeParen).trim();
+  const params: Array<{ name: string | null; type: string }> = [];
+
+  if (paramsInner) {
+    for (const seg of splitTopLevelCommas(paramsInner)) {
+      const { typeExpr: pType, rest } = extractLeadingTypeExpr(seg);
+      const cleanPType = pType
+        .replace(/\.\.\.\s*$/, '')
+        .replace(/&\s*$/, '')
+        .trim();
+      const vm = /^(?:(?:\.\.\.|&)\s*)*\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(rest);
+      params.push({
+        name: vm ? vm[1] : null,
+        type: cleanPType || 'mixed',
+      });
+    }
+  }
+
+  let returnType: string | null = null;
+  const afterParen = clean.slice(closeParen + 1).trim();
+  if (afterParen.startsWith(':')) {
+    let rawRet = afterParen.slice(1).trim();
+    if (rawRet.startsWith('(') && readBalancedGroup(rawRet, 0, '(', ')') === rawRet.length - 1) {
+      rawRet = rawRet.slice(1, -1).trim();
+    }
+    if (rawRet) returnType = rawRet;
+  }
+
+  return { kind: head[1], params, returnType };
 }

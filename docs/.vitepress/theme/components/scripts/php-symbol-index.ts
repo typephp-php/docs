@@ -11,6 +11,7 @@ import {
   hashContent,
   matchTemplatePattern,
   mergeShapeTypes,
+  parseCallableTypeExpr,
   parseDocblockTags,
   parseGenericTypeExpr,
   parseMagicMethodLine,
@@ -156,7 +157,7 @@ export interface NamespaceBlock {
 export interface InferenceEvent {
   line: number;
   varName: string;
-  kind: 'assign' | 'method' | 'expr' | 'foreachElem' | 'destructure' | 'arrayPush';
+  kind: 'assign' | 'method' | 'expr' | 'foreachElem' | 'destructure' | 'arrayPush' | 'closureBody';
   typeExpr?: string;
   methodName?: string;
   argsText?: string;
@@ -164,6 +165,8 @@ export interface InferenceEvent {
   keyVarName?: string;
   pushKeyIsString?: boolean;
   destructureTargets?: Array<{ varName: string; keyExpr: string }>;
+  closureParams?: MemberParam[];
+  closureReturnExpr?: string;
 }
 
 export interface VariableScope {
@@ -177,6 +180,8 @@ export interface VariableScope {
   varTypes: Map<string, string>;
   varDeclLines: Map<string, number>;
   events: InferenceEvent[];
+  paramNames?: string[];
+  closureStartCol?: number;
 }
 
 export interface FileSymbolIndex {
@@ -785,6 +790,9 @@ interface PendingFnSignature {
   registeredMethod: IndexedMethod | null;
   registeredFn: IndexedFunction | null;
   signatureHeader: string;
+  outerScope: VariableScope;
+  assignedVarName?: string;
+  closureEvent?: InferenceEvent;
 }
 
 interface PendingStatement {
@@ -857,6 +865,8 @@ function parseParameterFragment(
   const vKey = `$${paramName}`;
   recordVar(pendingSig.scope, vKey);
   pendingSig.scope.varDeclLines.set(vKey, lineNum);
+  if (!pendingSig.scope.paramNames) pendingSig.scope.paramNames = [];
+  pendingSig.scope.paramNames.push(vKey);
   if (effectiveType && !pendingSig.scope.varTypes.has(vKey)) {
     pendingSig.scope.varTypes.set(vKey, effectiveType);
   }
@@ -951,6 +961,34 @@ function finalizePendingSignature(
     symbols.functionsByShort.set(pendingSig.fnName, fnEntry);
     pendingSig.registeredFn = fnEntry;
   }
+
+  if (pendingSig.isClosure && pendingSig.assignedVarName) {
+    const paramTypesStr = pendingSig.params
+      .map((p) => (p.type ? `${p.type} $${p.name}` : `mixed $${p.name}`))
+      .join(', ');
+    const retStr = pendingSig.docRetType ?? pendingSig.nativeRetType;
+    if (retStr) {
+      const closureType = `Closure(${paramTypesStr}): ${retStr}`;
+      pendingSig.outerScope.varTypes.set(pendingSig.assignedVarName, closureType);
+      const ev: InferenceEvent = {
+        line: pendingSig.startLine,
+        varName: pendingSig.assignedVarName,
+        kind: 'assign',
+        typeExpr: closureType,
+      };
+      pendingSig.outerScope.events.push(ev);
+      pendingSig.closureEvent = ev;
+    } else {
+      const ev: InferenceEvent = {
+        line: pendingSig.startLine,
+        varName: pendingSig.assignedVarName,
+        kind: 'closureBody',
+        closureParams: pendingSig.params,
+      };
+      pendingSig.outerScope.events.push(ev);
+      pendingSig.closureEvent = ev;
+    }
+  }
 }
 
 function applyPostParenModifiers(
@@ -997,6 +1035,18 @@ function applyPostParenModifiers(
         }
         if (!pendingSig.registeredFn.signature.includes('):')) {
           pendingSig.registeredFn.signature += `: ${pendingSig.nativeRetType}`;
+        }
+      }
+      if (pendingSig.isClosure && pendingSig.assignedVarName && pendingSig.nativeRetType) {
+        const paramTypesStr = pendingSig.params
+          .map((p) => (p.type ? `${p.type} $${p.name}` : `mixed $${p.name}`))
+          .join(', ');
+        const retStr = pendingSig.docRetType ?? pendingSig.nativeRetType;
+        const closureType = `Closure(${paramTypesStr}): ${retStr}`;
+        pendingSig.outerScope.varTypes.set(pendingSig.assignedVarName, closureType);
+        if (pendingSig.closureEvent) {
+          pendingSig.closureEvent.kind = 'assign';
+          pendingSig.closureEvent.typeExpr = closureType;
         }
       }
     }
@@ -1648,7 +1698,27 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         braceDepth,
         currentScope
       );
+      const rawClosureMatch = isClosure ? /\bfunction\s*\(/.exec(text) : null;
+      fnScope.closureStartCol = rawClosureMatch ? rawClosureMatch.index : undefined;
+      fnScope.paramNames = [];
       symbols.scopes.push(fnScope);
+
+      let assignedVarName: string | undefined;
+      if (isClosure) {
+        const beforeVars = /\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
+        let bvm: RegExpExecArray | null;
+        while ((bvm = beforeVars.exec(beforeFn)) !== null) {
+          const v = '$' + bvm[1];
+          recordVar(currentScope, v);
+          if (!currentScope.varDeclLines.has(v)) {
+            currentScope.varDeclLines.set(v, lineNum);
+          }
+        }
+        const assignLhs = /^\s*(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:static\s+)?$/.exec(beforeFn);
+        if (assignLhs && assignLhs[1] !== '$this') {
+          assignedVarName = assignLhs[1];
+        }
+      }
 
       for (const [pName, entry] of fnDocParams) {
         fnScope.varTypes.set(`$${pName}`, entry.type);
@@ -1676,6 +1746,8 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         registeredMethod: null,
         registeredFn: null,
         signatureHeader: sigHeader,
+        outerScope: currentScope,
+        assignedVarName,
       };
 
       let closeParenPos = -1;
@@ -1830,25 +1902,80 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
     const targetVarScope = pendingSig ? pendingSig.scope : currentScope;
 
     const arrowParamNames = new Set<string>();
+    let isDirectArrowAssign = false;
     const arrowMatch = /\bfn\s*\(([^)]*)\)/.exec(codeText);
     if (arrowMatch) {
+      const rawArrowMatch = /\bfn\s*\(/.exec(text);
       const arrowScope = createScope('arrow', lineNum, lineNum, braceDepth, targetVarScope);
+      arrowScope.closureStartCol = rawArrowMatch ? rawArrowMatch.index : arrowMatch.index;
+      arrowScope.paramNames = [];
       symbols.scopes.push(arrowScope);
 
-      const apRegex = /\$([a-zA-Z_][a-zA-Z0-9_]*)/g;
-      let apm: RegExpExecArray | null;
-      while ((apm = apRegex.exec(arrowMatch[1])) !== null) {
-        const v = '$' + apm[1];
+      const arrowParams: MemberParam[] = [];
+      for (const frag of splitTopLevelCommas(arrowMatch[1])) {
+        const cleanedFrag = stripLeadingAttributes(frag).trim();
+        const vm = /\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(cleanedFrag);
+        if (!vm) continue;
+        const pName = vm[1];
+        const v = '$' + pName;
         arrowParamNames.add(v);
+        arrowScope.paramNames.push(v);
         recordVar(arrowScope, v);
         arrowScope.varDeclLines.set(v, lineNum);
+
+        const typePart = cleanedFrag.slice(0, vm.index).replace(/&\s*$/, '').replace(/\.\.\.\s*$/, '').trim();
+        const resolvedPType = typePart ? resolveTypeInBlock(typePart, activeNs, new Set()) : null;
+        if (resolvedPType) arrowScope.varTypes.set(v, resolvedPType);
+        arrowParams.push({ name: pName, type: resolvedPType });
       }
 
-      const typedArrowRegex =
-        /\??([\\A-Za-z_][\\A-Za-z0-9_]*)\s+(\$[a-zA-Z_][a-zA-Z0-9_]*)/g;
-      let tam: RegExpExecArray | null;
-      while ((tam = typedArrowRegex.exec(arrowMatch[1])) !== null) {
-        arrowScope.varTypes.set(tam[2], resolveNameInBlock(tam[1], activeNs));
+      const arrowAssign =
+        /^\s*(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:static\s+)?fn\s*\([^)]*\)(?:\s*:\s*([?\\A-Za-z0-9_|&()]+))?\s*=>\s*([\s\S]*?)\s*;?$/.exec(
+          codeText
+        );
+      if (arrowAssign && arrowAssign[1] !== '$this') {
+        isDirectArrowAssign = true;
+        const lhsVar = arrowAssign[1];
+        recordVar(targetVarScope, lhsVar);
+        if (!targetVarScope.varDeclLines.has(lhsVar)) {
+          targetVarScope.varDeclLines.set(lhsVar, lineNum);
+        }
+        const explicitRet = arrowAssign[2]
+          ? resolveTypeInBlock(arrowAssign[2], activeNs, new Set())
+          : undefined;
+        const paramTypesStr = arrowParams
+          .map((p) => (p.type ? `${p.type} $${p.name}` : `mixed $${p.name}`))
+          .join(', ');
+        if (explicitRet) {
+          const closureType = `Closure(${paramTypesStr}): ${explicitRet}`;
+          targetVarScope.varTypes.set(lhsVar, closureType);
+          targetVarScope.events.push({
+            line: lineNum,
+            varName: lhsVar,
+            kind: 'assign',
+            typeExpr: closureType,
+          });
+        } else if (arrowAssign[3]) {
+          targetVarScope.events.push({
+            line: lineNum,
+            varName: lhsVar,
+            kind: 'closureBody',
+            closureParams: arrowParams,
+            closureReturnExpr: arrowAssign[3].trim(),
+          });
+        }
+      }
+    }
+
+    if (currentScope.kind === 'closure') {
+      const retExprMatch = /^\s*return\s+([\s\S]+?)\s*;/.exec(codeText);
+      if (retExprMatch && currentScope.parent) {
+        const pendingClosureEv = currentScope.parent.events.find(
+          (e) => e.kind === 'closureBody' && e.line === currentScope.startLine && !e.closureReturnExpr
+        );
+        if (pendingClosureEv) {
+          pendingClosureEv.closureReturnExpr = retExprMatch[1].trim();
+        }
       }
     }
 
@@ -1888,7 +2015,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
             pendingStmt = null;
           }
         }
-      } else if (trimmedCode && !arrowMatch) {
+      } else if (trimmedCode && !isDirectArrowAssign) {
         const isForeachStart = /^foreach\s*\(/.test(trimmedCode);
         const isVarStmtStart = /^\$[a-zA-Z_][a-zA-Z0-9_]*/.test(trimmedCode);
         const isDestrStart =
@@ -2781,6 +2908,11 @@ export function extractArrowChainBeforePos(doc: Text, arrowStartPos: number): st
       let beforeParen = openParen - 1;
       while (beforeParen >= 0 && /\s/.test(cleaned[beforeParen])) beforeParen--;
 
+      if (beforeParen >= 0 && (cleaned[beforeParen] === ')' || cleaned[beforeParen] === ']')) {
+        i = beforeParen;
+        continue;
+      }
+
       if (beforeParen >= 0 && /[a-zA-Z0-9_]/.test(cleaned[beforeParen])) {
         const nameStart = walkBackQualifiedName(beforeParen);
         const rawIdent = cleaned.slice(nameStart, beforeParen + 1);
@@ -2792,6 +2924,21 @@ export function extractArrowChainBeforePos(doc: Text, arrowStartPos: number): st
         }
         if (NON_CALL_KEYWORDS.has(lowerIdent)) {
           chainStart = openParen;
+          break;
+        }
+
+        if (nameStart > 0 && cleaned[nameStart - 1] === '$') {
+          let opIdx = nameStart - 2;
+          while (opIdx >= 0 && /\s/.test(cleaned[opIdx])) opIdx--;
+          if (opIdx >= 1 && cleaned.slice(opIdx - 1, opIdx + 1) === '::') {
+            let clsEnd = opIdx - 2;
+            while (clsEnd >= 0 && /\s/.test(cleaned[clsEnd])) clsEnd--;
+            if (clsEnd >= 0 && /[a-zA-Z0-9_]/.test(cleaned[clsEnd])) {
+              chainStart = walkBackQualifiedName(clsEnd);
+              break;
+            }
+          }
+          chainStart = nameStart - 1;
           break;
         }
 
@@ -3035,7 +3182,8 @@ export function inferTemplatesFromArgList(
   activeBlock: NamespaceBlock,
   varTypes: Map<string, string>,
   project: ProjectIndex,
-  depth = 0
+  depth = 0,
+  existingSubs?: Map<string, string>
 ): Map<string, string> {
   const bindings = new Map<string, string>();
   if (!argsText.trim() || methodParams.length === 0 || templateParams.length === 0 || depth > 8) {
@@ -3061,13 +3209,19 @@ export function inferTemplatesFromArgList(
     }
 
     if (!paramType) continue;
+
+    const mergedSubs = new Map<string, string>(existingSubs || []);
+    for (const [k, v] of bindings) mergedSubs.set(k, v);
+    const contextualExpected = substituteTemplates(paramType, mergedSubs);
+
     const actualType = resolveExpressionType(
       raw,
       enclosingClass,
       activeBlock,
       varTypes,
       project,
-      depth + 1
+      depth + 1,
+      contextualExpected
     );
     if (!actualType) continue;
 
@@ -3083,7 +3237,8 @@ export function resolveExpressionType(
   activeBlock: NamespaceBlock,
   varTypes: Map<string, string>,
   project: ProjectIndex,
-  depth = 0
+  depth = 0,
+  expectedType?: string
 ): string | null {
   if (depth > 10) return null;
   const normalized = rawExpr.trim().replace(/\s*(\??->)\s*/g, '$1');
@@ -3161,6 +3316,72 @@ export function resolveExpressionType(
     return 'bool';
   } else if (normalized === 'null') {
     return 'null';
+  } else if (/^(?:static\s+)?fn\s*\(/.test(normalized)) {
+    const openIdx = normalized.indexOf('(');
+    const closeIdx = readBalancedGroup(normalized, openIdx, '(', ')');
+    if (closeIdx === -1) return null;
+    const expectedCallable = expectedType
+      ? parseCallableTypeExpr(expandTypeAliases(expectedType, project))
+      : null;
+
+    const childVars = new Map(varTypes);
+    const paramStrs: string[] = [];
+    const rawParams = splitTopLevelCommas(normalized.slice(openIdx + 1, closeIdx));
+    for (let pi = 0; pi < rawParams.length; pi++) {
+      const frag = stripLeadingAttributes(rawParams[pi]).trim();
+      const vm = /\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(frag);
+      const tPart = vm ? frag.slice(0, vm.index).replace(/&\s*$/, '').replace(/\.\.\.\s*$/, '').trim() : '';
+      const resolvedT =
+        (tPart ? resolveTypeInBlock(tPart, activeBlock, new Set()) : null) ??
+        expectedCallable?.params[pi]?.type ??
+        'mixed';
+      if (vm) childVars.set(`$${vm[1]}`, resolvedT);
+      paramStrs.push(vm ? `${resolvedT} $${vm[1]}` : resolvedT);
+    }
+
+    const after = normalized.slice(closeIdx + 1).trim();
+    const arrowParts = /^(?::\s*([?\\A-Za-z0-9_|&()]+)\s*)?=>\s*([\s\S]+)$/.exec(after);
+    let retType = arrowParts?.[1]
+      ? resolveTypeInBlock(arrowParts[1], activeBlock, new Set())
+      : null;
+    if (!retType && arrowParts?.[2]) {
+      retType = resolveExpressionType(
+        arrowParts[2],
+        enclosingClass,
+        activeBlock,
+        childVars,
+        project,
+        depth + 1
+      );
+    }
+    return `Closure(${paramStrs.join(', ')}): ${retType || 'mixed'}`;
+  } else if (/^(?:static\s+)?function\s*\(/.test(normalized)) {
+    const openIdx = normalized.indexOf('(');
+    const closeIdx = readBalancedGroup(normalized, openIdx, '(', ')');
+    if (closeIdx === -1) return null;
+    const expectedCallable = expectedType
+      ? parseCallableTypeExpr(expandTypeAliases(expectedType, project))
+      : null;
+
+    const paramStrs: string[] = [];
+    const rawParams = splitTopLevelCommas(normalized.slice(openIdx + 1, closeIdx));
+    for (let pi = 0; pi < rawParams.length; pi++) {
+      const frag = stripLeadingAttributes(rawParams[pi]).trim();
+      const vm = /\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(frag);
+      const tPart = vm ? frag.slice(0, vm.index).replace(/&\s*$/, '').replace(/\.\.\.\s*$/, '').trim() : '';
+      const resolvedT =
+        (tPart ? resolveTypeInBlock(tPart, activeBlock, new Set()) : null) ??
+        expectedCallable?.params[pi]?.type ??
+        'mixed';
+      paramStrs.push(vm ? `${resolvedT} $${vm[1]}` : resolvedT);
+    }
+
+    const after = normalized.slice(closeIdx + 1);
+    const retMatch = /^(?:\s*use\s*\([^)]*\))?\s*:\s*([?\\A-Za-z0-9_|&()]+)/.exec(after);
+    const retType = retMatch
+      ? resolveTypeInBlock(retMatch[1], activeBlock, new Set())
+      : 'mixed';
+    return `Closure(${paramStrs.join(', ')}): ${retType}`;
   } else if (/^clone\s*\(/.test(normalized)) {
     // PHP 8.5 `clone($obj, [...])`
     const openIdx = normalized.indexOf('(');
@@ -3316,21 +3537,29 @@ export function resolveExpressionType(
             : null);
         if (!method?.returnType) return null;
 
-        let retType = method.returnType;
-        if (method.templateParams && method.params && argsInner.trim()) {
-          const bindings = inferTemplatesFromArgList(
-            argsInner,
-            method.params,
-            method.templateParams,
-            enclosingClass,
-            activeBlock,
-            varTypes,
-            project,
-            depth + 1
-          );
-          retType = substituteTemplates(retType, bindings);
+        if (argsInner.trim() === '...') {
+          const pStr = (method.params || [])
+            .map((p) => (p.type ? `${p.type} $${p.name}` : `mixed $${p.name}`))
+            .join(', ');
+          const retStr = method.returnType.replace(/^(?:self|static|\$this)\b/i, cls.fqcn);
+          currentType = `Closure(${pStr}): ${retStr}`;
+        } else {
+          let retType = method.returnType;
+          if (method.templateParams && method.params && argsInner.trim()) {
+            const bindings = inferTemplatesFromArgList(
+              argsInner,
+              method.params,
+              method.templateParams,
+              enclosingClass,
+              activeBlock,
+              varTypes,
+              project,
+              depth + 1
+            );
+            retType = substituteTemplates(retType, bindings);
+          }
+          currentType = retType.replace(/^(?:self|static|\$this)\b/i, cls.fqcn);
         }
-        currentType = retType.replace(/^(?:self|static|\$this)\b/i, cls.fqcn);
       } else if (cls.cases.has(memberToken) || cls.kind === 'enum') {
         currentType = cls.fqcn;
       } else {
@@ -3350,21 +3579,28 @@ export function resolveExpressionType(
 
     const fn = resolveFunctionInfo(rawFn, activeBlock, project);
     if (fn?.returnType) {
-      let retType = fn.returnType;
-      if (fn.templateParams && fn.params && argsInner.trim()) {
-        const bindings = inferTemplatesFromArgList(
-          argsInner,
-          fn.params,
-          fn.templateParams,
-          enclosingClass,
-          activeBlock,
-          varTypes,
-          project,
-          depth + 1
-        );
-        retType = substituteTemplates(retType, bindings);
+      if (argsInner.trim() === '...') {
+        const pStr = (fn.params || [])
+          .map((p) => (p.type ? `${p.type} $${p.name}` : `mixed $${p.name}`))
+          .join(', ');
+        currentType = `Closure(${pStr}): ${fn.returnType}`;
+      } else {
+        let retType = fn.returnType;
+        if (fn.templateParams && fn.params && argsInner.trim()) {
+          const bindings = inferTemplatesFromArgList(
+            argsInner,
+            fn.params,
+            fn.templateParams,
+            enclosingClass,
+            activeBlock,
+            varTypes,
+            project,
+            depth + 1
+          );
+          retType = substituteTemplates(retType, bindings);
+        }
+        currentType = retType;
       }
-      currentType = retType;
     } else {
       const shortLower = (rawFn.split('\\').pop() || rawFn).toLowerCase();
       currentType = resolveStdlibFunctionReturn(
@@ -3394,6 +3630,49 @@ export function resolveExpressionType(
       currentType = unwrapArrayElementType(expanded, keyExpr);
       pos = closeBracket + 1;
       continue;
+    }
+
+    if (normalized[pos] === '(') {
+      const closeParen = readBalancedGroup(normalized, pos, '(', ')');
+      if (closeParen === -1) break;
+      const callArgsInner = normalized.slice(pos + 1, closeParen);
+      pos = closeParen + 1;
+
+      const expanded = expandTypeAliases(currentType, project);
+      const callableSig = parseCallableTypeExpr(expanded);
+      if (callableSig?.returnType) {
+        currentType = callableSig.returnType;
+        continue;
+      }
+
+      const { base, args } = parseGenericTypeExpr(expanded);
+      const cls = resolveClassInfo(base, activeBlock, project);
+      if (cls) {
+        const invokeMethod = findMethodInHierarchy(cls, '__invoke', false, activeBlock, project);
+        if (invokeMethod?.returnType) {
+          const subs = new Map<string, string>();
+          for (let i = 0; i < cls.templateParams.length && i < args.length; i++) {
+            subs.set(cls.templateParams[i], args[i]);
+          }
+          if (invokeMethod.templateParams && invokeMethod.params && callArgsInner.trim()) {
+            const mBindings = inferTemplatesFromArgList(
+              callArgsInner,
+              invokeMethod.params,
+              invokeMethod.templateParams,
+              enclosingClass,
+              activeBlock,
+              varTypes,
+              project,
+              depth + 1,
+              subs
+            );
+            for (const [k, v] of mBindings) subs.set(k, v);
+          }
+          currentType = substituteTemplates(invokeMethod.returnType, subs);
+          continue;
+        }
+      }
+      return null;
     }
 
     const opLen = normalized.startsWith('?->', pos)
@@ -3446,6 +3725,19 @@ export function resolveExpressionType(
       if (isCall) {
         const hit = findMethodInHierarchy(cls, memberName, false, activeBlock, project);
         if (hit) {
+          if (argsInner.trim() === '...') {
+            const pStr = (hit.params || [])
+              .map((p) => {
+                const pt = p.type ? substituteTemplates(p.type, subs) : 'mixed';
+                return `${pt} $${p.name}`;
+              })
+              .join(', ');
+            const retStr = hit.returnType
+              ? substituteTemplates(hit.returnType, subs).replace(/^(?:self|static|\$this)\b/i, cls.fqcn)
+              : 'mixed';
+            currentType = `Closure(${pStr}): ${retStr}`;
+            continue;
+          }
           if (hit.templateParams && hit.params && argsInner.trim()) {
             const mBindings = inferTemplatesFromArgList(
               argsInner,
@@ -3455,7 +3747,8 @@ export function resolveExpressionType(
               activeBlock,
               varTypes,
               project,
-              depth + 1
+              depth + 1,
+              subs
             );
             for (const [k, v] of mBindings) subs.set(k, v);
           }
@@ -3492,7 +3785,8 @@ export function resolveExpressionType(
 export function computeEffectiveVarTypes(
   project: ProjectIndex,
   lineNumber: number,
-  includeSelfLineAssign = false
+  includeSelfLineAssign = false,
+  doc?: Text
 ): {
   activeBlock: NamespaceBlock;
   enclosingClass: IndexedClass | null;
@@ -3546,6 +3840,29 @@ export function computeEffectiveVarTypes(
 
     if (ev.kind === 'assign' && ev.typeExpr) {
       effective.set(ev.varName, ev.typeExpr);
+      continue;
+    }
+
+    if (ev.kind === 'closureBody') {
+      const pList = ev.closureParams || [];
+      const paramTypesStr = pList
+        .map((p) => (p.type ? `${p.type} $${p.name}` : `mixed $${p.name}`))
+        .join(', ');
+      let retType: string | null = null;
+      if (ev.closureReturnExpr) {
+        const childVars = new Map(effective);
+        for (const p of pList) {
+          if (p.type) childVars.set(`$${p.name}`, p.type);
+        }
+        retType = resolveExpressionType(
+          ev.closureReturnExpr,
+          enclosingClass,
+          activeBlock,
+          childVars,
+          project
+        );
+      }
+      effective.set(ev.varName, `Closure(${paramTypesStr}): ${retType || 'mixed'}`);
       continue;
     }
 
@@ -3648,6 +3965,43 @@ export function computeEffectiveVarTypes(
         effective.set(ev.varName, spec);
       }
     }
+  }
+
+  if (
+    doc &&
+    (activeScope.kind === 'closure' || activeScope.kind === 'arrow') &&
+    activeScope.closureStartCol !== undefined &&
+    activeScope.paramNames &&
+    activeScope.paramNames.length > 0 &&
+    activeScope.startLine >= 1 &&
+    activeScope.startLine <= doc.lines
+  ) {
+    try {
+      const closurePos = doc.line(activeScope.startLine).from + activeScope.closureStartCol;
+      const outerCall = findEnclosingCallContext(
+        doc,
+        closurePos,
+        project,
+        enclosingClass,
+        activeBlock,
+        effective
+      );
+      if (outerCall?.activeParamType) {
+        const expectedCallable = parseCallableTypeExpr(
+          expandTypeAliases(outerCall.activeParamType, project)
+        );
+        if (expectedCallable) {
+          for (let i = 0; i < activeScope.paramNames.length; i++) {
+            const pVar = activeScope.paramNames[i];
+            const expectedParamType = expectedCallable.params[i]?.type;
+            const cur = effective.get(pVar);
+            if (expectedParamType && expectedParamType !== 'mixed' && (!cur || cur === 'mixed')) {
+              effective.set(pVar, expectedParamType);
+            }
+          }
+        }
+      }
+    } catch {}
   }
 
   return {
@@ -3850,7 +4204,45 @@ export function findEnclosingCallContext(
   const beforeParen = cleaned.slice(0, openParenLocal).trimEnd();
   if (!beforeParen) return null;
 
+  const insideArgsRaw = cleaned.slice(openParenLocal + 1);
+  const argSegments: string[] = [];
+  let pDepth = 0;
+  let bDepth = 0;
+  let cDepth = 0;
+  let argQuote: string | null = null;
+  let segStart = 0;
+
+  for (let i = 0; i < insideArgsRaw.length; i++) {
+    const ch = insideArgsRaw[i];
+    if (argQuote) {
+      if (ch === '\\') i++;
+      else if (ch === argQuote) argQuote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') argQuote = ch;
+    else if (ch === '(') pDepth++;
+    else if (ch === ')') pDepth = Math.max(0, pDepth - 1);
+    else if (ch === '[') bDepth++;
+    else if (ch === ']') bDepth = Math.max(0, bDepth - 1);
+    else if (ch === '{') cDepth++;
+    else if (ch === '}') cDepth = Math.max(0, cDepth - 1);
+    else if (ch === ',' && pDepth === 0 && bDepth === 0 && cDepth === 0) {
+      argSegments.push(insideArgsRaw.slice(segStart, i).trim());
+      segStart = i + 1;
+    }
+  }
+  const currentArgFragment = insideArgsRaw.slice(segStart);
+
+  const usedNamedArgs = new Set<string>();
+  let positionalCount = 0;
+  for (const seg of argSegments) {
+    const nm = /^([a-zA-Z_][a-zA-Z0-9_]*)\s*:(?!:)/.exec(seg);
+    if (nm) usedNamedArgs.add(nm[1]);
+    else if (seg) positionalCount++;
+  }
+
   let params: MemberParam[] | null = null;
+  let calleeTemplates: string[] | undefined;
   const subs = new Map<string, string>();
 
   const methodTail = /(\??->)\s*([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(beforeParen);
@@ -3874,7 +4266,10 @@ export function findEnclosingCallContext(
             subs.set(cls.templateParams[i], args[i]);
           }
           const m = findMethodInHierarchy(cls, methodName, false, activeBlock, project);
-          if (m?.params) params = m.params;
+          if (m?.params) {
+            params = m.params;
+            calleeTemplates = m.templateParams;
+          }
         }
       }
     }
@@ -3900,7 +4295,10 @@ export function findEnclosingCallContext(
           (lr === 'parent'
             ? findMethodInHierarchy(cls, methodName, false, activeBlock, project)
             : null);
-        if (sm?.params) params = sm.params;
+        if (sm?.params) {
+          params = sm.params;
+          calleeTemplates = sm.templateParams;
+        }
       }
     }
   }
@@ -3915,7 +4313,10 @@ export function findEnclosingCallContext(
           : resolveClassInfo(newTail[1], activeBlock, project);
       if (cls) {
         const ctor = findMethodInHierarchy(cls, '__construct', false, activeBlock, project);
-        if (ctor?.params) params = ctor.params;
+        if (ctor?.params) {
+          params = ctor.params;
+          calleeTemplates = cls.templateParams;
+        }
       }
     }
   }
@@ -3924,53 +4325,59 @@ export function findEnclosingCallContext(
     const fnTail = /([\\A-Za-z_][\\A-Za-z0-9_]*)$/.exec(beforeParen);
     if (fnTail && !NON_CALL_KEYWORDS.has(fnTail[1].toLowerCase())) {
       const fn = resolveFunctionInfo(fnTail[1], activeBlock, project);
-      if (fn?.params) params = fn.params;
+      if (fn?.params) {
+        params = fn.params;
+        calleeTemplates = fn.templateParams;
+      }
+    }
+  }
+
+  if (!params) {
+    const exprChain = extractArrowChainBeforePos(doc, openParenPos);
+    if (exprChain) {
+      const exprType = resolveExpressionType(
+        exprChain,
+        enclosingClass,
+        activeBlock,
+        varTypes,
+        project
+      );
+      if (exprType) {
+        const expanded = expandTypeAliases(exprType, project);
+        const cSig = parseCallableTypeExpr(expanded);
+        if (cSig && cSig.params.length > 0) {
+          params = cSig.params.map((cp, idx) => ({
+            name: cp.name || `arg${idx + 1}`,
+            type: cp.type,
+          }));
+        }
+      }
     }
   }
 
   if (!params || params.length === 0) return null;
 
+  if (calleeTemplates && calleeTemplates.length > 0 && argSegments.length > 0) {
+    const siblingBindings = inferTemplatesFromArgList(
+      argSegments.join(', '),
+      params,
+      calleeTemplates,
+      enclosingClass,
+      activeBlock,
+      varTypes,
+      project,
+      0,
+      subs
+    );
+    for (const [k, v] of siblingBindings) {
+      if (!subs.has(k)) subs.set(k, v);
+    }
+  }
+
   const resolvedParams = params.map((p) => ({
     name: p.name,
     type: p.type ? expandTypeAliases(substituteTemplates(p.type, subs), project) : null,
   }));
-
-  const insideArgsRaw = cleaned.slice(openParenLocal + 1);
-  const argSegments: string[] = [];
-  let p = 0;
-  let b = 0;
-  let c = 0;
-  let q: string | null = null;
-  let segStart = 0;
-
-  for (let i = 0; i < insideArgsRaw.length; i++) {
-    const ch = insideArgsRaw[i];
-    if (q) {
-      if (ch === '\\') i++;
-      else if (ch === q) q = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"') q = ch;
-    else if (ch === '(') p++;
-    else if (ch === ')') p = Math.max(0, p - 1);
-    else if (ch === '[') b++;
-    else if (ch === ']') b = Math.max(0, b - 1);
-    else if (ch === '{') c++;
-    else if (ch === '}') c = Math.max(0, c - 1);
-    else if (ch === ',' && p === 0 && b === 0 && c === 0) {
-      argSegments.push(insideArgsRaw.slice(segStart, i).trim());
-      segStart = i + 1;
-    }
-  }
-  const currentArgFragment = insideArgsRaw.slice(segStart);
-
-  const usedNamedArgs = new Set<string>();
-  let positionalCount = 0;
-  for (const seg of argSegments) {
-    const nm = /^([a-zA-Z_][a-zA-Z0-9_]*)\s*:(?!:)/.exec(seg);
-    if (nm) usedNamedArgs.add(nm[1]);
-    else if (seg) positionalCount++;
-  }
 
   const curNamed = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:(?!:)/.exec(currentArgFragment);
   let activeParamName: string | null = null;

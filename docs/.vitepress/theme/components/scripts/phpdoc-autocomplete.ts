@@ -788,7 +788,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       variables,
       varCounts,
       varTypes: effectiveVarTypes,
-    } = computeEffectiveVarTypes(project, currentLine, false);
+    } = computeEffectiveVarTypes(project, currentLine, false, state.doc);
 
     if (zone === 'string') {
       const subKeyMatch = /\[(['"])([a-zA-Z0-9_-]*)$/.exec(lineBeforeCursor);

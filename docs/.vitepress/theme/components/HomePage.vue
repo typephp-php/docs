@@ -81,8 +81,8 @@
             <span class="tp-metric-label">ops/sec with PHP 8 Tracing JIT</span>
           </div>
           <div class="tp-metric-cell">
-            <span class="tp-metric-value">~1.2%</span>
-            <span class="tp-metric-label">overhead on real Laravel test suites</span>
+            <span class="tp-metric-value">~1.2% - 5.0%</span>
+            <span class="tp-metric-label">overhead on i/o heavy PHP test suites</span>
           </div>
           <div class="tp-metric-cell">
             <span class="tp-metric-value">0</span>
@@ -188,7 +188,7 @@
           <span class="tp-kicker">End-to-End Type Safety</span>
           <h2 class="tp-section-title">Works hand in hand with static analysis.</h2>
           <p class="tp-section-sub">
-            TypePHP is a partner to PHPStan, Psalm, and Mago, not a replacement.
+            TypePHP is a partner to PHPStan, Psalm, Phan, and Mago, not a replacement.
             Static analyzers verify your code before it runs while TypePHP covers the dynamic runtime blind spots they cannot see.
           </p>
         </div>
@@ -555,21 +555,29 @@ declare(strict_types=1);
 
 use TypePHP\\TypePHP;
 
-/** @template TState of 'unauthenticated'|'authenticated' */
-class Session {
-    /** @self-out self<'authenticated'> */
+/**
+ * @template TState of 'unauthenticated'|'authenticated' = 'unauthenticated'
+ */
+class Session 
+{
+    /**
+     * @self-out self<'authenticated'> 
+     */
     public function login(): void {}
 
-    /** @self-out self<'unauthenticated'> */
+    /**
+     * @self-out self<'unauthenticated'> 
+     */
     public function logout(): void {}
 }
 
-/** @param Session<'authenticated'> $session */
+/**
+ * @param Session<'authenticated'> $session
+ */
 function accessVault(Session $session): void {
     echo "✓ Access GRANTED to secret vault!\\n";
 }
 
-/** @var Session<'unauthenticated'> */
 $session = new Session();
 $session->login();
 echo "State after login(): " . TypePHP::getGenericType($session) . "\\n";
@@ -622,13 +630,18 @@ dispatchWebhook('json', '{"status":"ok"}');`,
 
 declare(strict_types=1);
 
-class PaymentService {
-    /** @param positive-int $amount */
+class PaymentService 
+{
+    /**
+     * @param positive-int $amount
+     */
     public function charge(int $amount): void {
         echo "Processed charge: {$amount}\\n";
     }
 
-    /** @return list<int> */
+    /**
+     * @return list<int> 
+     */
     public function getStatusCodes(): array {
         return ['ok' => 200]; // Associative array violates list<int>!
     }

@@ -838,6 +838,7 @@ defineExpose({
   padding: 0 12px;
   height: 38px;
   min-height: 38px;
+  box-sizing: border-box;
   background: var(--vp-c-bg-mute);
   user-select: none;
   cursor: pointer;

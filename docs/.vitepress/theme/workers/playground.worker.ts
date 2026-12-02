@@ -840,6 +840,35 @@ function substituteTemplates(string $expr, array $subs): string {
     }, $expr);
 }
 
+function parsePhpCallableType(string $expr): ?array {
+    $clean = trim($expr);
+    if (!preg_match('/^(?:\\\\\\\\)?(callable|Closure|closure|pure-callable|pure-Closure|pure-closure|static-closure|static-Closure)\\\\s*\\\\(/', $clean, $m)) {
+        return null;
+    }
+    $open = strlen($m[0]) - 1;
+    $depth = 0;
+    $close = -1;
+    for ($i = $open; $i < strlen($clean); $i++) {
+        if ($clean[$i] === '(') $depth++;
+        elseif ($clean[$i] === ')') {
+            $depth--;
+            if ($depth === 0) { $close = $i; break; }
+        }
+    }
+    if ($close === -1) return null;
+    $paramsRaw = trim(substr($clean, $open + 1, $close - $open - 1));
+    $params = $paramsRaw !== '' ? splitTopCommas($paramsRaw) : [];
+    $after = trim(substr($clean, $close + 1));
+    $ret = null;
+    if (str_starts_with($after, ':')) {
+        $ret = trim(substr($after, 1));
+        if (str_starts_with($ret, '(') && str_ends_with($ret, ')')) {
+            $ret = trim(substr($ret, 1, -1));
+        }
+    }
+    return ['params' => $params, 'return' => $ret];
+}
+
 function matchTemplatePattern(string $pattern, string $actualType, array $templateSet, array &$bindings): void {
     $cleanPat = trim($pattern);
     $cleanAct = trim($actualType);
@@ -856,6 +885,20 @@ function matchTemplatePattern(string $pattern, string $actualType, array $templa
         $elem = unwrapArrayElem($cleanAct);
         if ($elem !== null) {
             matchTemplatePattern(substr($cleanPat, 0, -2), $elem, $templateSet, $bindings);
+        }
+        return;
+    }
+
+    $pc = parsePhpCallableType($cleanPat);
+    $ac = parsePhpCallableType($cleanAct);
+    if ($pc !== null && $ac !== null) {
+        foreach ($pc['params'] as $i => $pp) {
+            if (isset($ac['params'][$i])) {
+                matchTemplatePattern($pp, $ac['params'][$i], $templateSet, $bindings);
+            }
+        }
+        if ($pc['return'] !== null && $ac['return'] !== null) {
+            matchTemplatePattern($pc['return'], $ac['return'], $templateSet, $bindings);
         }
         return;
     }
@@ -910,7 +953,8 @@ function inferTemplateBindingsFromArgs(
     array $args,
     array $methodParams,
     array $templateParams,
-    callable $argTypeResolver
+    callable $argTypeResolver,
+    array $existingSubs = []
 ): array {
     if (empty($args) || empty($methodParams) || empty($templateParams)) {
         return [];
@@ -934,7 +978,9 @@ function inferTemplateBindingsFromArgs(
         if ($paramType === null || $paramType === '') {
             continue;
         }
-        $actualType = $argTypeResolver($arg->value);
+        $mergedSubs = $existingSubs + $bindings;
+        $expectedType = substituteTemplates($paramType, $mergedSubs);
+        $actualType = $argTypeResolver($arg->value, $expectedType);
         if ($actualType === null || $actualType === '') {
             continue;
         }
@@ -2663,7 +2709,7 @@ if ($ast !== null) {
             };
 
             $resolveExpr = null;
-            $resolveExpr = function ($expr, array $varTypes, ?string $enclosingClassFqcn, array $nsCtx) use (
+            $resolveExpr = function ($expr, array $varTypes, ?string $enclosingClassFqcn, array $nsCtx, ?string $expectedType = null) use (
                 &$resolveExpr,
                 &$classMeta,
                 &$workspaceFunctions
@@ -2771,7 +2817,8 @@ if ($ast !== null) {
                             $expr->args,
                             $cap['methodParams'][$ml],
                             $cap['methodTemplates'][$ml],
-                            fn($e) => $resolveExpr($e, $varTypes, $enclosingClassFqcn, $nsCtx)
+                            fn($e, $exp = null) => $resolveExpr($e, $varTypes, $enclosingClassFqcn, $nsCtx, $exp),
+                            $subs
                         );
                         $subs = $subs + $mBindings;
                     }
@@ -2868,6 +2915,41 @@ if ($ast !== null) {
                             $rt = substituteTemplates($rt, $fSubs);
                         }
                         return $rt;
+                    }
+                }
+                if ($expr instanceof \\PhpParser\\Node\\Expr\\Closure || $expr instanceof \\PhpParser\\Node\\Expr\\ArrowFunction) {
+                    $expectedCallable = $expectedType !== null ? parsePhpCallableType($expectedType) : null;
+                    $childVars = $varTypes;
+                    $pTypes = [];
+                    foreach ($expr->params as $pi => $p) {
+                        $pt = extractNativeTypeStr($p->type) ?? ($expectedCallable['params'][$pi] ?? 'mixed');
+                        $pTypes[] = $pt;
+                        if ($p->var instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($p->var->name)) {
+                            $childVars[$p->var->name] = $pt;
+                        }
+                    }
+                    $rt = extractNativeTypeStr($expr->returnType);
+                    if ($rt === null && $expr instanceof \\PhpParser\\Node\\Expr\\ArrowFunction) {
+                        $rt = $resolveExpr($expr->expr, $childVars, $enclosingClassFqcn, $nsCtx);
+                    }
+                    return 'Closure(' . implode(', ', $pTypes) . '): ' . ($rt ?? 'mixed');
+                }
+                if ($expr instanceof \\PhpParser\\Node\\Expr\\FuncCall && !($expr->name instanceof \\PhpParser\\Node\\Name)) {
+                    $calleeType = $resolveExpr($expr->name, $varTypes, $enclosingClassFqcn, $nsCtx);
+                    if ($calleeType !== null) {
+                        $cSig = parsePhpCallableType($calleeType);
+                        if ($cSig !== null && $cSig['return'] !== null) {
+                            return $cSig['return'];
+                        }
+                        [$baseCls, $args] = parseGenericExpr($calleeType);
+                        $cap = collectClassCapabilities($baseCls, $classMeta);
+                        if (isset($cap['methods']['__invoke']) && $cap['methods']['__invoke'] !== null) {
+                            $subs = [];
+                            foreach ($cap['templateParams'] as $i => $tp) {
+                                if (isset($args[$i])) $subs[$tp] = $args[$i];
+                            }
+                            return substituteTemplates($cap['methods']['__invoke'], $subs);
+                        }
                     }
                 }
                 if ($expr instanceof \\PhpParser\\Node\\Expr\\Clone_) {
