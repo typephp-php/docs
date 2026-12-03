@@ -1,10 +1,63 @@
 import { defineConfig, type HeadConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
 
+const SITE_URL = 'https://typephp.dev/'
+
+const AUTHOR_ENTITY = {
+  '@type': 'Person',
+  '@id': `${SITE_URL}#author`,
+  name: 'Reymart Calicdan',
+  url: 'https://github.com/rcalicdan',
+}
+
+const DOC_SECTION_MAP: Record<string, { label: string; url: string }> = {
+  'getting-started': {
+    label: 'Getting Started',
+    url: `${SITE_URL}docs/getting-started/installation`,
+  },
+  'core-concepts': {
+    label: 'Enforcement Boundaries',
+    url: `${SITE_URL}docs/core-concepts/function-contracts`,
+  },
+  'supported-types': {
+    label: 'Type Reference & Algebra',
+    url: `${SITE_URL}docs/supported-types/primitives-and-scalars`,
+  },
+  generics: {
+    label: 'Runtime Generics',
+    url: `${SITE_URL}docs/generics/class-generics-and-upper-bounds`,
+  },
+  testing: {
+    label: 'Testing & Codebase Auditing',
+    url: `${SITE_URL}docs/testing/pest-and-phpunit`,
+  },
+  advanced: {
+    label: 'Architecture & Optimization',
+    url: `${SITE_URL}docs/advanced/how-it-works`,
+  },
+  production: {
+    label: 'Production & Performance',
+    url: `${SITE_URL}docs/production/production-readiness`,
+  },
+}
+
+function toIsoDate(value: unknown): string | undefined {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString()
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = new Date(value)
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString()
+    }
+  }
+  return undefined
+}
+
 export default withMermaid(
   defineConfig({
-    title: "TypePHP",
-    description: "Transparent Runtime Type Enforcement for PHP.",
+    title: 'TypePHP',
+    description: 'Transparent Runtime Type Enforcement and Reified Generics for PHP.',
     base: '/',
     cleanUrls: true,
 
@@ -16,11 +69,11 @@ export default withMermaid(
       'testing/:page*': 'docs/testing/:page*',
       'advanced/:page*': 'docs/advanced/:page*',
       'production/:page*': 'docs/production/:page*',
-      'troubleshooting.md': 'docs/troubleshooting.md'
+      'troubleshooting.md': 'docs/troubleshooting.md',
     },
 
     sitemap: {
-      hostname: 'https://typephp.dev/'
+      hostname: SITE_URL,
     },
 
     head: [
@@ -33,68 +86,83 @@ export default withMermaid(
         'link',
         {
           rel: 'stylesheet',
-          href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap'
-        }
+          href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap',
+        },
       ],
       ['meta', { name: 'author', content: 'Reymart Calicdan' }],
-      ['meta', { name: 'keywords', content: 'TypePHP, PHP Generics, PHP, Runtime Type Safety, Reified Generics, PHPDoc, PHPStan, Psalm, Pest, Type Enforcement, Static Analysis' }],
-      ['link', { rel: 'prefetch', href: '/wasm/typephp-runtime.json.gz', as: 'fetch', crossorigin: 'anonymous' }],
-      ['link', { rel: 'prefetch', href: '/wasm/typephp-runtime.json', as: 'fetch' }],
-
       [
-        'script',
-        { type: 'application/ld+json' },
-        JSON.stringify({
-          '@context': 'https://schema.org',
-          '@type': 'SoftwareApplication',
-          'name': 'TypePHP',
-          'operatingSystem': 'Cross-platform',
-          'applicationCategory': 'DeveloperApplication',
-          'description': 'Transparent Runtime Type Enforcement for PHP.',
-          'url': 'https://typephp.dev/',
-          'author': {
-            '@type': 'Person',
-            'name': 'Reymart Calicdan',
-            'url': 'https://github.com/rcalicdan'
-          },
-          'offers': {
-            '@type': 'Offer',
-            'price': '0',
-            'priceCurrency': 'USD'
-          }
-        })
-      ]
+        'meta',
+        {
+          name: 'keywords',
+          content:
+            'TypePHP, PHP Generics, PHP Reified Generics, Runtime Type Safety, PHPDoc Runtime Validation, PHPStan, Psalm, Pest, Typestates, Typed Arrays',
+        },
+      ],
+      [
+        'link',
+        {
+          rel: 'prefetch',
+          href: '/wasm/typephp-runtime.json.gz',
+          as: 'fetch',
+          crossorigin: 'anonymous',
+        },
+      ],
     ],
 
+    transformPageData(pageData) {
+      if (pageData.relativePath.startsWith('blog/page/') && pageData.params?.page) {
+        const pageNum = pageData.params.page
+        pageData.title = `TypePHP Engineering Blog (Page ${pageNum})`
+        pageData.description = `Page ${pageNum} of the TypePHP engineering blog: deep dives, performance benchmarks, and release notes on pure-PHP runtime type checking and reified generics.`
+      }
+    },
+
     transformHead({ pageData }) {
-      const siteUrl = 'https://typephp.dev/';
       let routePath = pageData.relativePath
         .replace(/index\.md$/, '')
-        .replace(/\.md$/, '');
+        .replace(/\.md$/, '')
 
       const docsFolders = [
-        'getting-started', 'core-concepts', 'supported-types',
-        'generics', 'testing', 'advanced', 'production', 'troubleshooting'
-      ];
-      const firstSegment = routePath.split('/')[0];
+        'getting-started',
+        'core-concepts',
+        'supported-types',
+        'generics',
+        'testing',
+        'advanced',
+        'production',
+        'troubleshooting',
+      ]
+      const firstSegment = routePath.split('/')[0]
       if (docsFolders.includes(firstSegment)) {
-        routePath = `docs/${routePath}`;
+        routePath = `docs/${routePath}`
       }
 
-      const canonicalUrl = `${siteUrl}${routePath}`;
-      const rawTitle = pageData.title || 'TypePHP';
-      const pageTitle = rawTitle.includes('TypePHP') ? rawTitle : `${rawTitle} | TypePHP`;
-      const pageDescription = pageData.description || 'Transparent Runtime Type Enforcement for PHP. Bringing reified generics, typed arrays, and 1-pass audit reporting to life with zero C-extensions.';
+      const canonicalUrl = `${SITE_URL}${routePath}`
+      const rawTitle = pageData.title || 'TypePHP'
+      const pageTitle = rawTitle.includes('TypePHP') ? rawTitle : `${rawTitle} | TypePHP`
+      const pageDescription =
+        pageData.description ||
+        'Transparent runtime type enforcement for PHP. Eradicate DocBlock lies with reified generics, typed arrays, shapes, and 1-pass audit reporting in pure PHP.'
 
-      const frontmatterImage = pageData.frontmatter.image;
+      const frontmatterImage = pageData.frontmatter.image
       const imageUrl = frontmatterImage
-        ? (frontmatterImage.startsWith('http') ? frontmatterImage : `${siteUrl}${frontmatterImage.replace(/^\//, '')}`)
-        : `${siteUrl}og-default.png`;
+        ? frontmatterImage.startsWith('http')
+          ? frontmatterImage
+          : `${SITE_URL}${frontmatterImage.replace(/^\//, '')}`
+        : `${SITE_URL}og-default.png`
+
+      const isHome = routePath === ''
+      const isPlayground = routePath === 'playground'
+      const isBlogPage = routePath.startsWith('blog/page/')
+      const isBlogIndex = routePath === 'blog/' || routePath === 'blog' || isBlogPage
+      const isBlogArticle = routePath.startsWith('blog/') && !isBlogIndex
+      const isDocPage = routePath.startsWith('docs/')
+      const isoDate = toIsoDate(pageData.frontmatter.date)
 
       const headTags: HeadConfig[] = [
         ['link', { rel: 'canonical', href: canonicalUrl }],
         ['meta', { property: 'og:site_name', content: 'TypePHP' }],
-        ['meta', { property: 'og:type', content: pageData.relativePath.startsWith('blog/') ? 'article' : 'website' }],
+        ['meta', { property: 'og:type', content: isBlogArticle ? 'article' : 'website' }],
         ['meta', { property: 'og:title', content: pageTitle }],
         ['meta', { property: 'og:description', content: pageDescription }],
         ['meta', { property: 'og:url', content: canonicalUrl }],
@@ -105,18 +173,215 @@ export default withMermaid(
         ['meta', { property: 'og:image:type', content: 'image/png' }],
 
         ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-        ['meta', { name: 'twitter:site', content: '@typephp' }],
         ['meta', { name: 'twitter:title', content: pageTitle }],
         ['meta', { name: 'twitter:description', content: pageDescription }],
         ['meta', { name: 'twitter:image', content: imageUrl }],
-      ];
+      ]
 
-      if (pageData.relativePath === 'troubleshooting.md') {
+      if (isBlogArticle && isoDate) {
+        headTags.push(['meta', { property: 'article:published_time', content: isoDate }])
         headTags.push([
-          'script',
-          { type: 'application/ld+json' },
-          JSON.stringify({
-            '@context': 'https://schema.org',
+          'meta',
+          {
+            property: 'article:author',
+            content: String(pageData.frontmatter.author || 'Reymart Calicdan'),
+          },
+        ])
+      }
+
+      const jsonLdGraph: Record<string, unknown>[] = []
+
+      if (isHome) {
+        jsonLdGraph.push(
+          {
+            '@type': 'WebSite',
+            '@id': `${SITE_URL}#website`,
+            name: 'TypePHP',
+            alternateName: ['typephp/typephp', 'TypePHP Runtime Type Checker'],
+            url: SITE_URL,
+            description: pageDescription,
+            publisher: AUTHOR_ENTITY,
+          },
+          {
+            '@type': 'SoftwareApplication',
+            '@id': `${SITE_URL}#software`,
+            name: 'TypePHP',
+            alternateName: [
+              'typephp/typephp',
+              'TypePHP Runtime Type Checker',
+              'Pure-PHP Reified Generics',
+              'Reified Generics',
+              'Typed Arrays',
+            ],
+            operatingSystem: 'Linux, macOS, Windows',
+            applicationCategory: 'DeveloperApplication',
+            softwareRequirements: 'PHP 8.1+',
+            description:
+              'Pure-PHP 8.1+ runtime type checker that eradicates DocBlock lies by enforcing PHPDoc contracts, reified generics, typed arrays, array shapes, and in-place typestates with zero C-extensions.',
+            url: SITE_URL,
+            downloadUrl: 'https://packagist.org/packages/typephp/typephp',
+            installUrl: 'https://packagist.org/packages/typephp/typephp',
+            image: `${SITE_URL}og-default.png`,
+            license: 'https://opensource.org/licenses/MIT',
+            isAccessibleForFree: true,
+            sameAs: [
+              'https://github.com/typephp-php/typephp',
+              'https://github.com/typephp-php',
+              'https://packagist.org/packages/typephp/typephp',
+            ],
+            author: AUTHOR_ENTITY,
+            offers: {
+              '@type': 'Offer',
+              price: '0',
+              priceCurrency: 'USD',
+            },
+          },
+          {
+            '@type': 'SoftwareSourceCode',
+            '@id': `${SITE_URL}#source`,
+            name: 'typephp/typephp',
+            codeRepository: 'https://github.com/typephp-php/typephp',
+            programmingLanguage: 'PHP',
+            runtimePlatform: 'PHP 8.1+',
+            license: 'https://opensource.org/licenses/MIT',
+            targetProduct: { '@id': `${SITE_URL}#software` },
+            author: AUTHOR_ENTITY,
+          }
+        )
+      } else if (isPlayground) {
+        jsonLdGraph.push(
+          {
+            '@type': 'WebApplication',
+            name: 'TypePHP Interactive PHP 8.5 WebAssembly Playground',
+            url: canonicalUrl,
+            description: pageDescription,
+            applicationCategory: 'DeveloperApplication',
+            operatingSystem: 'All',
+            browserRequirements: 'Requires WebAssembly and Web Workers',
+            isAccessibleForFree: true,
+            author: AUTHOR_ENTITY,
+            offers: {
+              '@type': 'Offer',
+              price: '0',
+              priceCurrency: 'USD',
+            },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+              { '@type': 'ListItem', position: 2, name: 'Playground', item: canonicalUrl },
+            ],
+          }
+        )
+      } else if (isBlogIndex) {
+        const pageNum = pageData.params?.page
+        jsonLdGraph.push(
+          {
+            '@type': 'Blog',
+            name: pageNum
+              ? `TypePHP Engineering Blog (Page ${pageNum})`
+              : 'TypePHP Engineering Blog',
+            url: canonicalUrl,
+            description: pageDescription,
+            publisher: AUTHOR_ENTITY,
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: pageNum
+              ? [
+                  { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+                  { '@type': 'ListItem', position: 2, name: 'Blog', item: `${SITE_URL}blog/` },
+                  { '@type': 'ListItem', position: 3, name: `Page ${pageNum}`, item: canonicalUrl },
+                ]
+              : [
+                  { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+                  { '@type': 'ListItem', position: 2, name: 'Blog', item: canonicalUrl },
+                ],
+          }
+        )
+      } else if (isBlogArticle) {
+        const authorName = String(pageData.frontmatter.author || 'Reymart Calicdan')
+        jsonLdGraph.push(
+          {
+            '@type': 'BlogPosting',
+            headline: rawTitle,
+            description: pageDescription,
+            url: canonicalUrl,
+            mainEntityOfPage: {
+              '@type': 'WebPage',
+              '@id': canonicalUrl,
+            },
+            image: imageUrl,
+            ...(isoDate ? { datePublished: isoDate, dateModified: isoDate } : {}),
+            author: {
+              '@type': 'Person',
+              name: authorName,
+              url: 'https://github.com/rcalicdan',
+            },
+            publisher: AUTHOR_ENTITY,
+            about: { '@id': `${SITE_URL}#software` },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+              { '@type': 'ListItem', position: 2, name: 'Blog', item: `${SITE_URL}blog/` },
+              { '@type': 'ListItem', position: 3, name: rawTitle, item: canonicalUrl },
+            ],
+          }
+        )
+      } else if (isDocPage) {
+        const segments = routePath.split('/').filter(Boolean)
+        const sectionSlug = segments.length >= 3 ? segments[1] : undefined
+        const sectionInfo = sectionSlug ? DOC_SECTION_MAP[sectionSlug] : undefined
+
+        const breadcrumbItems: Record<string, unknown>[] = [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+        ]
+        if (sectionInfo) {
+          breadcrumbItems.push({
+            '@type': 'ListItem',
+            position: 2,
+            name: sectionInfo.label,
+            item: sectionInfo.url,
+          })
+          breadcrumbItems.push({
+            '@type': 'ListItem',
+            position: 3,
+            name: rawTitle,
+            item: canonicalUrl,
+          })
+        } else {
+          breadcrumbItems.push({
+            '@type': 'ListItem',
+            position: 2,
+            name: rawTitle,
+            item: canonicalUrl,
+          })
+        }
+
+        jsonLdGraph.push(
+          {
+            '@type': 'TechArticle',
+            headline: rawTitle,
+            description: pageDescription,
+            url: canonicalUrl,
+            mainEntityOfPage: {
+              '@type': 'WebPage',
+              '@id': canonicalUrl,
+            },
+            author: AUTHOR_ENTITY,
+            about: { '@id': `${SITE_URL}#software` },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: breadcrumbItems,
+          }
+        )
+
+        if (routePath === 'docs/troubleshooting') {
+          jsonLdGraph.push({
             '@type': 'FAQPage',
             mainEntity: [
               {
@@ -144,15 +409,26 @@ export default withMermaid(
                 },
               },
             ],
-          }),
-        ]);
+          })
+        }
       }
 
-      return headTags;
+      if (jsonLdGraph.length > 0) {
+        headTags.push([
+          'script',
+          { type: 'application/ld+json' },
+          JSON.stringify({
+            '@context': 'https://schema.org',
+            '@graph': jsonLdGraph,
+          }),
+        ])
+      }
+
+      return headTags
     },
 
     markdown: {
-      math: true
+      math: true,
     },
 
     vite: {
@@ -176,15 +452,22 @@ export default withMermaid(
             '.wasm': 'file',
           },
         },
-        exclude: ['@php-wasm/web-7-4', '@php-wasm/web-8-0', '@php-wasm/web-8-1', '@php-wasm/web-8-2', '@php-wasm/web-8-3', '@php-wasm/web-8-4']
+        exclude: [
+          '@php-wasm/web-7-4',
+          '@php-wasm/web-8-0',
+          '@php-wasm/web-8-1',
+          '@php-wasm/web-8-2',
+          '@php-wasm/web-8-3',
+          '@php-wasm/web-8-4',
+        ],
       },
       build: {
-        target: 'esnext'
-      }
+        target: 'esnext',
+      },
     },
 
     themeConfig: {
-      siteTitle: "TypePHP",
+      siteTitle: 'TypePHP',
       logo: '/favicon.svg',
       nav: [
         { text: 'Home', link: '/' },
@@ -202,7 +485,7 @@ export default withMermaid(
             { text: 'Configuration', link: '/docs/getting-started/configuration' },
             { text: 'CLI Commands Reference', link: '/docs/getting-started/cli-commands' },
             { text: 'Playground Guide', link: '/docs/getting-started/playground' },
-          ]
+          ],
         },
         {
           text: 'Enforcement Boundaries',
@@ -211,10 +494,10 @@ export default withMermaid(
             { text: 'Liskov & DocBlock Inheritance', link: '/docs/core-concepts/liskov-and-inheritance' },
             { text: 'Inline Variables & Destructuring', link: '/docs/core-concepts/inline-variables' },
             { text: 'Class Property Validation & Hooks', link: '/docs/core-concepts/property-validation' },
-            { text: 'Constant Contracts', link: '/docs/core-concepts/constant-contracts' }, 
+            { text: 'Constant Contracts', link: '/docs/core-concepts/constant-contracts' },
             { text: 'By-Reference Contracts & Mutations', link: '/docs/core-concepts/by-reference-contracts' },
             { text: 'Magic Annotations (@property & @method)', link: '/docs/core-concepts/magic-annotations' },
-          ]
+          ],
         },
         {
           text: 'Type Reference & Algebra',
@@ -225,7 +508,7 @@ export default withMermaid(
             { text: 'Iterators & Generators', link: '/docs/supported-types/iterators-and-generators' },
             { text: 'Unions, Intersections & Conditionals', link: '/docs/supported-types/unions-intersections-and-conditionals' },
             { text: 'Type Aliases (@phpstan-type)', link: '/docs/supported-types/type-aliases' },
-          ]
+          ],
         },
         {
           text: 'Runtime Generics (Flagship)',
@@ -237,14 +520,14 @@ export default withMermaid(
             { text: 'Inheritance, Interfaces & Traits', link: '/docs/generics/inheritance-interfaces-and-traits' },
             { text: 'Advanced Generic Patterns', link: '/docs/generics/advanced-generic-patterns' },
             { text: 'Cloning Generic Objects', link: '/docs/generics/cloning-generic-objects' },
-          ]
+          ],
         },
         {
           text: 'Testing & Codebase Auditing',
           items: [
             { text: 'Pest & PHPUnit Integration', link: '/docs/testing/pest-and-phpunit' },
             { text: 'Violation Reporting & Auditing', link: '/docs/testing/violation-reporting' },
-          ]
+          ],
         },
         {
           text: 'Architecture & Optimization',
@@ -256,27 +539,27 @@ export default withMermaid(
             { text: 'Ignore Annotations (@typephp-ignore)', link: '/docs/advanced/ignore-annotations' },
             { text: 'Building Extensions', link: '/docs/advanced/extensions' },
             { text: 'Exception Handling', link: '/docs/advanced/exception-handling' },
-          ]
+          ],
         },
         {
           text: 'Production & Performance',
           items: [
             { text: 'Production Readiness & Strategy', link: '/docs/production/production-readiness' },
             { text: 'Performance & JIT Benchmarks', link: '/docs/production/performance-considerations' },
-          ]
+          ],
         },
         {
           text: 'Community & Support',
           items: [
             { text: 'Troubleshooting & FAQ', link: '/docs/troubleshooting' },
             { text: 'Blog & Announcements', link: '/blog/' },
-          ]
-        }
+          ],
+        },
       ],
       socialLinks: [],
       search: {
-        provider: 'local'
-      }
-    }
+        provider: 'local',
+      },
+    },
   })
 )

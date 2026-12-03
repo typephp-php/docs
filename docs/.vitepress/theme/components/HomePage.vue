@@ -5,7 +5,7 @@
       <div class="tp-container tp-hero-grid">
         <!-- Left: Pitch & Actions -->
         <div class="tp-hero-copy">
-           <div class="tp-eyebrow">
+          <div class="tp-eyebrow">
             <span class="tp-eyebrow-dot"></span>
             <span>Pure PHP 8.1+</span>
             <span class="tp-eyebrow-sep">·</span>
@@ -13,15 +13,17 @@
           </div>
 
           <h1 class="tp-hero-title">
-            Extreme Type Safety<br />
-            <span class="tp-gradient-text">for Modern PHP.</span>
+            <span class="tp-hero-brand">TypePHP</span>
+            Runtime Type Safety<br />
+            <span class="tp-gradient-text">&amp; Reified Generics for PHP.</span>
           </h1>
 
           <p class="tp-hero-lead">
-            TypePHP turns your existing PHPDoc annotations like reified generics,
-            typed arrays, shapes, and typestates into active runtime guard rails.
-            It works hand in hand with static analyzers like PHPStan and Psalm for
-            end-to-end type safety across the entire PHP 8.1+ ecosystem.
+            Put an end to DocBlock lies. TypePHP turns your existing PHPDoc
+            annotations, from reified generics and typed arrays to array shapes
+            and typestates, into active runtime guard rails. It works hand in
+            hand with static analyzers like PHPStan and Psalm for end-to-end
+            type safety across the entire PHP 8.1+ ecosystem.
           </p>
 
           <div class="tp-hero-actions">
@@ -41,13 +43,10 @@
           <div class="tp-install-bar" role="region" aria-label="Install command">
             <span class="tp-install-prompt">$</span>
             <code class="tp-install-cmd">{{ installCmd }}</code>
-            <button
-              type="button"
-              class="tp-install-copy"
-              :title="copiedInstall ? 'Copied!' : 'Copy install command'"
-              @click="copyInstall"
-            >
-              <svg v-if="!copiedInstall" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+            <button type="button" class="tp-install-copy" :title="copiedInstall ? 'Copied!' : 'Copy install command'"
+              @click="copyInstall">
+              <svg v-if="!copiedInstall" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                stroke-width="2">
                 <rect x="9" y="9" width="13" height="13" rx="2" />
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
               </svg>
@@ -60,14 +59,11 @@
 
         <!-- Right: Live Runnable Hero Snippet -->
         <div class="tp-hero-sandbox">
-          <TypePHPSnippet
-            title="ReifiedGenerics.php"
-            :code="heroSnippet"
-            default-view="source"
-          />
+          <TypePHPSnippet title="ReifiedGenerics.php" :code="heroSnippet" default-view="source" />
           <div class="tp-sandbox-caption">
             <span class="tp-live-dot"></span>
-            <span>Live PHP 8.5 WebAssembly · Click <strong>Run</strong>, <strong>Edit</strong>, or inspect <strong>Transformed</strong> AST</span>
+            <span>Live PHP 8.5 WebAssembly · Click <strong>Run</strong>, <strong>Edit</strong>, or inspect
+              <strong>Transformed</strong> AST</span>
           </div>
         </div>
       </div>
@@ -104,18 +100,18 @@
             The first pure userland library to enforce PHPDoc types at runtime and bring true reified generics.
           </h2>
           <p class="tp-section-sub">
-            For years, PHPDoc annotations were treated as passive comments while PHP developers waited on engine-level generics.
+            For years, PHPDoc annotations were treated as passive comments that quietly drifted into DocBlock lies while PHP developers waited on engine-level generics.
             TypePHP enforces your existing contracts during execution and keeps generic types alive in memory, all in 100% pure PHP userland.
           </p>
         </div>
 
         <div class="tp-first-grid">
           <article class="tp-first-card">
-            <span class="tp-first-index">01 · Runtime PHPDoc Enforcement</span>
+            <span class="tp-first-index">01 · Eradicate DocBlock Lies</span>
             <h3 class="tp-first-title">Comments Become Live Guard Rails</h3>
             <p class="tp-first-desc">
               Uses Load-Time Weaving through PHP's native stream wrapper to turn your existing
-              <code>@param</code>, <code>@return</code>, <code>@var</code>, and array shape annotations into real runtime checks with zero manual assertion boilerplate.
+              <code>@param</code>, <code>@return</code>, <code>@var</code>, and array shape annotations into real runtime checks so stale or dishonest DocBlocks fail loudly instead of leaking bugs.
             </p>
           </article>
 
@@ -123,7 +119,8 @@
             <span class="tp-first-index">02 · True Reified Generics</span>
             <h3 class="tp-first-title">Real Memory State, Not Type Erasure</h3>
             <p class="tp-first-desc">
-              Preserves generic template bindings per object instance in native <code>\WeakMap</code> memory, enabling runtime introspection, variance enforcement, cloning, and in-place <code>@self-out</code> typestates.
+              Preserves generic template bindings per object instance in native <code>\WeakMap</code> memory, enabling
+              runtime introspection, variance enforcement, cloning, and in-place <code>@self-out</code> typestates.
             </p>
           </article>
 
@@ -131,7 +128,8 @@
             <span class="tp-first-index">03 · 100% Pure Userland PHP</span>
             <h3 class="tp-first-title">No C-Extensions or Custom Runtimes</h3>
             <p class="tp-first-desc">
-              Installs via Composer and runs directly on standard PHP 8.1+ across Linux, macOS, and Windows with no custom binaries, no FFI extensions, and no ahead-of-time build step.
+              Installs via Composer and runs directly on standard PHP 8.1+ across Linux, macOS, and Windows with no
+              custom binaries, no FFI extensions, and no ahead-of-time build step.
             </p>
           </article>
         </div>
@@ -144,20 +142,15 @@
           <span class="tp-kicker">Interactive Demo</span>
           <h2 class="tp-section-title">Enforce the types PHP ignores.</h2>
           <p class="tp-section-sub">
-            Switch tabs below and hit <strong>Run</strong> or <strong>Edit</strong> to test real runtime contracts directly in your browser.
+            Switch tabs below and hit <strong>Run</strong> or <strong>Edit</strong> to test real runtime contracts
+            directly in your browser.
           </p>
         </div>
 
         <div class="tp-tabs" role="tablist" aria-label="Interactive feature demos">
-          <button
-            v-for="demo in demos"
-            :key="demo.id"
-            type="button"
-            role="tab"
-            :aria-selected="activeDemoId === demo.id"
-            :class="['tp-tab-btn', { active: activeDemoId === demo.id }]"
-            @click="activeDemoId = demo.id"
-          >
+          <button v-for="demo in demos" :key="demo.id" type="button" role="tab"
+            :aria-selected="activeDemoId === demo.id" :class="['tp-tab-btn', { active: activeDemoId === demo.id }]"
+            @click="activeDemoId = demo.id">
             <span class="tp-tab-badge">{{ demo.badge }}</span>
             <span>{{ demo.label }}</span>
           </button>
@@ -171,13 +164,8 @@
             </a>
           </div>
 
-          <TypePHPSnippet
-            :key="activeDemo.id"
-            :title="activeDemo.filename"
-            :code="activeDemo.code"
-            :config="activeDemo.config"
-            default-view="source"
-          />
+          <TypePHPSnippet :key="activeDemo.id" :title="activeDemo.filename" :code="activeDemo.code"
+            :config="activeDemo.config" default-view="source" />
         </div>
       </div>
     </section>
@@ -189,7 +177,8 @@
           <h2 class="tp-section-title">Works hand in hand with static analysis.</h2>
           <p class="tp-section-sub">
             TypePHP is a partner to PHPStan, Psalm, Phan, and Mago, not a replacement.
-            Static analyzers verify your code before it runs while TypePHP covers the dynamic runtime blind spots they cannot see.
+            Static analyzers verify your code before it runs while TypePHP covers the dynamic runtime blind spots they
+            cannot see.
           </p>
         </div>
 
@@ -227,7 +216,8 @@
             <ul class="tp-e2e-list highlight">
               <li>Validates dynamic data like JSON APIs, webhooks, cache payloads, and database rows</li>
               <li>Enforces untyped arrays, nested shapes, and compiled DI container injections</li>
-              <li>Protects recursive and reified generics, aliased references, and <code>@self-out</code> typestates</li>
+              <li>Protects recursive and reified generics, aliased references, and <code>@self-out</code> typestates
+              </li>
             </ul>
           </div>
         </div>
@@ -250,7 +240,8 @@
             <h3 class="tp-bento-title">Compile-Time AST Check Elimination</h3>
             <p class="tp-bento-desc">
               Expressions proven valid at load time, such as literals, folded arithmetic,
-              <code>$this</code> chains, empty lists, and enum cases, skip runtime wrappers entirely and run at 100% native C-speed.
+              <code>$this</code> chains, empty lists, and enum cases, skip runtime wrappers entirely and run at 100%
+              native C-speed.
             </p>
             <div class="tp-mini-diff">
               <div class="tp-mini-diff-row">
@@ -290,8 +281,10 @@
             <div class="tp-bento-tag">Full PHP 8.1+ Ecosystem</div>
             <h3 class="tp-bento-title">Complete Drop-In, Not a Subset</h3>
             <p class="tp-bento-desc">
-              Supports the entire PHP 8.1+ language and Composer ecosystem with no restricted dialect, no custom compiler, and no syntax rewrites.
-              Honors <code>@phpstan-* &gt; @psalm-* &gt; @*</code> tags out of the box and drops straight into any framework or test suite.
+              Supports the entire PHP 8.1+ language and Composer ecosystem with no restricted dialect, no custom
+              compiler, and no syntax rewrites.
+              Honors <code>@phpstan-* &gt; @psalm-* &gt; @*</code> tags out of the box and drops straight into any
+              framework or test suite.
             </p>
             <div class="tp-eco-pills">
               <span>PHP 8.1+</span>
@@ -313,16 +306,22 @@
             <div class="tp-bento-tag">Onboarding &amp; CI</div>
             <h3 class="tp-bento-title">1-Pass Codebase Auditing &amp; Parallel Sharding</h3>
             <p class="tp-bento-desc">
-              Onboard legacy codebases without crashing on the first error. Collect every unique violation across parallel
+              Onboard legacy codebases without crashing on the first error. Collect every unique violation across
+              parallel
               Pest/ParaTest workers into a deduplicated JSON audit report and gate CI builds automatically.
             </p>
             <div class="tp-terminal-preview" aria-label="CLI audit report preview">
               <div class="tp-term-line"><span class="tp-term-dim">$</span> vendor/bin/typephp report</div>
-              <div class="tp-term-line tp-term-header">TYPEPHP  Violation Audit Report  <span class="tp-term-dim">(2 violations · 2 files)</span></div>
+              <div class="tp-term-line tp-term-header">TYPEPHP Violation Audit Report <span class="tp-term-dim">(2
+                  violations · 2 files)</span></div>
               <div class="tp-term-line"><span class="tp-term-file">src/Services/PaymentService.php</span></div>
-              <div class="tp-term-line">  <span class="tp-term-dim">Line 42</span>  <span class="tp-term-warn">parameter</span>  <span class="tp-term-cyan">$amount</span>  expected positive-int, negative int (-50)</div>
+              <div class="tp-term-line"> <span class="tp-term-dim">Line 42</span> <span
+                  class="tp-term-warn">parameter</span> <span class="tp-term-cyan">$amount</span> expected positive-int,
+                negative int (-50)</div>
               <div class="tp-term-line"><span class="tp-term-file">src/Models/User.php</span></div>
-              <div class="tp-term-line">  <span class="tp-term-dim">Line 88</span>  <span class="tp-term-warn">return</span>     <span class="tp-term-cyan">return</span>   expected list&lt;int&gt;, Role returned</div>
+              <div class="tp-term-line"> <span class="tp-term-dim">Line 88</span> <span
+                  class="tp-term-warn">return</span> <span class="tp-term-cyan">return</span> expected list&lt;int&gt;,
+                Role returned</div>
             </div>
             <a href="/docs/testing/violation-reporting" class="tp-bento-link">
               Explore audit reporting →
@@ -347,15 +346,9 @@
         </div>
 
         <div class="tp-trace-tabs" role="tablist" aria-label="Framework error traces">
-          <button
-            v-for="trace in traces"
-            :key="trace.id"
-            type="button"
-            role="tab"
+          <button v-for="trace in traces" :key="trace.id" type="button" role="tab"
             :aria-selected="activeTraceId === trace.id"
-            :class="['tp-trace-tab', { active: activeTraceId === trace.id }]"
-            @click="activeTraceId = trace.id"
-          >
+            :class="['tp-trace-tab', { active: activeTraceId === trace.id }]" @click="activeTraceId = trace.id">
             {{ trace.label }}
           </button>
         </div>
@@ -368,12 +361,7 @@
             <span class="tp-window-title">{{ activeTrace.caption }}</span>
           </div>
           <div class="tp-window-body">
-            <img
-              :src="activeTrace.image"
-              :alt="activeTrace.alt"
-              class="tp-trace-img"
-              loading="lazy"
-            />
+            <img :src="activeTrace.image" :alt="activeTrace.alt" class="tp-trace-img" loading="lazy" />
           </div>
         </div>
       </div>
@@ -385,9 +373,9 @@
     <section class="tp-cta-section">
       <div class="tp-container">
         <div class="tp-cta-box">
-          <h2 class="tp-cta-title">Stop trusting passive comments.</h2>
+          <h2 class="tp-cta-title">Eradicate DocBlock lies for good.</h2>
           <p class="tp-cta-sub">
-            Pair TypePHP with PHPStan or Psalm in 30 seconds for complete, end-to-end type safety across your PHP 8.1+ codebase.
+            Stop trusting passive comments at runtime. Pair TypePHP with PHPStan or Psalm in 30 seconds for complete, end-to-end type safety across your PHP 8.1+ codebase.
           </p>
           <div class="tp-cta-actions">
             <a href="/docs/getting-started/installation" class="tp-btn tp-btn-primary">
@@ -440,7 +428,8 @@
         <div class="tp-footer-col">
           <h4>Community</h4>
           <a href="https://github.com/typephp-php/typephp" target="_blank" rel="noopener noreferrer">GitHub</a>
-          <a href="https://github.com/typephp-php/typephp/issues" target="_blank" rel="noopener noreferrer">Issue Tracker</a>
+          <a href="https://github.com/typephp-php/typephp/issues" target="_blank" rel="noopener noreferrer">Issue
+            Tracker</a>
           <a href="https://github.com/sponsors/rcalicdan" target="_blank" rel="noopener noreferrer">Sponsor</a>
         </div>
       </div>
@@ -789,12 +778,22 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
 
 .tp-hero-title {
   margin: 0 0 18px;
-  font-size: clamp(1.9rem, 4.4vw, 3.5rem);
+  font-size: clamp(1.85rem, 3.9vw, 3.15rem);
   font-weight: 800;
   line-height: 1.08;
   letter-spacing: -0.04em;
   color: var(--vp-c-text-1);
   overflow-wrap: break-word;
+}
+
+.tp-hero-brand {
+  display: block;
+  font-size: 0.44em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--vp-c-text-2);
+  margin-bottom: 8px;
 }
 
 .tp-gradient-text {

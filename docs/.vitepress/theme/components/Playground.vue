@@ -1,5 +1,9 @@
 <template>
-  <div class="playground-root" :style="{ '--playground-font-size': `${fontSize}px` }">
+  <div
+    class="playground-root"
+    data-nosnippet
+    :style="{ '--playground-font-size': `${fontSize}px` }"
+  >
     <PlaygroundToolbar
       :presets="presets"
       :selected-preset-id="selectedPresetId"

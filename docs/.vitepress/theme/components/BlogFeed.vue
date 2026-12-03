@@ -27,27 +27,46 @@
             </article>
         </div>
 
-        <div v-if="totalPages > 1" class="blog-pagination">
-            <button class="pagination-btn" :disabled="currentPage === 1" @click="goToPage(currentPage - 1)">
+        <nav v-if="totalPages > 1" class="blog-pagination" aria-label="Blog pagination">
+            <a
+                v-if="safePage > 1"
+                class="pagination-btn"
+                :href="pageUrl(safePage - 1)"
+            >
                 ← Newer
-            </button>
+            </a>
+            <span v-else class="pagination-btn disabled" aria-disabled="true">
+                ← Newer
+            </span>
 
             <div class="pagination-pages">
-                <button v-for="page in totalPages" :key="page"
-                    :class="['page-number', { active: currentPage === page }]" @click="goToPage(page)">
+                <a
+                    v-for="page in totalPages"
+                    :key="page"
+                    :href="pageUrl(page)"
+                    :aria-current="safePage === page ? 'page' : undefined"
+                    :class="['page-number', { active: safePage === page }]"
+                >
                     {{ page }}
-                </button>
+                </a>
             </div>
 
-            <button class="pagination-btn" :disabled="currentPage === totalPages" @click="goToPage(currentPage + 1)">
+            <a
+                v-if="safePage < totalPages"
+                class="pagination-btn"
+                :href="pageUrl(safePage + 1)"
+            >
                 Older →
-            </button>
-        </div>
+            </a>
+            <span v-else class="pagination-btn disabled" aria-disabled="true">
+                Older →
+            </span>
+        </nav>
     </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed } from 'vue'
 import rawPosts from '../../data/posts.json'
 
 export interface BlogPost {
@@ -60,21 +79,27 @@ export interface BlogPost {
     excerpt: string
 }
 
+const props = withDefaults(defineProps<{
+    currentPage?: number
+}>(), {
+    currentPage: 1,
+})
+
 const posts: BlogPost[] = rawPosts
 const POSTS_PER_PAGE = 5
-const currentPage = ref(1)
 
-const totalPages = computed(() => Math.ceil(posts.length / POSTS_PER_PAGE))
+const totalPages = computed(() => Math.max(1, Math.ceil(posts.length / POSTS_PER_PAGE)))
+
+const safePage = computed(() =>
+    Math.min(totalPages.value, Math.max(1, Number(props.currentPage) || 1))
+)
 
 const paginatedPosts = computed(() => {
-    const start = (currentPage.value - 1) * POSTS_PER_PAGE
+    const start = (safePage.value - 1) * POSTS_PER_PAGE
     return posts.slice(start, start + POSTS_PER_PAGE)
 })
 
-function goToPage(page: number) {
-    if (page >= 1 && page <= totalPages.value) {
-        currentPage.value = page
-        window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
+function pageUrl(page: number): string {
+    return page <= 1 ? '/blog/' : `/blog/page/${page}`
 }
 </script>

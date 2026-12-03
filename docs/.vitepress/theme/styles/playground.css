@@ -41,3 +41,23 @@ html.playground-active .VPContent .vp-doc {
 .playground-toolbar {
     padding: 0 16px !important;
 }
+
+.playground-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.playground-noscript {
+    max-width: 680px;
+    margin: 48px auto;
+    padding: 24px;
+    color: var(--vp-c-text-1);
+    line-height: 1.65;
+}

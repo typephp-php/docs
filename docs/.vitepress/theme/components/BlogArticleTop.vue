@@ -7,7 +7,12 @@ const progress = ref(0)
 
 const isBlogArticle = computed(() => {
   const path = route.path.replace(/\/$/, '').replace(/\.html$/, '')
-  return path.startsWith('/blog/') && path !== '/blog/index'
+  return (
+    path.startsWith('/blog/') &&
+    path !== '/blog' &&
+    path !== '/blog/index' &&
+    !path.startsWith('/blog/page/')
+  )
 })
 
 function updateProgress() {
