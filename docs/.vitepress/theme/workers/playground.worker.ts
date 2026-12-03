@@ -1456,6 +1456,56 @@ function serializeBuiltinClass(string $fqcn, array &$extraTargets): ?array {
     }
 }
 
+function serializeBuiltinFunction(\\ReflectionFunction $rf): array {
+    $params = [];
+    $sigParams = [];
+    foreach ($rf->getParameters() as $rp) {
+        $pt = formatReflectionType($rp->getType());
+        $pName = $rp->getName();
+        $params[] = ['name' => $pName, 'type' => $pt];
+
+        $defStr = '';
+        if ($rp->isOptional() && !$rp->isVariadic()) {
+            try {
+                if ($rp->isDefaultValueAvailable()) {
+                    $dv = $rp->getDefaultValue();
+                    if ($dv === null) $defStr = ' = null';
+                    elseif (is_bool($dv)) $defStr = $dv ? ' = true' : ' = false';
+                    elseif (is_int($dv) || is_float($dv)) $defStr = ' = ' . $dv;
+                    elseif (is_string($dv)) $defStr = " = '" . addslashes($dv) . "'";
+                    elseif (is_array($dv) && empty($dv)) $defStr = ' = []';
+                }
+            } catch (\\Throwable $e) {
+            }
+        }
+
+        $sigParams[] = ($pt !== null ? $pt . ' ' : '')
+            . ($rp->isPassedByReference() ? '&' : '')
+            . ($rp->isVariadic() ? '...' : '')
+            . '$' . $pName
+            . $defStr;
+    }
+
+    $ret = formatReflectionType($rf->getReturnType());
+    $fqcn = $rf->getName();
+    $sig = 'function ' . $fqcn . '(' . implode(', ', $sigParams) . ')' . ($ret !== null ? ': ' . $ret : '');
+
+    return [
+        'name' => $rf->getShortName(),
+        'fqcn' => $fqcn,
+        'namespace' => $rf->getNamespaceName(),
+        'file' => '',
+        'line' => 0,
+        'signature' => $sig,
+        'returnType' => $ret,
+        'docType' => null,
+        'params' => $params,
+        'templateParams' => [],
+        'zeroArgs' => $rf->getNumberOfParameters() === 0,
+        'isBuiltin' => true,
+    ];
+}
+
 function classLikeExists(string $fqcn, array $workspaceClasses): bool {
     $clean = ltrim($fqcn, '\\\\');
     if ($clean === '') return true;
@@ -2764,6 +2814,8 @@ $workspaceFnByShort = [];
 $workspaceConstants = [];
 $workspaceTypeAliases = [];
 $referencedBuiltins = [];
+$referencedBuiltinFunctions = [];
+$referencedBuiltinConstants = [];
 $activeFileScopes = [];
 
 $ast = null;
@@ -3244,6 +3296,8 @@ if ($ast !== null) {
                 public array $classTemplatesStack = [[]];
                 public array $nsStack = [''];
                 public array $referencedBuiltins = [];
+                public array $referencedBuiltinFunctions = [];
+                public array $referencedBuiltinConstants = [];
                 public array $activeFileScopes = [];
                 public array $writePropIds = [];
 
@@ -3691,29 +3745,35 @@ if ($ast !== null) {
                                 ? ['kind' => 'import-function', 'fqcn' => $suggestion, 'shortName' => $shortName, 'line' => max(1, $node->name->getStartLine())]
                                 : null;
                             ($this->emitNodeDiag)($node->name, 'error', $msg, $fix);
-                        } elseif (!$node->isFirstClassCallable()) {
+                        } else {
                             $fnMeta = $this->workspaceFunctions[strtolower($fqcn)] ?? $this->workspaceFunctions[strtolower($raw)] ?? null;
-                            if ($fnMeta !== null && !empty($fnMeta['byRefParams'])) {
-                                $this->markByRefArgs($node->args, $fnMeta['byRefParams']);
-                            } elseif (function_exists($fqcn) || function_exists($raw)) {
-                                try {
-                                    $rf = new \\ReflectionFunction(function_exists($fqcn) ? $fqcn : $raw);
-                                    $refMap = [];
-                                    foreach ($rf->getParameters() as $pi => $rp) {
-                                        if ($rp->isPassedByReference()) $refMap[$pi] = true;
-                                    }
-                                    if (!empty($refMap)) $this->markByRefArgs($node->args, $refMap);
-                                } catch (\\Throwable $e) {
-                                }
+                            if ($fnMeta === null && (function_exists($fqcn) || function_exists($raw))) {
+                                $resolvedFnName = function_exists($fqcn) ? $fqcn : $raw;
+                                $this->referencedBuiltinFunctions[strtolower($resolvedFnName)] = $resolvedFnName;
                             }
-                            if ($fnMeta !== null && isset($fnMeta['sig'])) {
-                                checkCallArguments($node->args, $fnMeta['sig'], $node->name, $this->emitNodeDiag);
-                            } elseif (function_exists($fqcn) || function_exists($raw)) {
-                                try {
-                                    $resolvedFnName = function_exists($fqcn) ? $fqcn : $raw;
-                                    $rf = new \\ReflectionFunction($resolvedFnName);
-                                    checkCallArguments($node->args, buildReflectionCallableSig('', $resolvedFnName, $rf), $node->name, $this->emitNodeDiag);
-                                } catch (\\Throwable $e) {
+                            if (!$node->isFirstClassCallable()) {
+                                if ($fnMeta !== null && !empty($fnMeta['byRefParams'])) {
+                                    $this->markByRefArgs($node->args, $fnMeta['byRefParams']);
+                                } elseif (function_exists($fqcn) || function_exists($raw)) {
+                                    try {
+                                        $rf = new \\ReflectionFunction(function_exists($fqcn) ? $fqcn : $raw);
+                                        $refMap = [];
+                                        foreach ($rf->getParameters() as $pi => $rp) {
+                                            if ($rp->isPassedByReference()) $refMap[$pi] = true;
+                                        }
+                                        if (!empty($refMap)) $this->markByRefArgs($node->args, $refMap);
+                                    } catch (\\Throwable $e) {
+                                    }
+                                }
+                                if ($fnMeta !== null && isset($fnMeta['sig'])) {
+                                    checkCallArguments($node->args, $fnMeta['sig'], $node->name, $this->emitNodeDiag);
+                                } elseif (function_exists($fqcn) || function_exists($raw)) {
+                                    try {
+                                        $resolvedFnName = function_exists($fqcn) ? $fqcn : $raw;
+                                        $rf = new \\ReflectionFunction($resolvedFnName);
+                                        checkCallArguments($node->args, buildReflectionCallableSig('', $resolvedFnName, $rf), $node->name, $this->emitNodeDiag);
+                                    } catch (\\Throwable $e) {
+                                    }
                                 }
                             }
                         }
@@ -3796,6 +3856,12 @@ if ($ast !== null) {
                                     }
                                 }
                             }
+                        }
+                    } elseif ($node instanceof \\PhpParser\\Node\\Expr\\ConstFetch) {
+                        $cName = $node->name->toString();
+                        $cLower = strtolower($cName);
+                        if ($cLower !== 'true' && $cLower !== 'false' && $cLower !== 'null' && defined($cName)) {
+                            $this->referencedBuiltinConstants[$cLower] = $cName;
                         }
                     } elseif (
                         ($node instanceof \\PhpParser\\Node\\Expr\\MethodCall || $node instanceof \\PhpParser\\Node\\Expr\\NullsafeMethodCall) &&
@@ -3992,12 +4058,26 @@ if ($ast !== null) {
                 ];
             }
             $referencedBuiltins = $checkVisitor->referencedBuiltins;
+            $referencedBuiltinFunctions = $checkVisitor->referencedBuiltinFunctions;
+            $referencedBuiltinConstants = $checkVisitor->referencedBuiltinConstants;
             foreach ($nsContexts as $ctx) {
                 foreach ($ctx['imports'] ?? [] as $impFqcn) {
                     $cleanImp = ltrim($impFqcn, '\\\\');
                     $impLower = strtolower($cleanImp);
                     if (!isset($workspaceClasses[$impLower]) && classLikeExists($cleanImp, $workspaceClasses)) {
                         $referencedBuiltins[$impLower] = $cleanImp;
+                    }
+                }
+                foreach ($ctx['fnImports'] ?? [] as $impFn) {
+                    $cleanFn = ltrim($impFn, '\\\\');
+                    if (!isset($workspaceFunctions[strtolower($cleanFn)]) && function_exists($cleanFn)) {
+                        $referencedBuiltinFunctions[strtolower($cleanFn)] = $cleanFn;
+                    }
+                }
+                foreach ($ctx['rawConstImports'] ?? [] as $impConst) {
+                    $cleanC = ltrim($impConst, '\\\\');
+                    if (!isset($workspaceConstants[strtolower($cleanC)]) && defined($cleanC)) {
+                        $referencedBuiltinConstants[strtolower($cleanC)] = $cleanC;
                     }
                 }
             }
@@ -4207,6 +4287,11 @@ try {
                 }
 
                 if (classLikeExists($resolvedFqcn, $workspaceClasses)) {
+                    $cleanBuiltin = ltrim($resolvedFqcn, '\\\\');
+                    $lowerBuiltin = strtolower($cleanBuiltin);
+                    if (!isset($workspaceClasses[$lowerBuiltin])) {
+                        $referencedBuiltins[$lowerBuiltin] = $cleanBuiltin;
+                    }
                     continue;
                 }
 
@@ -4298,6 +4383,11 @@ foreach ($classMeta as $m) {
 $serializedBuiltins = [];
 $seenBuiltins = [];
 $extraTargets = [];
+$referencedBuiltins = [
+    'typephp\\typephp' => 'TypePHP\\\\TypePHP',
+    'typephp\\exception\\typeerror' => 'TypePHP\\\\Exception\\\\TypeError',
+    'typephp\\extension\\extensioninterface' => 'TypePHP\\\\Extension\\\\ExtensionInterface',
+] + ($referencedBuiltins ?? []);
 $builtinQueue = array_values($referencedBuiltins ?? []);
 foreach ($builtinQueue as $bFqcn) {
     $bl = strtolower(ltrim($bFqcn, '\\\\'));
@@ -4325,14 +4415,41 @@ foreach ($nsContexts as $ctx) {
     ];
 }
 
+$allSerializedFunctions = array_values($workspaceFunctions);
+foreach ($referencedBuiltinFunctions ?? [] as $bfName) {
+    if (function_exists($bfName)) {
+        try {
+            $allSerializedFunctions[] = serializeBuiltinFunction(new \\ReflectionFunction($bfName));
+        } catch (\\Throwable $e) {
+        }
+    }
+}
+
+$allSerializedConstants = array_values($workspaceConstants ?? []);
+foreach ($referencedBuiltinConstants ?? [] as $bcName) {
+    $cleanC = ltrim($bcName, '\\\\');
+    $bcLower = strtolower($cleanC);
+    if (!isset($workspaceConstants[$bcLower]) && defined($cleanC)) {
+        $allSerializedConstants[] = [
+            'name' => basename(str_replace('\\\\', '/', $cleanC)),
+            'fqcn' => $cleanC,
+            'namespace' => str_contains($cleanC, '\\\\') ? substr($cleanC, 0, strrpos($cleanC, '\\\\')) : '',
+            'file' => '',
+            'line' => 0,
+            'signature' => 'const ' . $cleanC,
+            'isBuiltin' => true,
+        ];
+    }
+}
+
 echo json_encode([
     'diagnostics' => $diagnostics,
     'symbols' => [
         'activeFile' => $activeFile,
         'classes' => $serializedClasses,
         'builtins' => $serializedBuiltins,
-        'functions' => array_values($workspaceFunctions),
-        'constants' => array_values($workspaceConstants ?? []),
+        'functions' => $allSerializedFunctions,
+        'constants' => $allSerializedConstants,
         'typeAliases' => $workspaceTypeAliases ?? [],
         'activeFileImports' => $serializedActiveImports,
         'activeFileScopes' => $activeFileScopes ?? [],

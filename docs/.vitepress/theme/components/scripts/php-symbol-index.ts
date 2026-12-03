@@ -117,6 +117,7 @@ export interface IndexedFunction {
   params?: MemberParam[];
   templateParams?: string[];
   zeroArgs: boolean;
+  isBuiltin?: boolean;
 }
 
 export interface IndexedConstant {
@@ -126,6 +127,7 @@ export interface IndexedConstant {
   sourceFile: string;
   line: number;
   signature: string;
+  isBuiltin?: boolean;
 }
 
 export interface IndexedTypeAlias {
@@ -271,6 +273,7 @@ export interface WasmSerializedFunction {
   params?: MemberParam[];
   templateParams?: string[];
   zeroArgs: boolean;
+  isBuiltin?: boolean;
 }
 
 export interface WasmSerializedConstant {
@@ -280,6 +283,7 @@ export interface WasmSerializedConstant {
   file: string;
   line: number;
   signature: string;
+  isBuiltin?: boolean;
 }
 
 export interface WasmSerializedTypeAlias {
@@ -2232,8 +2236,13 @@ export function buildProjectIndex(doc: Text, ctx?: ProjectContextProvider): Proj
             ? rawFn.templateParams
             : undefined,
         zeroArgs: rawFn.zeroArgs,
+        isBuiltin: Boolean(rawFn.isBuiltin || !rawFn.file),
       };
-      if (rawFn.file === activeFile) {
+      if (entry.isBuiltin) {
+        const key = entry.fqcn.toLowerCase();
+        if (!allFunctions.has(key)) allFunctions.set(key, entry);
+        if (!allFunctionsByShort.has(entry.name)) allFunctionsByShort.set(entry.name, entry);
+      } else if (rawFn.file === activeFile) {
         const localFn = allFunctions.get(rawFn.fqcn.toLowerCase());
         if (localFn) {
           if (!localFn.returnType && entry.returnType) {
@@ -2255,7 +2264,20 @@ export function buildProjectIndex(doc: Text, ctx?: ProjectContextProvider): Proj
     }
 
     for (const rawC of wasm.constants || []) {
-      if (rawC.file !== activeFile) {
+      if (rawC.isBuiltin || !rawC.file) {
+        const cKey = rawC.fqcn.toLowerCase();
+        const cEntry: IndexedConstant = {
+          name: rawC.name,
+          fqcn: rawC.fqcn,
+          namespace: rawC.namespace,
+          sourceFile: '',
+          line: 0,
+          signature: rawC.signature,
+          isBuiltin: true,
+        };
+        if (!allConstants.has(cKey)) allConstants.set(cKey, cEntry);
+        if (!allConstantsByShort.has(cEntry.name)) allConstantsByShort.set(cEntry.name, cEntry);
+      } else if (rawC.file !== activeFile) {
         const list = wasmConstantsByFile.get(rawC.file) || [];
         list.push({
           name: rawC.name,
@@ -3110,7 +3132,12 @@ function resolveStdlibFunctionReturn(
     const elem = t ? unwrapArrayElementType(t) : null;
     return elem ? `list<${elem}>` : 'array';
   }
-  if (fnShortLower === 'array_filter' || fnShortLower === 'array_slice') {
+  if (
+    fnShortLower === 'array_filter' ||
+    fnShortLower === 'array_slice' ||
+    fnShortLower === 'array_unique' ||
+    fnShortLower === 'iterator_to_array'
+  ) {
     return resolveExpressionType(args[0], enclosingClass, activeBlock, varTypes, project, depth + 1);
   }
   if (
@@ -3118,7 +3145,10 @@ function resolveStdlibFunctionReturn(
     fnShortLower === 'current' ||
     fnShortLower === 'end' ||
     fnShortLower === 'array_pop' ||
-    fnShortLower === 'array_shift'
+    fnShortLower === 'array_shift' ||
+    fnShortLower === 'array_first' ||
+    fnShortLower === 'array_last' ||
+    fnShortLower === 'array_find'
   ) {
     const t = resolveExpressionType(args[0], enclosingClass, activeBlock, varTypes, project, depth + 1);
     return t ? unwrapArrayElementType(t) : null;

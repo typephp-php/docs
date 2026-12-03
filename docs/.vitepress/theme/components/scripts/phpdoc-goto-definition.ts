@@ -35,6 +35,7 @@ import {
   type MemberParam,
   type ProjectContextProvider,
 } from './php-symbol-index';
+import { getCursorZone } from './phpdoc-autocomplete';
 
 export type GotoContextProvider = ProjectContextProvider;
 
@@ -73,10 +74,15 @@ interface ResolvedHit {
   target: DefinitionTarget;
 }
 
-const setHoverLinkEffect = StateEffect.define<{ from: number; to: number } | null>();
+const setHoverLinkEffect = StateEffect.define<{
+  from: number;
+  to: number;
+  navigable: boolean;
+} | null>();
 export const flashLineEffect = StateEffect.define<number | null>();
 
 const hoverLinkDecoration = Decoration.mark({ class: 'cm-goto-link' });
+const hoverBuiltinLinkDecoration = Decoration.mark({ class: 'cm-goto-link cm-goto-link-builtin' });
 const flashLineDecoration = Decoration.line({ class: 'cm-goto-flash-line' });
 
 const hoverLinkField = StateField.define<DecorationSet>({
@@ -86,9 +92,10 @@ const hoverLinkField = StateField.define<DecorationSet>({
     for (const effect of tr.effects) {
       if (effect.is(setHoverLinkEffect)) {
         if (!effect.value) return Decoration.none;
-        const { from, to } = effect.value;
+        const { from, to, navigable } = effect.value;
         if (from >= 0 && to > from && to <= tr.state.doc.length) {
-          return Decoration.set([hoverLinkDecoration.range(from, to)]);
+          const deco = navigable ? hoverLinkDecoration : hoverBuiltinLinkDecoration;
+          return Decoration.set([deco.range(from, to)]);
         }
         return Decoration.none;
       }
@@ -262,9 +269,14 @@ function resolveSymbolAtPos(
   view: EditorView,
   pos: number,
   getProjectContext?: () => GotoContextProvider,
-  forNavigation = false
+  mode: 'hover' | 'underline' | 'navigate' = 'hover'
 ): ResolvedHit | null {
   if (pos < 0 || pos > view.state.doc.length) return null;
+
+  const zone = getCursorZone(view.state.doc, pos);
+  if (zone === 'lineComment' || zone === 'blockComment' || zone === 'string') {
+    return null;
+  }
 
   const line = view.state.doc.lineAt(pos);
   const col = pos - line.from;
@@ -311,8 +323,9 @@ function resolveSymbolAtPos(
     const isBuiltin = !target.file;
     const isSameLocation = !isBuiltin && target.file === activeFile && target.line === line.number;
     const canNav = !isBuiltin && !isSameLocation;
-    if (forNavigation && !canNav) return null;
-    if (!allowSameLineHover && isSameLocation) return null;
+    if (mode === 'navigate' && !canNav) return null;
+    if (mode === 'underline' && isSameLocation) return null;
+    if (mode === 'hover' && !allowSameLineHover && isSameLocation) return null;
     return {
       from,
       to,
@@ -386,20 +399,22 @@ function resolveSymbolAtPos(
       if (useLineMatch[1]?.startsWith('function')) {
         const hitFn = project.allFunctions.get(lower);
         if (hitFn) {
-          return {
-            from: line.from + fqcnStart,
-            to: line.from + fqcnEnd,
-            target: { ...fnToTarget(hitFn), canNavigate: Boolean(hitFn.sourceFile) },
-          };
+          const hit = finalizeHit(fnToTarget(hitFn));
+          if (hit) {
+            hit.from = line.from + fqcnStart;
+            hit.to = line.from + fqcnEnd;
+          }
+          return hit;
         }
       } else if (useLineMatch[1]?.startsWith('const')) {
         const hitC = project.allConstants.get(lower);
         if (hitC) {
-          return {
-            from: line.from + fqcnStart,
-            to: line.from + fqcnEnd,
-            target: { ...constToTarget(hitC), canNavigate: Boolean(hitC.sourceFile) },
-          };
+          const hit = finalizeHit(constToTarget(hitC));
+          if (hit) {
+            hit.from = line.from + fqcnStart;
+            hit.to = line.from + fqcnEnd;
+          }
+          return hit;
         }
       } else {
         const cls = resolveClassInfo(fqcn, activeBlock, project);
@@ -505,10 +520,17 @@ function resolveSymbolAtPos(
     return null;
   }
 
-  const alias = project.allTypeAliases.get(word);
+  if (text[end] === '\\') {
+    return null;
+  }
+
+  const qualPrefixMatch = /([\\A-Za-z_][\\A-Za-z0-9_]*\\)$/.exec(beforeWord);
+  const qualifiedWord = qualPrefixMatch ? `${qualPrefixMatch[1]}${word}` : word;
+
+  const alias = !qualPrefixMatch ? project.allTypeAliases.get(word) : undefined;
   if (alias) return finalizeHit(aliasToTarget(alias));
 
-  const cls = resolveClassInfo(word, activeBlock, project);
+  const cls = resolveClassInfo(qualifiedWord, activeBlock, project);
   if (cls) {
     const target = classToTarget(cls);
     if (cls.templateParams.length > 0 && /\bnew\s+$/.test(beforeWord)) {
@@ -534,29 +556,49 @@ function resolveSymbolAtPos(
     return finalizeHit(target);
   }
 
-  const importedFn = activeBlock.functionImports.get(word);
-  if (importedFn) {
-    const hit = project.allFunctions.get(importedFn.toLowerCase());
-    if (hit) return finalizeHit(fnToTarget(hit));
+  if (zone === 'code') {
+    const isCallSite =
+      /^\s*\(/.test(text.slice(end)) &&
+      !/\bfunction\s+&?$/.test(beforeWord) &&
+      !/\bnew\s+$/.test(beforeWord);
+
+    if (isCallSite) {
+      const importedFn = activeBlock.functionImports.get(word);
+      if (importedFn) {
+        const hit = project.allFunctions.get(importedFn.toLowerCase());
+        if (hit) return finalizeHit(fnToTarget(hit));
+      }
+
+      const sameNsFn = activeBlock.name
+        ? project.allFunctions.get(`${activeBlock.name}\\${word}`.toLowerCase())
+        : undefined;
+      const fnHit =
+        sameNsFn ||
+        project.allFunctionsByShort.get(word) ||
+        project.allFunctions.get(word.toLowerCase());
+      if (fnHit) return finalizeHit(fnToTarget(fnHit));
+    }
+
+    const isConstSite =
+      !/^\s*\(/.test(text.slice(end)) &&
+      !/\b(?:const|class|interface|trait|enum|function|namespace|extends|implements|new)\s+$/.test(
+        beforeWord
+      );
+
+    if (isConstSite) {
+      const importedConst = activeBlock.constImports.get(word);
+      if (importedConst) {
+        const hit = project.allConstants.get(importedConst.toLowerCase());
+        if (hit) return finalizeHit(constToTarget(hit));
+      }
+
+      const sameNsConst = activeBlock.name
+        ? project.allConstants.get(`${activeBlock.name}\\${word}`.toLowerCase())
+        : undefined;
+      const constHit = sameNsConst || project.allConstantsByShort.get(word);
+      if (constHit) return finalizeHit(constToTarget(constHit));
+    }
   }
-
-  const sameNsFn = activeBlock.name
-    ? project.allFunctions.get(`${activeBlock.name}\\${word}`.toLowerCase())
-    : undefined;
-  const fnHit = sameNsFn || project.allFunctionsByShort.get(word);
-  if (fnHit) return finalizeHit(fnToTarget(fnHit));
-
-  const importedConst = activeBlock.constImports.get(word);
-  if (importedConst) {
-    const hit = project.allConstants.get(importedConst.toLowerCase());
-    if (hit) return finalizeHit(constToTarget(hit));
-  }
-
-  const sameNsConst = activeBlock.name
-    ? project.allConstants.get(`${activeBlock.name}\\${word}`.toLowerCase())
-    : undefined;
-  const constHit = sameNsConst || project.allConstantsByShort.get(word);
-  if (constHit) return finalizeHit(constToTarget(constHit));
 
   return null;
 }
@@ -596,7 +638,7 @@ export function createPhpdocGotoDefinition(
       });
       if (hasDiagnosticAtPos) return null;
 
-      const hit = resolveSymbolAtPos(view, pos, getProjectContext, false);
+      const hit = resolveSymbolAtPos(view, pos, getProjectContext, 'hover');
       if (!hit) return null;
 
       const target = hit.target;
@@ -790,9 +832,15 @@ export function createPhpdocGotoDefinition(
         return false;
       }
 
-      const hit = resolveSymbolAtPos(view, pos, getProjectContext, true);
+      const hit = resolveSymbolAtPos(view, pos, getProjectContext, 'underline');
       if (hit) {
-        view.dispatch({ effects: setHoverLinkEffect.of({ from: hit.from, to: hit.to }) });
+        view.dispatch({
+          effects: setHoverLinkEffect.of({
+            from: hit.from,
+            to: hit.to,
+            navigable: hit.target.canNavigate !== false,
+          }),
+        });
       } else if (view.state.field(hoverLinkField, false)?.size) {
         view.dispatch({ effects: setHoverLinkEffect.of(null) });
       }
@@ -814,12 +862,14 @@ export function createPhpdocGotoDefinition(
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (pos === null) return false;
 
-      const hit = resolveSymbolAtPos(view, pos, getProjectContext, true);
+      const hit = resolveSymbolAtPos(view, pos, getProjectContext, 'underline');
       if (!hit) return false;
 
       event.preventDefault();
       view.dispatch({ effects: setHoverLinkEffect.of(null) });
-      onNavigate(hit.target);
+      if (hit.target.canNavigate !== false) {
+        onNavigate(hit.target);
+      }
       return true;
     },
 
@@ -849,7 +899,7 @@ export function createPhpdocGotoDefinition(
             view,
             view.state.selection.main.head,
             getProjectContext,
-            true
+            'navigate'
           );
           if (!hit) return false;
           onNavigate(hit.target);

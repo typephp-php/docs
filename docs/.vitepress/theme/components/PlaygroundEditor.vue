@@ -551,6 +551,10 @@ defineExpose({
   cursor: pointer !important;
 }
 
+.playground-editor-wrapper :deep(.cm-goto-link.cm-goto-link-builtin) {
+  cursor: default !important;
+}
+
 .playground-editor-wrapper :deep(.cm-goto-flash-line) {
   background-color: rgba(56, 189, 248, 0.16) !important;
   transition: background-color 0.4s ease;
