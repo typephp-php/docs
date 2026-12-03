@@ -400,11 +400,6 @@ This allows team repositories, monorepos, and packages to enforce project-level 
 
 ---
 
-#---
-title: "Configuration Reference (typephp.php)"
-description: "Complete typephp.php and composer.json configuration reference: violation modes (throw, warn, report), compile-time elimination, caching, stubs, and path globs."
----
-
 # Configuration Precedence Hierarchy
 
 TypePHP resolves configuration settings using a deterministic priority hierarchy:
@@ -433,11 +428,6 @@ flowchart LR
 3. **`composer.json` (`extra.typephp`):** Used when `typephp.php` does not explicitly set the option.
 4. **Base Defaults:** `eliminate_statically_proven_checks: true`, `auto_boot: true`, `on_violation: 'throw'`, `report_file: null`, `fail_on_report: false`, `fail_on_zero_files: false`, `redact_values: false`.
 
----
-
-#---
-title: "Configuration Reference (typephp.php)"
-description: "Complete typephp.php and composer.json configuration reference: violation modes (throw, warn, report), compile-time elimination, caching, stubs, and path globs."
 ---
 
 # Configuration Reference
