@@ -1,4 +1,5 @@
 import {
+  closeHoverTooltips,
   Decoration,
   type DecorationSet,
   EditorView,
@@ -560,14 +561,33 @@ function resolveSymbolAtPos(
   return null;
 }
 
+function isTouchOnlyDevice(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+}
+
 export function createPhpdocGotoDefinition(
   getProjectContext: () => GotoContextProvider,
   onNavigate: (target: DefinitionTarget) => void
 ): Extension {
   const modLabel = isMacPlatform() ? '⌘+Click' : 'Ctrl+Click';
 
+  let lastTouchAt = 0;
+  let suppressAfterClick = false;
+  let lastClickCoords: { x: number; y: number } | null = null;
+
+  const dismissHoverIfOpen = (view: EditorView) => {
+    if (view.dom.querySelector('.cm-goto-tooltip')) {
+      view.dispatch({ effects: closeHoverTooltips });
+    }
+  };
+
   const tooltipExt = hoverTooltip(
     (view, pos): Tooltip | null => {
+      if (isTouchOnlyDevice()) return null;
+      if (Date.now() - lastTouchAt < 1200) return null;
+      if (suppressAfterClick) return null;
+
       let hasDiagnosticAtPos = false;
       forEachDiagnostic(view.state, (_d, from, to) => {
         if (pos >= from && pos <= to) {
@@ -710,11 +730,53 @@ export function createPhpdocGotoDefinition(
         },
       };
     },
-    { hoverTime: 300 }
+    { hoverTime: 300, hideOnChange: true }
   );
 
   const eventHandlers = EditorView.domEventHandlers({
+    touchstart(_event, view) {
+      lastTouchAt = Date.now();
+      dismissHoverIfOpen(view);
+      return false;
+    },
+
+    pointerdown(event, view) {
+      if (event.pointerType !== 'mouse') {
+        lastTouchAt = Date.now();
+        dismissHoverIfOpen(view);
+      }
+      return false;
+    },
+
+    pointermove(event) {
+      if (event.pointerType === 'mouse' && Date.now() - lastTouchAt > 300) {
+        lastTouchAt = 0;
+      } else if (event.pointerType !== 'mouse') {
+        lastTouchAt = Date.now();
+      }
+      return false;
+    },
+
+    keydown(_event, view) {
+      dismissHoverIfOpen(view);
+      return false;
+    },
+
+    scroll(_event, view) {
+      dismissHoverIfOpen(view);
+      return false;
+    },
+
     mousemove(event, view) {
+      if (suppressAfterClick && lastClickCoords) {
+        if (
+          Math.hypot(event.clientX - lastClickCoords.x, event.clientY - lastClickCoords.y) >= 3
+        ) {
+          suppressAfterClick = false;
+          lastClickCoords = null;
+        }
+      }
+
       if (!(event.ctrlKey || event.metaKey)) {
         if (view.state.field(hoverLinkField, false)?.size) {
           view.dispatch({ effects: setHoverLinkEffect.of(null) });
@@ -738,6 +800,13 @@ export function createPhpdocGotoDefinition(
     },
 
     mousedown(event, view) {
+      if (event.button === 0 && !(event.ctrlKey || event.metaKey)) {
+        suppressAfterClick = true;
+        lastClickCoords = { x: event.clientX, y: event.clientY };
+        dismissHoverIfOpen(view);
+        return false;
+      }
+
       if (event.button !== 0 || !(event.ctrlKey || event.metaKey)) {
         return false;
       }
