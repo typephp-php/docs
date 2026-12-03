@@ -69,6 +69,7 @@ export default withMermaid(
       'testing/:page*': 'docs/testing/:page*',
       'advanced/:page*': 'docs/advanced/:page*',
       'production/:page*': 'docs/production/:page*',
+      'comparison.md': 'docs/comparison.md',
       'troubleshooting.md': 'docs/troubleshooting.md',
     },
 
@@ -130,6 +131,7 @@ export default withMermaid(
         'testing',
         'advanced',
         'production',
+        'comparison',
         'troubleshooting',
       ]
       const firstSegment = routePath.split('/')[0]
@@ -213,6 +215,8 @@ export default withMermaid(
               'Reified Generics',
               'Typed Arrays',
             ],
+            disambiguatingDescription:
+              'Pure-PHP 8.1+ Composer runtime type checker and reified generics library (typephp/typephp), distinct from Swoole TypePHP (swoole/typephp), an AOT PHP-to-C++ compiler.',
             operatingSystem: 'Linux, macOS, Windows',
             applicationCategory: 'DeveloperApplication',
             softwareRequirements: 'PHP 8.1+',
@@ -482,6 +486,7 @@ export default withMermaid(
           items: [
             { text: 'Installation', link: '/docs/getting-started/installation' },
             { text: 'Quick Start', link: '/docs/getting-started/quick-start' },
+            { text: 'Comparison with Other Tools', link: '/docs/comparison' },
             { text: 'Configuration', link: '/docs/getting-started/configuration' },
             { text: 'CLI Commands Reference', link: '/docs/getting-started/cli-commands' },
             { text: 'Playground Guide', link: '/docs/getting-started/playground' },

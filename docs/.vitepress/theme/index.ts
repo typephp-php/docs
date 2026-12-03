@@ -65,6 +65,7 @@ function checkAndRedirect(path: string): boolean {
     '/testing',
     '/advanced',
     '/production',
+    '/comparison',
     '/troubleshooting',
   ]
 
@@ -102,7 +103,7 @@ export default {
       }
 
       enableTableSorting()
-      enhanceDocblocksInDocument() // 👈 Run on page mount
+      enhanceDocblocksInDocument() 
 
       if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
         navigator.serviceWorker.getRegistrations().then((registrations) => {

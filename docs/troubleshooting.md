@@ -18,7 +18,7 @@ Although two open-source projects in the PHP ecosystem share the name **TypePHP*
 | | **TypePHP (`typephp/typephp` — this project)** | **Swoole TypePHP (`swoole/typephp`)** |
 | :--- | :--- | :--- |
 | **What it is** | Pure-PHP 8.1+ runtime type checker and reified generics library | Ahead-of-Time (AOT) compiler translating a PHP subset to C++ native binaries |
-| **Installation** | Standard Composer package (`composer require --dev typephp/typephp`) | Standalone C++ / PHPX compiler toolchain |
+| **Installation** | Standard Composer package (`composer require --dev typephp/typephp`) | Composer package (`swoole/typephp`) or release archive + C++17 toolchain (GCC/Clang, CMake, GMP, MPFR, PHP 8.4/8.5 embed & PHPX) |
 | **Runtime** | Runs directly on standard PHP (Zend Engine, PHP-FPM, FrankenPHP, CLI, WASM) | Compiles PHP code into standalone native executables |
 | **Ecosystem Support** | Complete drop-in for existing PHP 8.1+, Laravel, Symfony, Shopware, WordPress, Pest, and PHPUnit codebases | Restricted language subset intended for AOT compilation |
 | **Core Purpose** | Enforces your existing PHPDoc contracts (`@template`, `list<T>`, `array{...}`, `@self-out` typestates) at runtime with zero new syntax | Native binary performance via C++ transpilation |

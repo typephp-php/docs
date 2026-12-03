@@ -180,6 +180,9 @@
             Static analyzers verify your code before it runs while TypePHP covers the dynamic runtime blind spots they
             cannot see.
           </p>
+          <a href="/docs/comparison" class="tp-section-link">
+            Compare with PHPStan, Psalm, Assert, Valinor, and Swoole TypePHP →
+          </a>
         </div>
 
         <div class="tp-e2e-grid">
@@ -421,6 +424,7 @@
           <h4>Resources</h4>
           <a href="/playground">WASM Playground</a>
           <a href="/blog/">Engineering Blog</a>
+          <a href="/docs/comparison">Tool Comparison &amp; Alternatives</a>
           <a href="/docs/production/performance-considerations">Performance &amp; Benchmarks</a>
           <a href="/docs/troubleshooting">Troubleshooting &amp; FAQ</a>
         </div>
@@ -1017,6 +1021,19 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
   font-size: 1rem;
   line-height: 1.6;
   color: var(--vp-c-text-2);
+}
+
+.tp-section-link {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+  text-decoration: none;
+}
+
+.tp-section-link:hover {
+  text-decoration: underline;
 }
 
 .tp-tabs {
