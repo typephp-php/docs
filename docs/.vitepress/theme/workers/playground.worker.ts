@@ -1844,10 +1844,18 @@ function indexAstIntoWorkspace(
                     'signature' => $clsSignature,
                     'heritageSummary' => $heritageSummary,
                     'isInterface' => $st instanceof \\PhpParser\\Node\\Stmt\\Interface_,
+                    'isTrait' => $st instanceof \\PhpParser\\Node\\Stmt\\Trait_,
                     'isEnum' => $st instanceof \\PhpParser\\Node\\Stmt\\Enum_,
                     'isBackedEnum' => $st instanceof \\PhpParser\\Node\\Stmt\\Enum_ && $st->scalarType !== null,
                     'isReadonlyClass' => $st instanceof \\PhpParser\\Node\\Stmt\\Class_ && method_exists($st, 'isReadonly') && $st->isReadonly(),
+                    'isAbstractClass' => $st instanceof \\PhpParser\\Node\\Stmt\\Class_ && $st->isAbstract(),
                     'isFinalClass' => $st instanceof \\PhpParser\\Node\\Stmt\\Class_ && $st->isFinal(),
+                    'extendsClass' => null,
+                    'interfaces' => [],
+                    'abstractMethods' => [],
+                    'concreteMethods' => [],
+                    'traitAliases' => [],
+                    'traitExcluded' => [],
                     'allowDynamicProps' => false,
                     'hasCall' => false,
                     'hasCallStatic' => false,
@@ -1904,21 +1912,29 @@ function indexAstIntoWorkspace(
             if ($st instanceof \\PhpParser\\Node\\Stmt\\Class_) {
                 if ($st->extends instanceof \\PhpParser\\Node\\Name) {
                     $r = $st->extends->getAttribute('resolvedName');
-                    $meta['parents'][] = strtolower($r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $st->extends->toString());
+                    $extFq = strtolower($r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $st->extends->toString());
+                    $meta['parents'][] = $extFq;
+                    if (!$isStub) $meta['extendsClass'] = $extFq;
                 }
                 foreach ($st->implements as $impl) {
                     $r = $impl->getAttribute('resolvedName');
-                    $meta['parents'][] = strtolower($r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $impl->toString());
+                    $implFq = strtolower($r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $impl->toString());
+                    $meta['parents'][] = $implFq;
+                    if (!$isStub) $meta['interfaces'][] = $implFq;
                 }
             } elseif ($st instanceof \\PhpParser\\Node\\Stmt\\Interface_) {
                 foreach ($st->extends as $ext) {
                     $r = $ext->getAttribute('resolvedName');
-                    $meta['parents'][] = strtolower($r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $ext->toString());
+                    $extFq = strtolower($r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $ext->toString());
+                    $meta['parents'][] = $extFq;
+                    if (!$isStub) $meta['interfaces'][] = $extFq;
                 }
             } elseif ($st instanceof \\PhpParser\\Node\\Stmt\\Enum_) {
                 foreach ($st->implements as $impl) {
                     $r = $impl->getAttribute('resolvedName');
-                    $meta['parents'][] = strtolower($r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $impl->toString());
+                    $implFq = strtolower($r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $impl->toString());
+                    $meta['parents'][] = $implFq;
+                    if (!$isStub) $meta['interfaces'][] = $implFq;
                 }
             }
 
@@ -2027,6 +2043,25 @@ function indexAstIntoWorkspace(
                     foreach ($member->adaptations as $adapt) {
                         if ($adapt instanceof \\PhpParser\\Node\\Stmt\\TraitUseAdaptation\\Alias && $adapt->newName !== null) {
                             $meta['methods'][strtolower($adapt->newName->toString())] = null;
+                            if (!$isStub) {
+                                $tRef = null;
+                                if ($adapt->trait instanceof \\PhpParser\\Node\\Name) {
+                                    $tr = $adapt->trait->getAttribute('resolvedName');
+                                    $tRef = strtolower($tr instanceof \\PhpParser\\Node\\Name ? $tr->toString() : $adapt->trait->toString());
+                                }
+                                $meta['traitAliases'][] = [
+                                    'trait' => $tRef,
+                                    'method' => strtolower($adapt->method->toString()),
+                                    'newName' => strtolower($adapt->newName->toString()),
+                                ];
+                            }
+                        } elseif (!$isStub && $adapt instanceof \\PhpParser\\Node\\Stmt\\TraitUseAdaptation\\Precedence) {
+                            $mLower = strtolower($adapt->method->toString());
+                            foreach ($adapt->insteadof as $exTr) {
+                                $er = $exTr->getAttribute('resolvedName');
+                                $exKey = strtolower($er instanceof \\PhpParser\\Node\\Name ? $er->toString() : $exTr->toString());
+                                $meta['traitExcluded'][$exKey][$mLower] = true;
+                            }
                         }
                     }
                 } elseif ($member instanceof \\PhpParser\\Node\\Stmt\\ClassConst) {
@@ -2122,6 +2157,18 @@ function indexAstIntoWorkspace(
                     elseif ($mLower === '__callstatic') $meta['hasCallStatic'] = true;
                     elseif ($mLower === '__get') $meta['hasGet'] = true;
                     elseif ($mLower === '__set') $meta['hasSet'] = true;
+
+                    if (!$isStub) {
+                        $isAbstractMethod = ($st instanceof \\PhpParser\\Node\\Stmt\\Interface_)
+                            || $member->isAbstract()
+                            || $member->stmts === null;
+
+                        if ($isAbstractMethod) {
+                            $meta['abstractMethods'][$mLower] = $shortName . '::' . $mName;
+                        } else {
+                            $meta['concreteMethods'][$mLower] = true;
+                        }
+                    }
 
                     $retType = extractNativeTypeStr($member->returnType);
                     $docRetType = null;
@@ -2470,6 +2517,213 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
     }
 
     return $result;
+}
+
+function collectTraitMethodsRecursive(
+    string $traitLower,
+    array $excludedByTrait,
+    array $classMeta,
+    array &$visitedTraits,
+    array &$concreteOut,
+    array &$abstractOut,
+    bool &$hasUnknown
+): void {
+    if (isset($visitedTraits[$traitLower])) return;
+    $visitedTraits[$traitLower] = true;
+
+    if (isset($classMeta[$traitLower])) {
+        $tm = $classMeta[$traitLower];
+        $nestedExcluded = $tm['traitExcluded'] ?? [];
+        foreach ($tm['traits'] ?? [] as $subTrait) {
+            collectTraitMethodsRecursive($subTrait, $nestedExcluded, $classMeta, $visitedTraits, $concreteOut, $abstractOut, $hasUnknown);
+        }
+        $localConcrete = [];
+        foreach ($tm['concreteMethods'] ?? [] as $mLower => $_) {
+            $localConcrete[$mLower] = true;
+            if (!isset($excludedByTrait[$traitLower][$mLower])) {
+                $concreteOut[$mLower] = true;
+            }
+        }
+        foreach ($tm['traitAliases'] ?? [] as $al) {
+            $srcTrait = $al['trait'];
+            $srcMethod = $al['method'];
+            $newName = $al['newName'];
+            if (
+                ($srcTrait === null && isset($localConcrete[$srcMethod])) ||
+                ($srcTrait !== null && isset($classMeta[$srcTrait]['concreteMethods'][$srcMethod]))
+            ) {
+                $concreteOut[$newName] = true;
+            }
+        }
+        foreach ($tm['abstractMethods'] ?? [] as $mLower => $label) {
+            if (!isset($excludedByTrait[$traitLower][$mLower]) && !isset($abstractOut[$mLower])) {
+                $abstractOut[$mLower] = $label;
+            }
+        }
+        return;
+    }
+
+    $autoload = str_starts_with($traitLower, 'typephp\\\\');
+    if (trait_exists($traitLower, $autoload)) {
+        try {
+            $rt = new \\ReflectionClass($traitLower);
+            foreach ($rt->getTraitNames() as $sub) {
+                collectTraitMethodsRecursive(strtolower($sub), [], $classMeta, $visitedTraits, $concreteOut, $abstractOut, $hasUnknown);
+            }
+            foreach ($rt->getMethods() as $rm) {
+                $ml = strtolower($rm->getName());
+                if ($rm->isAbstract()) {
+                    if (!isset($abstractOut[$ml])) {
+                        $abstractOut[$ml] = $rt->getShortName() . '::' . $rm->getName();
+                    }
+                } else {
+                    $concreteOut[$ml] = true;
+                }
+            }
+        } catch (\\Throwable $e) {
+            $hasUnknown = true;
+        }
+        return;
+    }
+
+    $hasUnknown = true;
+}
+
+function findMissingAbstractMethods(string $fqcn, array $classMeta): array {
+    $lower = strtolower(ltrim($fqcn, '\\\\'));
+    $m = $classMeta[$lower] ?? null;
+    if ($m === null) return [];
+
+    // Interfaces, traits, and abstract classes are allowed to defer abstract methods
+    if (!empty($m['isInterface']) || !empty($m['isTrait']) || !empty($m['isAbstractClass'])) {
+        return [];
+    }
+
+    $concrete = [];
+    $required = [];
+    $ifaceQueue = [];
+    $visitedClasses = [];
+    $visitedTraits = [];
+    $hasUnknownBase = false;
+
+    $cur = $lower;
+    while ($cur !== null && $cur !== '' && !isset($visitedClasses[$cur])) {
+        $visitedClasses[$cur] = true;
+
+        if (isset($classMeta[$cur])) {
+            $cm = $classMeta[$cur];
+            foreach ($cm['concreteMethods'] ?? [] as $ml => $_) {
+                $concrete[$ml] = true;
+            }
+            $excluded = $cm['traitExcluded'] ?? [];
+            foreach ($cm['traits'] ?? [] as $tr) {
+                collectTraitMethodsRecursive($tr, $excluded, $classMeta, $visitedTraits, $concrete, $required, $hasUnknownBase);
+            }
+            foreach ($cm['traitAliases'] ?? [] as $al) {
+                $srcTrait = $al['trait'];
+                $srcMethod = $al['method'];
+                $newName = $al['newName'];
+                if ($srcTrait !== null && isset($classMeta[$srcTrait]['concreteMethods'][$srcMethod])) {
+                    $concrete[$newName] = true;
+                } elseif ($srcTrait === null) {
+                    foreach ($cm['traits'] ?? [] as $tr) {
+                        if (isset($classMeta[$tr]['concreteMethods'][$srcMethod])) {
+                            $concrete[$newName] = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            foreach ($cm['abstractMethods'] ?? [] as $ml => $label) {
+                if (!isset($required[$ml])) {
+                    $required[$ml] = $label;
+                }
+            }
+            foreach ($cm['interfaces'] ?? [] as $iface) {
+                $ifaceQueue[] = $iface;
+            }
+            $cur = $cm['extendsClass'] ?? null;
+        } else {
+            $autoload = str_starts_with($cur, 'typephp\\\\');
+            if (class_exists($cur, $autoload)) {
+                try {
+                    $rc = new \\ReflectionClass($cur);
+                    foreach ($rc->getMethods() as $rm) {
+                        $ml = strtolower($rm->getName());
+                        if ($rm->isAbstract()) {
+                            if (!isset($required[$ml])) {
+                                $required[$ml] = $rm->getDeclaringClass()->getShortName() . '::' . $rm->getName();
+                            }
+                        } else {
+                            $concrete[$ml] = true;
+                        }
+                    }
+                    foreach ($rc->getInterfaceNames() as $iface) {
+                        $ifaceQueue[] = strtolower($iface);
+                    }
+                    $parent = $rc->getParentClass();
+                    $cur = $parent ? strtolower($parent->getName()) : null;
+                } catch (\\Throwable $e) {
+                    $hasUnknownBase = true;
+                    break;
+                }
+            } else {
+                $hasUnknownBase = true;
+                break;
+            }
+        }
+    }
+
+    if ($hasUnknownBase) {
+        return [];
+    }
+
+    $visitedIfaces = [];
+    while (!empty($ifaceQueue)) {
+        $iface = array_shift($ifaceQueue);
+        if (isset($visitedIfaces[$iface]) || $iface === 'unitenum' || $iface === 'backedenum') {
+            continue;
+        }
+        $visitedIfaces[$iface] = true;
+
+        if (isset($classMeta[$iface])) {
+            $im = $classMeta[$iface];
+            foreach ($im['abstractMethods'] ?? [] as $ml => $label) {
+                if (!isset($required[$ml])) {
+                    $required[$ml] = $label;
+                }
+            }
+            foreach ($im['interfaces'] ?? [] as $parentIface) {
+                $ifaceQueue[] = $parentIface;
+            }
+        } else {
+            $autoload = str_starts_with($iface, 'typephp\\\\');
+            if (interface_exists($iface, $autoload)) {
+                try {
+                    $ri = new \\ReflectionClass($iface);
+                    foreach ($ri->getMethods() as $rm) {
+                        $ml = strtolower($rm->getName());
+                        if (!isset($required[$ml])) {
+                            $required[$ml] = $ri->getShortName() . '::' . $rm->getName();
+                        }
+                    }
+                    foreach ($ri->getInterfaceNames() as $parentIface) {
+                        $ifaceQueue[] = strtolower($parentIface);
+                    }
+                } catch (\\Throwable $e) {
+                }
+            }
+        }
+    }
+
+    $missing = [];
+    foreach ($required as $ml => $label) {
+        if (!isset($concrete[$ml])) {
+            $missing[] = $label;
+        }
+    }
+
+    return $missing;
 }
 
 $payload = ['activeFile' => 'index.php', 'code' => '', 'files' => []];
@@ -3149,6 +3403,25 @@ if ($ast !== null) {
                             foreach ($node->extends as $ext) $this->checkClassRef($ext);
                         } elseif ($node instanceof \\PhpParser\\Node\\Stmt\\Enum_) {
                             foreach ($node->implements as $impl) $this->checkClassRef($impl);
+                        }
+
+                        if ($cFqcn !== null && $node->name !== null && ($node instanceof \\PhpParser\\Node\\Stmt\\Class_ || $node instanceof \\PhpParser\\Node\\Stmt\\Enum_)) {
+                            $missingMethods = findMissingAbstractMethods($cFqcn, $this->classMeta);
+                            if (!empty($missingMethods)) {
+                                $count = count($missingMethods);
+                                $list = implode(', ', $missingMethods);
+                                $short = $node->name->toString();
+                                if ($node instanceof \\PhpParser\\Node\\Stmt\\Enum_) {
+                                    $msg = $count === 1
+                                        ? "Enum {$short} contains 1 abstract method and must implement the remaining method ({$list})"
+                                        : "Enum {$short} contains {$count} abstract methods and must implement the remaining methods ({$list})";
+                                } else {
+                                    $msg = $count === 1
+                                        ? "Class {$short} contains 1 abstract method and must therefore be declared abstract or implement the remaining method ({$list})"
+                                        : "Class {$short} contains {$count} abstract methods and must therefore be declared abstract or implement the remaining methods ({$list})";
+                                }
+                                ($this->emitNodeDiag)($node->name, 'error', $msg);
+                            }
                         }
                     }
 
@@ -3863,28 +4136,6 @@ try {
             }
 
             if ($tag->value instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\InvalidTagValueNode) {
-                $rawDocLine = $docLines[$relIdx];
-                $tagPos = strpos($rawDocLine, $tag->name);
-                $startByte = $tagPos !== false ? $lineByteOffset + $tagPos : $lineByteOffset;
-                $cleanEnd = rtrim(preg_replace('/\\*\\/\\s*$/', '', $rawDocLine));
-                $endByte = $lineByteOffset + strlen($cleanEnd);
-                if ($endByte <= $startByte) {
-                    $endByte = $startByte + strlen($tag->name);
-                }
-
-                $from = utf8ToUtf16Len(substr($source, 0, $startByte));
-                $to = utf8ToUtf16Len(substr($source, 0, min(strlen($source), $endByte)));
-                if ($to <= $from) {
-                    $to = min($totalUtf16, $from + 1);
-                }
-
-                $diagnostics[] = [
-                    'from' => $from,
-                    'to' => $to,
-                    'severity' => 'warning',
-                    'source' => 'PHPDoc',
-                    'message' => "Invalid {$tag->name} syntax: " . $tag->value->exception->getMessage(),
-                ];
                 continue;
             }
 
