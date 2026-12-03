@@ -18,6 +18,7 @@ const funcDeco = Decoration.mark({ class: 'cm-php-func' });
 const thisDeco = Decoration.mark({ class: 'cm-php-this' });
 const selfStaticDeco = Decoration.mark({ class: 'cm-php-self-static' });
 const propertyDeco = Decoration.mark({ class: 'cm-php-property' });
+const keywordDeco = Decoration.mark({ class: 'cm-php-keyword' });
 
 interface LineToken {
   from: number;
@@ -45,7 +46,8 @@ const PHP_KEYWORDS = new Set([
   'continue', 'return', 'throw', 'try', 'catch', 'finally', 'declare', 'function', 'fn',
   'class', 'interface', 'trait', 'enum', 'extends', 'implements', 'use', 'new', 'clone',
   'echo', 'print', 'include', 'include_once', 'require', 'require_once', 'isset', 'empty',
-  'unset', 'eval', 'exit', 'die', 'match', 'yield', 'array', 'list'
+  'unset', 'eval', 'exit', 'die', 'match', 'yield', 'array', 'list',
+  'public', 'protected', 'private', 'readonly',
 ]);
 
 function getIgnoredCodeRanges(text: string): Array<{ from: number; to: number }> {
@@ -295,6 +297,54 @@ function tokenizePhpCode(lineFrom: number, text: string, lineTokens: LineToken[]
     const to = from + name.length;
     if (!isInsideIgnored(from - lineFrom, to - lineFrom, ignored)) {
       lineTokens.push({ from, to, deco: methodDeco });
+    }
+  }
+
+  const classConstKeywordRegex = /::\s*(class)\b/g;
+  while ((match = classConstKeywordRegex.exec(text)) !== null) {
+    const from = lineFrom + match.index + match[0].indexOf('class');
+    const to = from + 5;
+    if (!isInsideIgnored(from - lineFrom, to - lineFrom, ignored)) {
+      lineTokens.push({ from, to, deco: keywordDeco });
+    }
+  }
+
+  const readonlyRegex =
+    /\b(readonly)\b(?=\s+(?:class|final|abstract|public|protected|private|static|var|[?\\a-zA-Z_$]))/g;
+  while ((match = readonlyRegex.exec(text)) !== null) {
+    const startPos = match.index;
+    if (isInsideIgnored(startPos, startPos + 8, ignored)) continue;
+    const prevChar = startPos > 0 ? text[startPos - 1] : '';
+    const twoBefore = startPos > 1 ? text.slice(startPos - 2, startPos) : '';
+    const beforeLine = text.slice(0, startPos);
+    if (
+      prevChar === '$' ||
+      twoBefore === '->' ||
+      twoBefore === '::' ||
+      /\bfunction\s+&?$/.test(beforeLine)
+    ) {
+      continue;
+    }
+    lineTokens.push({ from: lineFrom + startPos, to: lineFrom + startPos + 8, deco: keywordDeco });
+  }
+
+  const enumDeclMatch = /^\s*(enum)\s+[A-Za-z_]/.exec(text);
+  if (enumDeclMatch) {
+    const startPos = text.indexOf('enum');
+    if (!isInsideIgnored(startPos, startPos + 4, ignored)) {
+      lineTokens.push({ from: lineFrom + startPos, to: lineFrom + startPos + 4, deco: keywordDeco });
+    }
+  }
+
+  const asymVisRegex = /\b(public|protected|private)\s*\(\s*(set)\s*\)/g;
+  while ((match = asymVisRegex.exec(text)) !== null) {
+    const visStart = match.index;
+    const visEnd = visStart + match[1].length;
+    const setStart = match.index + match[0].lastIndexOf('set');
+    const setEnd = setStart + 3;
+    if (!isInsideIgnored(visStart, setEnd, ignored)) {
+      lineTokens.push({ from: lineFrom + visStart, to: lineFrom + visEnd, deco: keywordDeco });
+      lineTokens.push({ from: lineFrom + setStart, to: lineFrom + setEnd, deco: keywordDeco });
     }
   }
 

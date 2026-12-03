@@ -88,7 +88,6 @@ html.dark .cm-php-this {
 }
 
 html.dark .cm-php-self-static { color: #e5c07b !important; font-style: italic !important; font-weight: 600 !important; }
-html.dark .cm-php-property { color: #56b6c2 !important; font-weight: 500 !important; }
 
 html:not(.dark) .tok-phpdoc-tag,
 html:not(.dark) .cm-phpdoc-tag {
@@ -180,7 +179,6 @@ html:not(.dark) .cm-php-this {
 }
 
 html:not(.dark) .cm-php-self-static { color: #c18401 !important; font-style: italic !important; font-weight: 600 !important; }
-html:not(.dark) .cm-php-property { color: #0184bc !important; font-weight: 500 !important; }
 
 html.dark .tok-phpdoc-primitive,
 html.dark .cm-phpdoc-primitive {

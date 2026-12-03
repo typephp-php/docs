@@ -105,6 +105,7 @@ const baseTheme = EditorView.theme({
   '.cm-php-self-static, .cm-php-self-static *': { color: '#e5c07b !important', fontStyle: 'italic !important', fontWeight: '600 !important' },
   '.cm-php-property, .cm-php-property *': { color: '#cbd3dd !important', fontWeight: '500 !important' },
   '.cm-phpdoc-primitive, .cm-phpdoc-primitive *': { color: '#56b6c2 !important', fontWeight: '600 !important', fontStyle: 'normal !important' },
+  '.cm-php-keyword, .cm-php-keyword *': { color: '#c678dd !important', fontWeight: '700 !important' },
 });
 
 onMounted(() => {
@@ -320,7 +321,7 @@ defineExpose({
   height: 100%;
   position: relative;
   overflow: hidden;
-  background-color: var(--vp-c-bg);
+  background-color: var(--tp-editor-bg, var(--vp-c-bg));
 }
 
 .playground-editor-wrapper :deep(.cm-editor) {
@@ -471,8 +472,20 @@ defineExpose({
 
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-php-property),
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-php-property) * {
-  color: #0184bc !important;
+  color: #1d2023 !important;
   font-weight: 500 !important;
+}
+
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-keyword),
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-keyword) * {
+  color: #a626a4 !important;
+  font-weight: 700 !important;
+}
+
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-primitive),
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-primitive) * {
+  color: #0184bc !important;
+  font-weight: 600 !important;
 }
 
 @media (max-width: 768px) {
@@ -726,14 +739,47 @@ defineExpose({
   text-underline-offset: 2px;
 }
 
+.playground-editor-wrapper :deep(.cm-gutters) {
+  padding-right: 0;
+}
+
+.playground-editor-wrapper :deep(.cm-lineNumbers .cm-gutterElement) {
+  min-width: 22px;
+  padding: 0 3px 0 6px;
+}
+
+.playground-editor-wrapper :deep(.cm-foldGutter) {
+  width: 11px;
+}
+
+.playground-editor-wrapper :deep(.cm-foldGutter .cm-gutterElement) {
+  padding: 0 2px 0 0;
+  font-size: 11px;
+  text-align: center;
+}
+
 .playground-editor-wrapper :deep(.cm-gutter-lint) {
-  width: 14px;
+  width: 0;
+  overflow: hidden;
+  transition: width 0.12s ease;
+}
+
+.playground-editor-wrapper :deep(.cm-gutter-lint:has(.cm-lint-marker)) {
+  width: 12px;
+  overflow: visible;
+}
+
+.playground-editor-wrapper :deep(.cm-gutter-lint .cm-gutterElement) {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .playground-editor-wrapper :deep(.cm-lint-marker) {
-  width: 8px;
-  height: 8px;
-  margin-top: 5px;
+  width: 7px;
+  height: 7px;
+  margin: 0;
 }
 
 .playground-editor-wrapper :deep(.cm-lint-marker-error) {

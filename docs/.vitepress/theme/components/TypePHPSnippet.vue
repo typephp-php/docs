@@ -960,6 +960,7 @@ function copyCode() {
   width: 100%;
   position: relative;
   overflow: hidden;
+  --tp-editor-bg: var(--vp-code-block-bg, var(--vp-c-bg-soft));
 }
 
 .code-view-pane {
@@ -1044,6 +1045,12 @@ function copyCode() {
 
 .line-number {
   display: block;
+}
+
+.snippet-pre,
+.snippet-pre code {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
 }
 
 .snippet-pre {
