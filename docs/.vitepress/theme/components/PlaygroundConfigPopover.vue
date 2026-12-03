@@ -15,10 +15,11 @@
     </button>
 
     <!-- Fullscreen Backdrop on Mobile -->
-    <div v-if="isOpen" class="config-popover-backdrop" @click.stop="close"></div>
+    <Teleport to="body" :disabled="!isMobile">
+      <div v-if="isOpen" class="config-popover-backdrop" @click.stop="close"></div>
 
-    <!-- Popover Card / Modal Dialog -->
-    <div v-if="isOpen" class="config-popover" @click.stop>
+      <!-- Popover Card / Modal Dialog -->
+      <div v-if="isOpen" ref="popoverRef" class="config-popover" @click.stop>
       <!-- Fixed Header -->
       <div class="popover-header">
         <span class="popover-title">Engine Configuration</span>
@@ -246,6 +247,7 @@
         </button>
       </div>
     </div>
+    </Teleport>
   </div>
 </template>
 
@@ -268,6 +270,9 @@ const emit = defineEmits<{
 
 const isOpen = ref<boolean>(false);
 const wrapperRef = ref<HTMLDivElement | null>(null);
+const popoverRef = ref<HTMLDivElement | null>(null);
+const isMobile = ref<boolean>(false);
+let mobileQuery: MediaQueryList | null = null;
 
 const inlineCategories: Array<{ key: keyof InlineVarsConfig; label: string }> = [
   { key: 'scalars', label: 'Scalars' },
@@ -338,18 +343,36 @@ function adjustDepth(delta: number) {
   updateField('ignoreTraceDepth', Math.max(1, Math.min(100, current + delta)));
 }
 
+function updateIsMobile() {
+  isMobile.value = Boolean(mobileQuery?.matches);
+}
+
 function onDocumentClick(e: MouseEvent) {
-  if (wrapperRef.value && !wrapperRef.value.contains(e.target as Node)) {
+  const target = e.target as Node | null;
+  if (!target) return;
+  if (wrapperRef.value?.contains(target)) return;
+  if (popoverRef.value?.contains(target)) return;
+  isOpen.value = false;
+}
+
+function onDocumentKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && isOpen.value) {
     isOpen.value = false;
   }
 }
 
 onMounted(() => {
+  mobileQuery = window.matchMedia('(max-width: 768px)');
+  updateIsMobile();
+  mobileQuery.addEventListener('change', updateIsMobile);
   document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onDocumentKeydown);
 });
 
 onUnmounted(() => {
+  mobileQuery?.removeEventListener('change', updateIsMobile);
   document.removeEventListener('click', onDocumentClick);
+  document.removeEventListener('keydown', onDocumentKeydown);
 });
 </script>
 
@@ -716,7 +739,7 @@ onUnmounted(() => {
     background: rgba(0, 0, 0, 0.6) !important;
     backdrop-filter: blur(4px) !important;
     -webkit-backdrop-filter: blur(4px) !important;
-    z-index: 99 !important;
+    z-index: 200 !important;
   }
 
   .config-popover {
@@ -728,11 +751,11 @@ onUnmounted(() => {
     transform: translate(-50%, -50%) !important;
     width: min(360px, calc(100vw - 28px)) !important;
     max-width: calc(100vw - 28px) !important;
-    max-height: calc(100vh - 40px) !important;
-    max-height: calc(100dvh - 40px) !important;
+    max-height: calc(100vh - 32px) !important;
+    max-height: calc(100dvh - 32px) !important;
     border-radius: 12px !important;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75), 0 0 0 1px var(--vp-c-divider) !important;
-    z-index: 100 !important;
+    z-index: 201 !important;
   }
 
   .config-grid {
