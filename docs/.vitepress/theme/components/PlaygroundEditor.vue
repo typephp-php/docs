@@ -11,7 +11,7 @@
 import { ref, onMounted, onUnmounted, watch } from 'vue';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState, Compartment, Prec } from '@codemirror/state';
-import { linter, lintGutter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
+import { linter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { php } from '@codemirror/lang-php';
 import { oneDark } from './scripts/theme-one-dark';
 import { oneLight } from './scripts/theme-one-light';
@@ -142,7 +142,6 @@ onMounted(() => {
         },
       }),
       linter(null),
-      lintGutter(),
       php(),
       phpdocHighlighter,
       createPhpdocAutocomplete(() => ({
@@ -756,42 +755,6 @@ defineExpose({
   padding: 0 2px 0 0;
   font-size: 11px;
   text-align: center;
-}
-
-.playground-editor-wrapper :deep(.cm-gutter-lint) {
-  width: 0;
-  overflow: hidden;
-  transition: width 0.12s ease;
-}
-
-.playground-editor-wrapper :deep(.cm-gutter-lint:has(.cm-lint-marker)) {
-  width: 12px;
-  overflow: visible;
-}
-
-.playground-editor-wrapper :deep(.cm-gutter-lint .cm-gutterElement) {
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.playground-editor-wrapper :deep(.cm-lint-marker) {
-  width: 7px;
-  height: 7px;
-  margin: 0;
-}
-
-.playground-editor-wrapper :deep(.cm-lint-marker-error) {
-  content: '';
-  border-radius: 50%;
-  background: #ef4444;
-}
-
-.playground-editor-wrapper :deep(.cm-lint-marker-warning) {
-  content: '';
-  border-radius: 50%;
-  background: #f59e0b;
 }
 
 .playground-editor-wrapper :deep(.cm-tooltip-lint) {
