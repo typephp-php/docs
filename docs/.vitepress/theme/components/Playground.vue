@@ -19,9 +19,11 @@
       :copied-code="copiedCode"
       :copied-link="copiedLink"
       :is-sharing="isSharing"
+      :just-saved="justSaved"
       @select-preset="onSelectPreset"
       @update:snippet-title="onTitleUpdate"
       @run="runCode"
+      @stop="stopExecution"
       @update:view-mode="viewMode = $event"
       @adjust-font-size="adjustFontSize"
       @copy-code="copyEditorCode"
@@ -34,7 +36,7 @@
     <main :class="['playground-workspace', `layout-${effectivePosition}`]">
       <div class="editor-pane">
         <PlaygroundLoadingOverlay
-          :is-ready="isReady"
+          :is-ready="isReady || hasBootedOnce"
           :init-error="initError"
           :status="workerStatus"
           :progress="workerProgress"
@@ -63,6 +65,7 @@
             :wasm-symbols="wasmSymbols"
             @update:model-value="onCodeUpdate"
             @run="runCode"
+            @save="saveDraftNow"
             @navigate="onNavigateToDefinition"
           />
         </div>
@@ -159,6 +162,7 @@ const fileTabsRef = ref<InstanceType<typeof PlaygroundFileTabs> | null>(null);
 const fontSize = ref<number>(13.5);
 
 const isReady = ref<boolean>(false);
+const hasBootedOnce = ref<boolean>(false);
 const isRunning = ref<boolean>(false);
 const initError = ref<boolean>(false);
 const workerStatus = ref<string>('Initializing PHP 8.5 WebAssembly...');
@@ -175,6 +179,7 @@ const wasmSymbols = shallowRef<WasmProjectSymbols | null>(null);
 
 const copiedLink = ref<boolean>(false);
 const copiedCode = ref<boolean>(false);
+const justSaved = ref<boolean>(false);
 
 const config = ref<PlaygroundConfig>({
   ...DEFAULT_PLAYGROUND_CONFIG,
@@ -209,6 +214,7 @@ const hasCustomConfig = computed<boolean>(() => {
 const { site } = useData();
 let worker: Worker | null = null;
 let saveDraftTimer: ReturnType<typeof setTimeout> | null = null;
+let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null;
 let lintTimer: ReturnType<typeof setTimeout> | null = null;
 let lintRevision = 0;
 let lastRunTimestamp = 0;
@@ -260,20 +266,44 @@ function handleGlobalKeyDown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault();
     runCode();
+    return;
   }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    saveDraftNow();
+  }
+}
+
+function writeDraftToStorage() {
+  localStorage.setItem(DRAFT_FILES_KEY, JSON.stringify(files.value));
+  localStorage.setItem(DRAFT_ACTIVE_FILE_KEY, activeFile.value);
+  localStorage.setItem(DRAFT_CODE_KEY, files.value['index.php'] ?? '');
+  localStorage.setItem(DRAFT_TITLE_KEY, snippetTitle.value);
+  localStorage.setItem(DRAFT_PRESET_KEY, selectedPresetId.value);
 }
 
 function persistDraft() {
   if (saveDraftTimer) clearTimeout(saveDraftTimer);
   saveDraftTimer = setTimeout(() => {
     try {
-      localStorage.setItem(DRAFT_FILES_KEY, JSON.stringify(files.value));
-      localStorage.setItem(DRAFT_ACTIVE_FILE_KEY, activeFile.value);
-      localStorage.setItem(DRAFT_CODE_KEY, files.value['index.php'] ?? '');
-      localStorage.setItem(DRAFT_TITLE_KEY, snippetTitle.value);
-      localStorage.setItem(DRAFT_PRESET_KEY, selectedPresetId.value);
+      writeDraftToStorage();
     } catch {}
   }, 350);
+}
+
+function saveDraftNow() {
+  if (saveDraftTimer) {
+    clearTimeout(saveDraftTimer);
+    saveDraftTimer = null;
+  }
+  try {
+    writeDraftToStorage();
+  } catch {}
+  justSaved.value = true;
+  if (savedBadgeTimer) clearTimeout(savedBadgeTimer);
+  savedBadgeTimer = setTimeout(() => {
+    justSaved.value = false;
+  }, 1500);
 }
 
 function onReportViewModeUpdate(mode: 'cards' | 'json') {
@@ -497,6 +527,10 @@ onMounted(async () => {
     } catch {}
   }
 
+  spawnWorker(true);
+});
+
+function spawnWorker(autoRunOnReady: boolean) {
   try {
     const activeWorker = new Worker(
       new URL('../workers/playground.worker.ts', import.meta.url),
@@ -505,14 +539,17 @@ onMounted(async () => {
     worker = activeWorker;
 
     activeWorker.onerror = (err) => {
+      if (worker !== activeWorker) return;
       const errorEvent = err as ErrorEvent;
       const errorMsg = errorEvent.message || (err as any)?.error?.message || 'Worker thread failed to execute';
       initError.value = true;
+      isRunning.value = false;
       workerStatus.value = `Worker Error: ${errorMsg}`;
       stderr.value = `Worker Error: ${errorMsg}\nLocation: ${errorEvent.filename || 'playground.worker.ts'}:${errorEvent.lineno || 0}\n\nCheck browser DevTools (F12) Console for details.`;
     };
 
     activeWorker.onmessage = (event: MessageEvent) => {
+      if (worker !== activeWorker) return;
       const data = event.data;
 
       switch (data.type) {
@@ -525,15 +562,19 @@ onMounted(async () => {
 
         case 'READY':
           isReady.value = true;
+          hasBootedOnce.value = true;
           workerProgress.value = 100;
           workerStatus.value = `Ready (${data.version})`;
           triggerTransform();
           scheduleLint(true);
-          runCode();
+          if (autoRunOnReady) {
+            runCode();
+          }
           break;
 
         case 'INIT_ERROR':
           initError.value = true;
+          isRunning.value = false;
           workerStatus.value = `Init Failed: ${data.error}`;
           stderr.value = `Engine Initialization Error: ${data.error}`;
           break;
@@ -572,10 +613,38 @@ onMounted(async () => {
     activeWorker.postMessage({ action: 'INIT', baseUrl: absoluteBase });
   } catch (err: any) {
     initError.value = true;
+    isRunning.value = false;
     workerStatus.value = `Failed to spawn worker: ${err?.message || err}`;
     stderr.value = `Worker Initialization Error: ${err?.message || err}`;
   }
-});
+}
+
+function stopExecution() {
+  if (!isRunning.value) return;
+
+  if (worker) {
+    worker.terminate();
+    worker = null;
+  }
+  if (lintTimer) {
+    clearTimeout(lintTimer);
+    lintTimer = null;
+  }
+
+  lastRunTimestamp = 0;
+  isRunning.value = false;
+  isReady.value = false;
+  initError.value = false;
+  workerProgress.value = 0;
+  workerStatus.value = 'Restarting PHP 8.5 engine...';
+
+  stdout.value = '';
+  report.value = null;
+  stderr.value = 'Execution stopped by user (worker restarted).';
+  exitCode.value = 130;
+
+  spawnWorker(false);
+}
 
 watch(config, (newConf) => {
   try {
@@ -957,6 +1026,7 @@ onUnmounted(() => {
   }
 
   if (saveDraftTimer) clearTimeout(saveDraftTimer);
+  if (savedBadgeTimer) clearTimeout(savedBadgeTimer);
   if (lintTimer) clearTimeout(lintTimer);
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', handleWindowResize);

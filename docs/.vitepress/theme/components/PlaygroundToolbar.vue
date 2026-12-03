@@ -16,6 +16,7 @@
           aria-label="Snippet Title"
           @input="$emit('update:snippet-title', ($event.target as HTMLInputElement).value)"
         />
+        <span v-if="justSaved" class="saved-pill">Saved</span>
       </div>
 
       <!-- 2. Clean Presets Menu (Always says 'Presets' — zero text duplication) -->
@@ -41,17 +42,31 @@
       </div>
     </div>
 
-    <!-- Center: Run & View Mode Switcher -->
+    <!-- Center: Run / Stop & View Mode Switcher -->
     <div class="toolbar-center">
       <button
+        v-if="isRunning"
+        type="button"
+        class="stop-btn"
+        title="Stop execution and restart PHP 8.5 engine"
+        @click="$emit('stop')"
+      >
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
+          <rect x="6" y="6" width="12" height="12" rx="1.5" />
+        </svg>
+        <span>Stop</span>
+      </button>
+      <button
+        v-else
+        type="button"
         class="run-btn"
-        :disabled="!isReady || isRunning"
+        :disabled="!isReady"
         @click="$emit('run')"
       >
         <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
           <path d="M8 5v14l11-7z" />
         </svg>
-        <span>{{ !isReady ? '...' : (isRunning ? '...' : 'Run') }}</span>
+        <span>{{ !isReady ? '...' : 'Run' }}</span>
         <span class="key-hint">Ctrl+Enter</span>
       </button>
 
@@ -219,12 +234,14 @@ defineProps<{
   copiedCode: boolean;
   copiedLink: boolean;
   isSharing?: boolean; 
+  justSaved?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'select-preset', id: string): void;
   (e: 'update:snippet-title', title: string): void;
   (e: 'run'): void;
+  (e: 'stop'): void;
   (e: 'update:viewMode', mode: 'source' | 'xray'): void;
   (e: 'adjust-font-size', delta: number): void;
   (e: 'copy-code'): void;
@@ -434,6 +451,40 @@ function onPresetChange(e: Event) {
 .run-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.saved-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  border-radius: 4px;
+  padding: 1px 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #dc2626;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stop-btn:hover {
+  background-color: #ef4444;
 }
 
 .key-hint {

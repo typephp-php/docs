@@ -1827,6 +1827,33 @@ function indexAstIntoWorkspace(
             }
 
             if (
+                $st instanceof \\PhpParser\\Node\\Stmt\\Expression &&
+                $st->expr instanceof \\PhpParser\\Node\\Expr\\FuncCall &&
+                $st->expr->name instanceof \\PhpParser\\Node\\Name &&
+                strtolower(ltrim($st->expr->name->toString(), '\\\\')) === 'define' &&
+                !$st->expr->isFirstClassCallable() &&
+                isset($st->expr->args[0]) &&
+                $st->expr->args[0] instanceof \\PhpParser\\Node\\Arg &&
+                $st->expr->args[0]->value instanceof \\PhpParser\\Node\\Scalar\\String_
+            ) {
+                if (!$isStub) {
+                    $cFqcn = ltrim($st->expr->args[0]->value->value, '\\\\');
+                    if ($cFqcn !== '') {
+                        $cParts = explode('\\\\', $cFqcn);
+                        $workspaceConstants[strtolower($cFqcn)] = [
+                            'name' => end($cParts),
+                            'fqcn' => $cFqcn,
+                            'namespace' => str_contains($cFqcn, '\\\\') ? substr($cFqcn, 0, strrpos($cFqcn, '\\\\')) : '',
+                            'file' => $fileName,
+                            'line' => $st->getStartLine(),
+                            'signature' => 'const ' . $cFqcn,
+                        ];
+                    }
+                }
+                continue;
+            }
+
+            if (
                 !($st instanceof \\PhpParser\\Node\\Stmt\\Class_) &&
                 !($st instanceof \\PhpParser\\Node\\Stmt\\Interface_) &&
                 !($st instanceof \\PhpParser\\Node\\Stmt\\Trait_) &&
@@ -2380,6 +2407,7 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
     $lower = strtolower(ltrim($fqcn, '\\\\'));
     $result = [
         'known' => false,
+        'hasUnknownParent' => false,
         'skipInstanceMethods' => false,
         'skipStaticMethods' => false,
         'skipProperties' => false,
@@ -2562,6 +2590,8 @@ function collectClassCapabilities(string $fqcn, array $classMeta): array {
                     }
                 } catch (\\Throwable $e) {
                 }
+            } else {
+                $result['hasUnknownParent'] = true;
             }
         }
     }
@@ -2904,6 +2934,7 @@ if ($ast !== null) {
         $buildNsInfo = function (array $stmts, string $nsName, int $startLine, int $endLine) use (&$nsContexts, &$classDocMeta): void {
             $imports = [];
             $fnImports = [];
+            $constImports = [];
             $rawImports = [];
             $rawFnImports = [];
             $rawConstImports = [];
@@ -2919,6 +2950,7 @@ if ($ast !== null) {
                             $fnImports[$alias] = $u->name->toString();
                             $rawFnImports[$origAlias] = $u->name->toString();
                         } elseif ($st->type === \\PhpParser\\Node\\Stmt\\Use_::TYPE_CONSTANT) {
+                            $constImports[$alias] = $u->name->toString();
                             $rawConstImports[$origAlias] = $u->name->toString();
                         }
                     }
@@ -2936,6 +2968,7 @@ if ($ast !== null) {
                             $fnImports[$alias] = $targetFqcn;
                             $rawFnImports[$origAlias] = $targetFqcn;
                         } elseif ($eff === \\PhpParser\\Node\\Stmt\\Use_::TYPE_CONSTANT) {
+                            $constImports[$alias] = $targetFqcn;
                             $rawConstImports[$origAlias] = $targetFqcn;
                         }
                     }
@@ -2958,6 +2991,7 @@ if ($ast !== null) {
                 'endLine' => $endLine,
                 'imports' => $imports,
                 'fnImports' => $fnImports,
+                'constImports' => $constImports,
                 'rawImports' => $rawImports,
                 'rawFnImports' => $rawFnImports,
                 'rawConstImports' => $rawConstImports,
@@ -2982,7 +3016,7 @@ if ($ast !== null) {
                     return $ctx;
                 }
             }
-            return ['name' => '', 'imports' => [], 'fnImports' => []];
+            return ['name' => '', 'imports' => [], 'fnImports' => [], 'constImports' => []];
         };
 
         if (!$isStubFile) {
@@ -3270,6 +3304,7 @@ if ($ast !== null) {
                 $classMeta,
                 $workspaceFunctions,
                 $workspaceFnByShort,
+                $workspaceConstants,
                 $findNsCtx,
                 $emitNodeDiag,
                 $resolveExpr,
@@ -3281,6 +3316,7 @@ if ($ast !== null) {
                 public array $classMeta;
                 public array $workspaceFunctions;
                 public array $workspaceFnByShort;
+                public array $workspaceConstants;
                 public $findNsCtx;
                 public $emitNodeDiag;
                 public $resolveExpr;
@@ -3289,6 +3325,7 @@ if ($ast !== null) {
                 public array $varScopeStack = [[]];
                 public array $definedScopeStack = [[]];
                 public array $scopeDisabledStack = [false];
+                public array $objectContextStack = [false];
                 public array $writeVarIds = [];
                 public array $suppressUndefIds = [];
                 public array $pendingAssignNames = [];
@@ -3307,6 +3344,7 @@ if ($ast !== null) {
                     array &$cm,
                     array &$wf,
                     array &$wfbs,
+                    array &$wconst,
                     callable $findNsCtx,
                     callable $emitNodeDiag,
                     callable $resolveExpr,
@@ -3318,6 +3356,7 @@ if ($ast !== null) {
                     $this->classMeta = &$cm;
                     $this->workspaceFunctions = &$wf;
                     $this->workspaceFnByShort = &$wfbs;
+                    $this->workspaceConstants = &$wconst;
                     $this->findNsCtx = $findNsCtx;
                     $this->emitNodeDiag = $emitNodeDiag;
                     $this->resolveExpr = $resolveExpr;
@@ -3451,7 +3490,32 @@ if ($ast !== null) {
                         $this->classTemplatesStack[] = $cMeta !== null ? array_fill_keys($cMeta['templateParams'], true) : [];
 
                         if ($node instanceof \\PhpParser\\Node\\Stmt\\Class_) {
-                            if ($node->extends instanceof \\PhpParser\\Node\\Name) $this->checkClassRef($node->extends);
+                            if ($node->extends instanceof \\PhpParser\\Node\\Name) {
+                                $this->checkClassRef($node->extends);
+                                $rawExt = strtolower($node->extends->toString());
+                                if (!in_array($rawExt, ['self', 'static', 'parent'], true)) {
+                                    $er = $node->extends->getAttribute('resolvedName');
+                                    $extFqcn = $er instanceof \\PhpParser\\Node\\Name ? $er->toString() : $node->extends->toString();
+                                    $extLower = strtolower(ltrim($extFqcn, '\\\\'));
+                                    $extMeta = $this->classMeta[$extLower] ?? null;
+                                    $labelName = $node->name !== null ? $node->name->toString() : 'anonymous';
+                                    if ($extMeta !== null) {
+                                        if (!empty($extMeta['isFinalClass'])) {
+                                            ($this->emitNodeDiag)($node->extends, 'error', "Class {$labelName} cannot extend final class {$extMeta['fqcn']}");
+                                        } elseif (!empty($extMeta['isInterface']) || !empty($extMeta['isTrait']) || !empty($extMeta['isEnum'])) {
+                                            ($this->emitNodeDiag)($node->extends, 'error', "Class {$labelName} cannot extend {$extMeta['kind']} {$extMeta['fqcn']}");
+                                        }
+                                    } elseif (class_exists($extFqcn, str_starts_with($extLower, 'typephp\\\\'))) {
+                                        try {
+                                            $rc = new \\ReflectionClass($extFqcn);
+                                            if ($rc->isFinal()) {
+                                                ($this->emitNodeDiag)($node->extends, 'error', "Class {$labelName} cannot extend final class {$rc->getName()}");
+                                            }
+                                        } catch (\\Throwable $e) {
+                                        }
+                                    }
+                                }
+                            }
                             foreach ($node->implements as $impl) $this->checkClassRef($impl);
                         } elseif ($node instanceof \\PhpParser\\Node\\Stmt\\Interface_) {
                             foreach ($node->extends as $ext) $this->checkClassRef($ext);
@@ -3485,6 +3549,15 @@ if ($ast !== null) {
                         $node instanceof \\PhpParser\\Node\\Expr\\Closure ||
                         $node instanceof \\PhpParser\\Node\\Expr\\ArrowFunction
                     ) {
+                        if ($node instanceof \\PhpParser\\Node\\Stmt\\Function_) {
+                            $this->objectContextStack[] = false;
+                        } elseif ($node instanceof \\PhpParser\\Node\\Stmt\\ClassMethod) {
+                            $this->objectContextStack[] = !$node->isStatic();
+                        } else {
+                            $this->objectContextStack[] = $node->static
+                                ? false
+                                : ($this->currentClass() === null ? true : (bool) end($this->objectContextStack));
+                        }
                         $parentVars = $node instanceof \\PhpParser\\Node\\Expr\\ArrowFunction
                             ? $this->varScopeStack[count($this->varScopeStack) - 1]
                             : [];
@@ -3547,6 +3620,7 @@ if ($ast !== null) {
                         $this->varScopeStack[] = [];
                         $this->definedScopeStack[] = $hookDefined;
                         $this->scopeDisabledStack[] = false;
+                        $this->objectContextStack[] = true;
                     }
 
                     if ($node instanceof \\PhpParser\\Node\\Expr\\AssignOp) {
@@ -3678,7 +3752,16 @@ if ($ast !== null) {
                                 $cap = collectClassCapabilities($clsFqcn, $this->classMeta);
                                 $cName = $node->name->toString();
                                 $visEntry = $cap['constVis'][$cName] ?? null;
-                                if ($visEntry !== null && !isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
+                                if ($visEntry === null) {
+                                    $curCls = $this->currentClass();
+                                    $curMeta = $curCls !== null ? ($this->classMeta[strtolower($curCls)] ?? null) : null;
+                                    $clsMetaEntry = $this->classMeta[strtolower(ltrim($clsFqcn, '\\\\'))] ?? null;
+                                    $skipForStatic = $rawCls === 'static' && !empty($clsMetaEntry) && empty($clsMetaEntry['isFinalClass']);
+                                    $skipForTrait = ($rawCls === 'self' || $rawCls === 'static') && !empty($curMeta['isTrait']);
+                                    if ($cap['known'] && empty($cap['hasUnknownParent']) && !$skipForStatic && !$skipForTrait) {
+                                        ($this->emitNodeDiag)($node->name, 'error', "Undefined constant {$clsFqcn}::{$cName}");
+                                    }
+                                } elseif (!isPhpMemberAccessible($visEntry['visibility'], $visEntry['owner'], $this->currentClass(), $this->classMeta)) {
                                     ($this->emitNodeDiag)($node->name, 'error', "Cannot access {$visEntry['visibility']} constant {$clsFqcn}::{$cName}");
                                 }
                             }
@@ -3706,6 +3789,25 @@ if ($ast !== null) {
                         $raw = $node->name->toString();
                         if (strtolower(ltrim($raw, '\\\\')) === 'extract') {
                             $this->scopeDisabledStack[count($this->scopeDisabledStack) - 1] = true;
+                        }
+                        if (
+                            strtolower(ltrim($raw, '\\\\')) === 'define' &&
+                            !$node->isFirstClassCallable() &&
+                            isset($node->args[0]) &&
+                            $node->args[0] instanceof \\PhpParser\\Node\\Arg &&
+                            $node->args[0]->value instanceof \\PhpParser\\Node\\Scalar\\String_
+                        ) {
+                            $defName = ltrim($node->args[0]->value->value, '\\\\');
+                            if ($defName !== '') {
+                                $this->workspaceConstants[strtolower($defName)] = [
+                                    'name' => $defName,
+                                    'fqcn' => $defName,
+                                    'namespace' => '',
+                                    'file' => '',
+                                    'line' => $node->getStartLine(),
+                                    'signature' => 'const ' . $defName,
+                                ];
+                            }
                         }
                         $isFq = $node->name instanceof \\PhpParser\\Node\\Name\\FullyQualified;
                         $isUnqualified = !$isFq && !str_contains($raw, '\\\\');
@@ -3858,10 +3960,51 @@ if ($ast !== null) {
                             }
                         }
                     } elseif ($node instanceof \\PhpParser\\Node\\Expr\\ConstFetch) {
-                        $cName = $node->name->toString();
-                        $cLower = strtolower($cName);
-                        if ($cLower !== 'true' && $cLower !== 'false' && $cLower !== 'null' && defined($cName)) {
-                            $this->referencedBuiltinConstants[$cLower] = $cName;
+                        $raw = $node->name->toString();
+                        $rawLower = strtolower($raw);
+                        if (
+                            $rawLower !== 'true' &&
+                            $rawLower !== 'false' &&
+                            $rawLower !== 'null' &&
+                            !in_array($rawLower, ['stdin', 'stdout', 'stderr'], true)
+                        ) {
+                            $isFq = $node->name instanceof \\PhpParser\\Node\\Name\\FullyQualified;
+                            $isUnqualified = !$isFq && !str_contains($raw, '\\\\');
+                            $nsName = $nsCtx['name'] ?? '';
+                            $constImports = $nsCtx['constImports'] ?? [];
+                            $namespaced = $nsName !== '' ? $nsName . '\\\\' . $raw : $raw;
+
+                            if ($isFq) {
+                                $fqcn = ltrim($raw, '\\\\');
+                                $exists = isset($this->workspaceConstants[strtolower($fqcn)]) || defined($fqcn);
+                            } elseif ($isUnqualified) {
+                                if (isset($constImports[$rawLower])) {
+                                    $fqcn = $constImports[$rawLower];
+                                    $exists = isset($this->workspaceConstants[strtolower($fqcn)]) || defined($fqcn);
+                                } else {
+                                    $fqcn = $namespaced;
+                                    $exists = isset($this->workspaceConstants[strtolower($namespaced)])
+                                        || isset($this->workspaceConstants[$rawLower])
+                                        || defined($namespaced)
+                                        || defined($raw);
+                                }
+                            } else {
+                                $r = $node->name->getAttribute('resolvedName');
+                                $fqcn = $r instanceof \\PhpParser\\Node\\Name ? $r->toString() : $namespaced;
+                                $exists = isset($this->workspaceConstants[strtolower($fqcn)]) || defined($fqcn);
+                            }
+
+                            if (!$exists) {
+                                ($this->emitNodeDiag)($node, 'error', "Undefined constant \\"{$fqcn}\\"");
+                            } else {
+                                $resolvedC = $fqcn;
+                                if ($isUnqualified && !isset($constImports[$rawLower]) && $nsName !== '' && !isset($this->workspaceConstants[strtolower($namespaced)]) && !defined($namespaced)) {
+                                    $resolvedC = $raw;
+                                }
+                                if (!isset($this->workspaceConstants[strtolower($resolvedC)]) && defined($resolvedC)) {
+                                    $this->referencedBuiltinConstants[strtolower($resolvedC)] = $resolvedC;
+                                }
+                            }
                         }
                     } elseif (
                         ($node instanceof \\PhpParser\\Node\\Expr\\MethodCall || $node instanceof \\PhpParser\\Node\\Expr\\NullsafeMethodCall) &&
@@ -3931,6 +4074,9 @@ if ($ast !== null) {
                         if (!is_string($node->name)) {
                             $this->scopeDisabledStack[count($this->scopeDisabledStack) - 1] = true;
                         } else {
+                            if ($node->name === 'this' && !end($this->objectContextStack)) {
+                                ($this->emitNodeDiag)($node, 'error', 'Using $this when not in object context');
+                            }
                             $oid = spl_object_id($node);
                             $topIdx = count($this->definedScopeStack) - 1;
                             if (
@@ -4035,6 +4181,7 @@ if ($ast !== null) {
                         array_pop($this->varScopeStack);
                         array_pop($this->definedScopeStack);
                         array_pop($this->scopeDisabledStack);
+                        array_pop($this->objectContextStack);
                     }
                     return null;
                 }
@@ -4459,13 +4606,51 @@ echo json_encode([
 
 function sanitizeOutput(text: string): string {
   if (!text) return '';
-  return text
+
+  let cleaned = text
     .replace(/\s+in \/typephp\/[^\r\n]+ on line \d+/g, '')
     .replace(/\/workspace\/transformed\//g, '')
     .replace(/\/workspace\/files\//g, '')
     .replace(/\/workspace\/transformed\.php/g, 'playground.php')
     .replace(/\/workspace\/playground\.php/g, 'playground.php')
     .replace(/transformed\.php/g, 'playground.php');
+
+  if (cleaned.includes('/workspace/runner.php')) {
+    const lines = cleaned.split('\n');
+    const out: string[] = [];
+    let inTrace = false;
+    let traceIdx = 0;
+
+    for (const line of lines) {
+      if (line.trim() === 'Stack trace:') {
+        inTrace = true;
+        traceIdx = 0;
+        out.push(line);
+        continue;
+      }
+
+      if (inTrace) {
+        if (/^#\d+\s+\/workspace\/runner\.php\(\d+\):/.test(line)) {
+          continue;
+        }
+        const traceMatch = /^#(\d+)\s+(.*)$/.exec(line);
+        if (traceMatch) {
+          out.push(`#${traceIdx} ${traceMatch[2]}`);
+          traceIdx++;
+          continue;
+        }
+        if (line.trim() !== '' && !line.startsWith('  thrown in ')) {
+          inTrace = false;
+        }
+      }
+
+      out.push(line.replace(/\/workspace\/runner\.php(?:\(\d+\))?/g, 'playground'));
+    }
+
+    cleaned = out.join('\n');
+  }
+
+  return cleaned;
 }
 
 function makeDirectory(targetPhp: PHP, dirPath: string) {

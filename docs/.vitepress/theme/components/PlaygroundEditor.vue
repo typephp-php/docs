@@ -68,6 +68,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void;
   (e: 'run'): void;
+  (e: 'save'): void;
   (e: 'navigate', target: DefinitionTarget): void;
 }>();
 
@@ -117,6 +118,13 @@ onMounted(() => {
         key: 'Mod-Enter',
         run: () => {
           emit('run');
+          return true;
+        }
+      },
+      {
+        key: 'Mod-s',
+        run: () => {
+          emit('save');
           return true;
         }
       }
