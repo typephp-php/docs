@@ -339,7 +339,6 @@ function assertIdenticalType(mixed $expected, mixed $actual): void { ... }
 TypePHP adheres to **First-Argument Binding Precedence**:
 - The **first parameter** encountering `T` (`$expected`) establishes the binding for that call.
 - Any **subsequent parameter** referencing `T` (`$actual`) is validated against the type established by the first argument.
-That example is clear, intuitive, and demonstrates how bidirectional inference works in practice.
 
 ---
 

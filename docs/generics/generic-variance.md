@@ -85,6 +85,91 @@ try {
 
 </TypePHPSnippet>
 
+### Union Subsets, Intersections & Upper Bounds Under Invariance
+
+While class inheritance hierarchies are strictly invariant by default (`Box<Dog>` is rejected where `Box<Animal>` is expected), TypePHP intentionally permits **one-way subset compatibility** into broader unions, intersections, and scalar upper bounds even on invariant containers:
+
+- **Union subsets:** `Box<Dog>` → `Box<Dog|Cat>`, and `Box<Dog|Cat>` → `Box<Dog|Cat|Bird>`
+- **Intersection narrowing:** `Box<Countable&ArrayAccess&Iterator>` → `Box<Countable&ArrayAccess>`
+- **Scalar & upper-bound refinements:** `Map<string>` → `Map<array-key>`, `Box<positive-int>` → `Box<int>`
+- **Broader into narrower is always rejected:** `Box<Dog|Cat|Bird>` → `Box<Dog|Cat>` and `Box<Countable&ArrayAccess>` → `Box<Countable&ArrayAccess&Iterator>` immediately throw a `TypeError`.
+
+#### Why Runtime Reified Generics Work This Way
+
+Static analyzers operate under type erasure and must assume worst-case mutations up front. TypePHP inspects live objects in memory via `\WeakMap`, and three real-world PHP realities make subset widening essential at runtime:
+
+1. **PHPStan's `@template-covariant` parameter ban:** Even read-only collection interfaces (`Map<K, V>`, `Collection<E>`) expose lookup methods like `get(K $key)` or `contains(E $element)`. Static analyzers forbid `@template-covariant` when a template appears in any parameter, forcing real-world libraries to declare those templates invariant.
+2. **Concrete runtime values vs. union static types:** When iterating a `Map<string, int|null>` and yielding `new MapEntry($k, $v)`, PHP at runtime sees a concrete `10` (not static `int|null`), binding the entry to `MapEntry<string, int>`. Allowing `MapEntry<string, int>` into `MapEntry<string, int|null>` prevents false positives on valid PHPStan code.
+3. **Untyped closures falling back to upper bounds:** PHP Reflection cannot read return types from untyped closures like `fn ($x) => $x->key`. Unbound templates fall back to their upper bound (`array-key`, `string|int|bool|float|object`), while the returned container infers the concrete runtime type (`string` or `int`).
+
+Crucially, **runtime memory safety is never compromised**: passing `Box<Dog>` into a function expecting `Box<Dog|Cat>` does **not** widen the object's `\WeakMap` binding. If that function attempts to push a `Cat`, `\WeakMap` still sees `T = Dog` and halts the write immediately.
+
+*(For more on the philosophy behind this tradeoff, see [When Static Analyzers Teach You the Wrong Way](/blog/when-static-analyzers-teach-the-wrong-way).)*
+
+<TypePHPSnippet title="Union Subsets & WeakMap Write Protection" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+use TypePHP\TypePHP;
+
+class Dog {}
+class Cat {}
+class Bird {}
+
+/**
+ * @template T
+ */
+class Box
+{
+    /** @var array<int, T> */
+    public array $items = [];
+
+    /** @param T $item */
+    public function add(mixed $item): void
+    {
+        $this->items[] = $item;
+    }
+}
+
+/**
+ * @param Box<Dog|Cat> $box
+ */
+function inspectAndMutatePets(Box $box): void
+{
+    echo "✓ Accepted into Box<Dog|Cat> (live WeakMap type is still: " . TypePHP::getGenericType($box) . ")\n";
+    echo "  Attempting to push Cat inside function typed Box<Dog|Cat>...\n";
+    $box->add(new Cat());
+}
+
+// 1. Subset widening into a union is permitted at the boundary,
+//    but WeakMap keeps $dogBox pinned to Dog and blocks the invalid write!
+/** @var Box<Dog> */
+$dogBox = new Box();
+$dogBox->add(new Dog());
+
+try {
+    inspectAndMutatePets($dogBox);
+} catch (\TypeError $e) {
+    echo "✗ WeakMap blocked mutation:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 2. Broader into narrower is strictly rejected at the call boundary:
+/** @var Box<Dog|Cat|Bird> */
+$allPetsBox = new Box();
+
+echo "Attempting to pass Box<Dog|Cat|Bird> into Box<Dog|Cat>...\n";
+try {
+    inspectAndMutatePets($allPetsBox);
+} catch (\TypeError $e) {
+    echo "✗ Rejected broader union at boundary:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
 ---
 
 ## Covariance (`@template-covariant T` / Producer Mindset)
@@ -194,6 +279,10 @@ try {
 ```
 
 </TypePHPSnippet>
+
+::: info Contravariance Across All Type Categories
+TypePHP enforces contravariant supertype direction uniformly—not only for class hierarchies (`Consumer<Animal>` → `Consumer<Dog>`), but also for scalar refinements (`Consumer<int>` → `Consumer<positive-int>`), integer ranges (`Consumer<int>` → `Consumer<int<1, 10>>`), string literals (`Consumer<string>` → `Consumer<'foo'>`), `class-string<T>`, `object` (`Consumer<object>` → `Consumer<Dog>`), collections (`Consumer<array>` → `Consumer<list>`), unions (`Consumer<int|string>` → `Consumer<int>`), intersections (`Consumer<A>` → `Consumer<A&B>`), and `mixed`.
+:::
 
 ---
 
@@ -608,3 +697,7 @@ try {
 ```
 
 </TypePHPSnippet>
+
+::: tip Deep Dive
+Read the full rationale behind TypePHP's runtime variance philosophy in [When Static Analyzers Teach You the Wrong Way](/blog/when-static-analyzers-teach-the-wrong-way).
+:::

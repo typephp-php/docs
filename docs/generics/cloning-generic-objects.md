@@ -170,16 +170,23 @@ $clonedBox = clone $box; // Triggers __clone() and throws TypeError!
 
 </TypePHPSnippet>
 
+::: info Nested Cloning, Single Evaluation & Exception Safety
+TypePHP executes `clone` expressions via `RuntimeTypeChecker::executeClone()` using an internal clone stack:
+- **Single Evaluation:** Impure clone operands (e.g. `clone $factory()`) are evaluated **once**, ensuring bindings are copied from the exact instance being cloned.
+- **Nested `__clone()` Support:** If `__clone()` deep-clones child objects (`$this->child = clone $this->child;`), each clone pushes and pops its own stack frame so the outer object retains its generic bindings for the rest of `__clone()`.
+- **Clean Unwinding on Exceptions:** If `__clone()` throws an exception, the active clone frame is popped inside `finally`, preventing pending bindings from leaking onto subsequent `new` instantiations.
+:::
+
 ---
 
 ## PHP 8.5 `clone()` Property Replacement
 
 PHP 8.5 introduces functional object cloning via the `clone($object, [...])` syntax, allowing developers to clone an object and override specific properties in a single expression.
 
-TypePHP seamlessly intercepts this syntax using `RuntimeTypeChecker::cloneWith()`. It performs three critical operations atomically:
-1. Copies the generic `\WeakMap` bindings from the original object to the new clone.
-2. Intercepts the property overrides provided in the replacement array.
-3. **Validates the overridden properties dynamically against their declared `@var` contracts** using the newly copied generic context.
+TypePHP seamlessly intercepts this syntax—including named arguments (`object:`, `withProperties:`)—using `RuntimeTypeChecker::executeCloneWith()`. Both the target object and override array expressions are evaluated **once**, and TypePHP performs three operations atomically:
+1. Copies the generic `\WeakMap` bindings from the original object to the new clone (using the exception-safe clone stack).
+2. Executes the native PHP 8.5 `clone($object, $properties)` inside the caller's lexical scope (preserving `private`/`protected` property visibility).
+3. **Validates every overridden property dynamically against its declared `@var` contract** using the newly copied generic context.
 
 <TypePHPSnippet title="PHP 8.5 clone() Property Validation" default-view="source">
 

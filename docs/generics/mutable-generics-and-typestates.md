@@ -61,6 +61,10 @@ flowchart LR
 3. **In-Place Mutation:** `TemplateManager::bindInstanceFromNode($this, $newType, forceBind: true)` overwrites the instance's type tag in `\WeakMap` memory.
 4. **Preserved Identity:** The object ID (`spl_object_id`) and memory reference never change. All variables holding a reference to that instance immediately witness the new generic typestate.
 
+::: info Return Expression Evaluation Order & Exception Safety
+When a `@self-out` or `@this-out` method returns a non-trivial expression (e.g. `return $this->readCurrentAndPrepare();`), TypePHP evaluates the return expression **first** under the object's **pre-transition** generic bindings, and applies the typestate transition in `\WeakMap` only after the expression succeeds. If the method or its return expression throws an exception, the transition is **not** applied and `$this` retains its original generic state.
+:::
+
 ---
 
 ## Tag Variations & Ecosystem Interoperability

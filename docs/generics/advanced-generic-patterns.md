@@ -521,9 +521,7 @@ groomPet(new Car()); // Throws TypeError: Car does not satisfy upper bound (Dog 
 Enforce that generic items inside a container must implement multiple interfaces:
 
 ```php:line-numbers
-/**
- *  @var Collection<Countable & ArrayAccess> 
- */
+/** @var Collection<Countable & ArrayAccess> */
 $collections = new Collection();
 
 $collections->add(new ArrayObject([1, 2])); // Valid (Implements both)
