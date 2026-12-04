@@ -31,7 +31,7 @@ export const oneLightTheme = EditorView.theme({
 }, { dark: false });
 
 export const oneLightHighlightStyle = HighlightStyle.define([
-  { tag: [t.keyword, t.modifier, t.processingInstruction], color: '#a626a4', fontWeight: 'bold' },
+  { tag: [t.keyword, t.modifier, t.processingInstruction], color: '#a626a4', fontWeight: '600' },
   { tag: [t.variableName, t.definition(t.variableName)], color: '#1d2023' },
   { tag: [t.propertyName], color: '#1d2023' },
   { tag: [t.function(t.variableName), t.function(t.propertyName)], color: '#4078f2' },

@@ -67,31 +67,23 @@
           </button>
 
           <button
-            v-if="isRunning"
             type="button"
-            class="stop-snippet-btn"
-            title="Stop execution"
-            @click="stopSnippet"
+            :class="showStopButton ? 'stop-snippet-btn' : 'run-snippet-btn'"
+            :title="showStopButton ? 'Stop execution' : 'Run code'"
+            @click="showStopButton ? stopSnippet() : runSnippet()"
           >
-            <span class="stop-icon-wrap" aria-hidden="true">
+            <span v-if="showStopButton" class="stop-icon-wrap" aria-hidden="true">
               <svg class="snippet-spin" viewBox="0 0 24 24" width="12" height="12" fill="none">
                 <circle cx="12" cy="12" r="9.5" stroke="rgba(255, 255, 255, 0.35)" stroke-width="2.5" />
                 <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" />
               </svg>
               <span class="stop-square"></span>
             </span>
-            <span class="run-text">Stop</span>
-          </button>
-          <button
-            v-else
-            type="button"
-            class="run-snippet-btn"
-            @click="runSnippet"
-          >
-            <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
+            <span v-else-if="isBriefBusy" class="run-btn-spinner" aria-hidden="true"></span>
+            <svg v-else viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
               <path d="M8 5v14l11-7z" />
             </svg>
-            <span class="run-text">Run</span>
+            <span class="run-text">{{ showStopButton ? 'Stop' : 'Run' }}</span>
           </button>
         </div>
       </div>
@@ -133,8 +125,7 @@
         </div>
       </div>
 
-      <div v-if="hasMountedEditor" v-show="currentView === 'edit'" class="snippet-editor-pane"
-        :style="{ height: editorHeight }">
+      <div v-if="hasMountedEditor" v-show="currentView === 'edit'" class="snippet-editor-pane">
         <PlaygroundEditor
           ref="snippetEditorRef"
           v-model="editableCode"
@@ -174,7 +165,7 @@
     </div>
 
     <PlaygroundOutput v-if="hasRun" mode="embedded" :stdout="stdout" :stderr="stderr" :exit-code="exitCode"
-      :duration="duration" :status-message="statusMessage" :boot-progress="bootProgress" :is-running="isRunning" :report="report"
+      :duration="duration" :status-message="statusMessage" :boot-progress="bootProgress" :is-running="isRunning" :show-stop="showStopButton" :show-busy="isBriefBusy" :report="report"
       :is-report-mode-active="localConfig.onViolation === 'report'" :report-view-mode="snippetReportViewMode"
       @run="runSnippet" @stop="stopSnippet" @clear="clearConsole" @clear-report="report = null"
       @update:report-view-mode="snippetReportViewMode = $event" @close="hasRun = false" />
@@ -276,6 +267,8 @@ const fileNames = computed<string[]>(() => {
 const isMultiFile = computed<boolean>(() => fileNames.value.length > 1);
 
 const isRunning = ref<boolean>(false);
+const isBriefBusy = ref<boolean>(false);
+const showStopButton = ref<boolean>(false);
 const isTransforming = ref<boolean>(false);
 const hasRun = ref<boolean>(false);
 const copied = ref<boolean>(false);
@@ -295,6 +288,8 @@ const wasmSymbols = shallowRef<WasmProjectSymbols | null>(null);
 let lintTimer: ReturnType<typeof setTimeout> | null = null;
 let lintRevision = 0;
 let activeRunId = 0;
+let busyUiTimer: ReturnType<typeof setTimeout> | null = null;
+let minFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 let unsubscribeStatus: (() => void) | null = null;
 
 function scheduleLint(immediate = false) {
@@ -366,12 +361,6 @@ const isModified = computed(() => {
     );
   }
   return editableCode.value.trim() !== initialCode.value.trim();
-});
-
-const editorHeight = computed(() => {
-  const lineCount = (editableCode.value || sourceCode.value || '').split('\n').length;
-  const targetPx = lineCount * 22 + 40;
-  return `${Math.max(180, Math.min(500, targetPx))}px`;
 });
 
 watch(() => props.config, (newConf) => {
@@ -497,6 +486,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (lintTimer) clearTimeout(lintTimer);
+  if (busyUiTimer) clearTimeout(busyUiTimer);
+  if (minFeedbackTimer) clearTimeout(minFeedbackTimer);
   if (activeRunId) {
     getTypePHPEngine(site.value.base || '/').cancelRun(activeRunId);
     activeRunId = 0;
@@ -546,6 +537,9 @@ function toggleEditView() {
   hasMountedEditor.value = true;
   currentView.value = 'edit';
   scheduleLint(true);
+  nextTick(() => {
+    (snippetEditorRef.value as any)?.measure?.();
+  });
 }
 
 function onCodeEdited(newCode: string) {
@@ -645,9 +639,19 @@ let lastRunTimestamp = 0;
 
 function stopSnippet() {
   if (!isRunning.value) return;
+  if (busyUiTimer) {
+    clearTimeout(busyUiTimer);
+    busyUiTimer = null;
+  }
+  if (minFeedbackTimer) {
+    clearTimeout(minFeedbackTimer);
+    minFeedbackTimer = null;
+  }
   const runId = activeRunId;
   activeRunId = 0;
   lastRunTimestamp = 0;
+  isBriefBusy.value = false;
+  showStopButton.value = false;
   isRunning.value = false;
   if (runId) {
     getTypePHPEngine(site.value.base || '/').cancelRun(runId);
@@ -668,16 +672,64 @@ async function runSnippet() {
   const runId = engine.nextRunId();
   activeRunId = runId;
 
-  stdout.value = '';
-  stderr.value = '';
-  exitCode.value = null;
-  duration.value = '';
-  report.value = null;
+  const hasPreviousOutput =
+    hasRun.value && (stdout.value !== '' || stderr.value !== '' || exitCode.value !== null);
+
+  let streamUnlocked = !hasPreviousOutput || !engine.isEngineReady();
+  let bufferedStdout = '';
+  let bufferedStderr = '';
+
+  if (busyUiTimer) {
+    clearTimeout(busyUiTimer);
+    busyUiTimer = null;
+  }
+  if (minFeedbackTimer) {
+    clearTimeout(minFeedbackTimer);
+    minFeedbackTimer = null;
+  }
+
+  const runStartedAt = performance.now();
+  isBriefBusy.value = true;
   isRunning.value = true;
   hasRun.value = true;
 
+  if (streamUnlocked) {
+    stdout.value = '';
+    stderr.value = '';
+    exitCode.value = null;
+    duration.value = '';
+    report.value = null;
+    showStopButton.value = !engine.isEngineReady();
+    if (!showStopButton.value) {
+      busyUiTimer = setTimeout(() => {
+        if (activeRunId === runId && isRunning.value) {
+          showStopButton.value = true;
+        }
+      }, 120);
+    }
+  } else {
+    showStopButton.value = false;
+    busyUiTimer = setTimeout(() => {
+      if (activeRunId !== runId || !isRunning.value) return;
+      streamUnlocked = true;
+      showStopButton.value = true;
+      stdout.value = bufferedStdout;
+      stderr.value = bufferedStderr;
+      bufferedStdout = '';
+      bufferedStderr = '';
+      exitCode.value = null;
+      duration.value = '';
+      report.value = null;
+    }, 120);
+  }
+
   const onChunk = (stream: 'stdout' | 'stderr', chunk: string) => {
     if (activeRunId !== runId) return;
+    if (!streamUnlocked) {
+      if (stream === 'stdout') bufferedStdout += chunk;
+      else bufferedStderr += chunk;
+      return;
+    }
     if (stream === 'stdout') {
       stdout.value += chunk;
     } else {
@@ -691,7 +743,16 @@ async function runSnippet() {
       ? await engine.run(codeToRun, cleanConfig, editableFiles.value, activeFile.value, onChunk, runId)
       : await engine.run(codeToRun, cleanConfig, undefined, undefined, onChunk, runId);
 
+    if (busyUiTimer) {
+      clearTimeout(busyUiTimer);
+      busyUiTimer = null;
+    }
+
     if (res.cancelled) {
+      if (!streamUnlocked) {
+        stdout.value = bufferedStdout;
+        stderr.value = bufferedStderr;
+      }
       stderr.value = (stderr.value ? stderr.value.trimEnd() + '\n\n' : '') + res.stderr;
       exitCode.value = res.exitCode;
       duration.value = res.duration;
@@ -709,10 +770,27 @@ async function runSnippet() {
     stderr.value = `Execution Error: ${err?.message || err}`;
     exitCode.value = 255;
   } finally {
+    if (busyUiTimer) {
+      clearTimeout(busyUiTimer);
+      busyUiTimer = null;
+    }
     if (activeRunId === runId) {
       activeRunId = 0;
     }
+    showStopButton.value = false;
     isRunning.value = false;
+
+    const remaining = Math.max(0, 240 - (performance.now() - runStartedAt));
+    if (remaining > 0) {
+      minFeedbackTimer = setTimeout(() => {
+        minFeedbackTimer = null;
+        if (!isRunning.value) {
+          isBriefBusy.value = false;
+        }
+      }, remaining);
+    } else {
+      isBriefBusy.value = false;
+    }
   }
 }
 
@@ -1013,6 +1091,17 @@ function copyCode() {
   cursor: not-allowed;
 }
 
+.run-btn-spinner {
+  width: 11px;
+  height: 11px;
+  box-sizing: border-box;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
 .stop-snippet-btn {
   display: inline-flex;
   align-items: center;
@@ -1070,6 +1159,62 @@ function copyCode() {
   position: relative;
   overflow: hidden;
   --tp-editor-bg: var(--vp-code-block-bg, var(--vp-c-bg-soft));
+  --playground-font-size: var(--vp-code-font-size, 13px);
+}
+
+.snippet-editor-pane :deep(.playground-editor-wrapper),
+.snippet-editor-pane :deep(.code-editor-element),
+.snippet-editor-pane :deep(.cm-editor) {
+  height: auto !important;
+}
+
+.snippet-editor-pane :deep(.cm-editor) {
+  font-size: var(--vp-code-font-size, 13px) !important;
+  line-height: var(--vp-code-line-height, 1.7) !important;
+}
+
+.snippet-editor-pane :deep(.cm-scroller),
+.snippet-editor-pane :deep(.cm-content),
+.snippet-editor-pane :deep(.cm-gutters),
+.snippet-editor-pane :deep(.cm-gutterElement) {
+  font-size: inherit !important;
+  line-height: var(--vp-code-line-height, 1.7) !important;
+}
+
+.snippet-editor-pane :deep(.cm-scroller) {
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+}
+
+.snippet-editor-pane :deep(.cm-content) {
+  padding: 18px 0 !important;
+}
+
+.snippet-editor-pane :deep(.cm-line) {
+  padding: 0 20px 0 18px !important;
+}
+
+.snippet-editor-pane :deep(.cm-foldGutter) {
+  display: none !important;
+}
+
+.snippet-editor-pane :deep(.cm-gutters) {
+  width: 34px !important;
+  min-width: 34px !important;
+  background-color: var(--vp-code-block-bg, var(--vp-c-bg-soft)) !important;
+  color: var(--vp-code-line-number-color, var(--vp-c-text-3)) !important;
+  box-sizing: border-box !important;
+}
+
+.snippet-editor-pane :deep(.cm-lineNumbers) {
+  width: 100% !important;
+}
+
+.snippet-editor-pane :deep(.cm-lineNumbers .cm-gutterElement) {
+  width: 100% !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  text-align: center !important;
 }
 
 .code-view-pane {
@@ -1227,6 +1372,14 @@ function copyCode() {
   .snippet-pre {
     padding: 14px 14px 14px 44px !important;
   }
+
+  .snippet-editor-pane :deep(.cm-content) {
+    padding: 14px 0 !important;
+  }
+
+  .snippet-editor-pane :deep(.cm-line) {
+    padding: 0 14px 0 10px !important;
+  }
 }
 
 @media (max-width: 560px) {
@@ -1291,6 +1444,19 @@ function copyCode() {
 
   .snippet-pre {
     padding: 12px 10px 12px 36px !important;
+  }
+
+  .snippet-editor-pane :deep(.cm-gutters) {
+    width: 28px !important;
+    min-width: 28px !important;
+  }
+
+  .snippet-editor-pane :deep(.cm-content) {
+    padding: 12px 0 !important;
+  }
+
+  .snippet-editor-pane :deep(.cm-line) {
+    padding: 0 10px 0 8px !important;
   }
 }
 </style>

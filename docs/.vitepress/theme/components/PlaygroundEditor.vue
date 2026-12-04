@@ -96,11 +96,11 @@ const baseTheme = EditorView.theme({
   '.cm-phpdoc-variance, .cm-phpdoc-variance *': { color: '#d19a66 !important', fontStyle: 'italic !important' },
   '.cm-phpdoc-var, .cm-phpdoc-var *': { color: '#cbd3dd !important', fontWeight: '500 !important', fontStyle: 'normal !important' },
   '.cm-phpdoc-shape-key, .cm-phpdoc-shape-key *': { color: '#61afef !important', fontWeight: '600 !important', fontStyle: 'normal !important' },
-  '.cm-phpdoc-operator, .cm-phpdoc-operator *': { color: '#abb2bf !important' },
-  '.cm-phpdoc-string, .cm-phpdoc-string *': { color: '#98c379 !important' },
-  '.cm-phpdoc-number, .cm-phpdoc-number *': { color: '#d19a66 !important' },
+  '.cm-phpdoc-operator, .cm-phpdoc-operator *': { color: '#abb2bf !important', fontStyle: 'normal !important' },
+  '.cm-phpdoc-string, .cm-phpdoc-string *': { color: '#98c379 !important', fontStyle: 'normal !important' },
+  '.cm-phpdoc-number, .cm-phpdoc-number *': { color: '#d19a66 !important', fontStyle: 'normal !important' },
   '.cm-php-class, .cm-php-class *': { color: '#e5c07b !important', fontWeight: '600 !important' },
-  '.cm-php-method, .cm-php-method *': { color: '#61afef !important' },
+  '.cm-php-method, .cm-php-method *': { color: '#61afef !important', fontStyle: 'normal !important' },
   '.cm-php-func, .cm-php-func *': { color: '#61afef !important' },
   '.cm-php-this, .cm-php-this *': { color: '#c678dd !important', fontStyle: 'italic !important', fontWeight: '600 !important' },
   '.cm-php-self-static, .cm-php-self-static *': { color: '#e5c07b !important', fontStyle: 'italic !important', fontWeight: '600 !important' },
@@ -316,9 +316,14 @@ function autoIndent() {
   });
 }
 
+function measure() {
+  view?.requestMeasure();
+}
+
 defineExpose({
   autoIndent,
   jumpToLine,
+  measure,
 });
 </script>
 
@@ -438,16 +443,19 @@ defineExpose({
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-operator),
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-operator) * {
   color: #57606a !important;
+  font-style: normal !important;
 }
 
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-string),
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-string) * {
   color: #22863a !important;
+  font-style: normal !important;
 }
 
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-number),
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-number) * {
   color: #986801 !important;
+  font-style: normal !important;
 }
 
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-php-class),

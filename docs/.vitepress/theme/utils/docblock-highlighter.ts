@@ -328,6 +328,53 @@ function highlightDocblock(
   }).join('\n');
 }
 
+function highlightDoubleQuotedString(str: string): string {
+  const INNER_REGEX = /(\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{1,2}|\\[0-7]{1,3}|\\[nrtvef\\$"])|(\{\$(?:[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:->[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*|\[[^\]]*\])*)\})|(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)/g;
+
+  let html = '';
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = INNER_REGEX.exec(str)) !== null) {
+    if (m.index > lastIdx) {
+      html += `<span class="tok-string">${escapeHtml(str.slice(lastIdx, m.index))}</span>`;
+    }
+
+    const [full, esc, bracedVar, simpleVar] = m;
+
+    if (esc) {
+      html += `<span class="tok-escape">${escapeHtml(esc)}</span>`;
+    } else if (bracedVar) {
+      const inner = bracedVar.slice(1, -1);
+      const varMatch = /^(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)(.*)$/.exec(inner);
+      html += `<span class="tok-operator">{</span>`;
+      if (varMatch) {
+        const varCls = varMatch[1] === '$this' ? 'tok-php-this' : 'tok-var';
+        html += `<span class="${varCls}">${escapeHtml(varMatch[1])}</span>`;
+        if (varMatch[2]) {
+          html += `<span class="tok-operator">${escapeHtml(varMatch[2])}</span>`;
+        }
+      } else {
+        html += `<span class="tok-var">${escapeHtml(inner)}</span>`;
+      }
+      html += `<span class="tok-operator">}</span>`;
+    } else if (simpleVar) {
+      const varCls = simpleVar === '$this' ? 'tok-php-this' : 'tok-var';
+      html += `<span class="${varCls}">${escapeHtml(simpleVar)}</span>`;
+    } else {
+      html += `<span class="tok-string">${escapeHtml(full)}</span>`;
+    }
+
+    lastIdx = INNER_REGEX.lastIndex;
+  }
+
+  if (lastIdx < str.length) {
+    html += `<span class="tok-string">${escapeHtml(str.slice(lastIdx))}</span>`;
+  }
+
+  return html;
+}
+
 export function highlightPhp(code: string): string {
   const TOKEN_REGEX = new RegExp(
     [
@@ -338,7 +385,8 @@ export function highlightPhp(code: string): string {
       '(\\b(?:declare|use|class|interface|trait|enum|extends|implements|public|protected|private|static|readonly|function|fn|return|new|if|else|elseif|isset|empty|throw|try|catch|finally|match|switch|case|break|continue|foreach|for|while|as|yield|echo|print)\\b)',
       '(\\bstdClass\\b|(?<![a-zA-Z0-9_])\\\\[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*(?:\\\\[a-zA-Z0-9_\\x7f-\\xff]+)*\\b|\\b[A-Z][a-zA-Z0-9_]*(?:\\\\[a-zA-Z0-9_]+)*\\b|\\b(?:key-of|value-of|int-mask-of|int-mask|int|string|bool|boolean|float|double|array|void|never|mixed|object|callable|iterable|true|false|null|self|parent|PHP_EOL|strict_types)\\b)',
       '(\\b[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*(?=\\s*\\())',
-      '(\\b\\d+(?:\\.\\d+)?\\b)',
+      '((?<=[(\\[,=:]\\s*|=>\\s*|return\\s+)-\\d+(?:\\.\\d+)?\\b|\\b\\d+(?:\\.\\d+)?\\b)',
+      '([{}()[\\];,.:=+\\-*/<>!&|?~^%@]+)',
     ].join('|'),
     'g'
   );
@@ -352,7 +400,7 @@ export function highlightPhp(code: string): string {
       html += escapeHtml(code.slice(lastIndex, match.index));
     }
 
-    const [full, comment, str, phpTag, variable, keyword, typeOrClass, fnCall, number] = match;
+    const [full, comment, str, phpTag, variable, keyword, typeOrClass, fnCall, number, punct] = match;
 
     if (comment) {
       if (comment.startsWith('/**')) {
@@ -361,7 +409,11 @@ export function highlightPhp(code: string): string {
         html += `<span class="tok-comment">${escapeHtml(comment)}</span>`;
       }
     } else if (str) {
-      html += `<span class="tok-string">${escapeHtml(str)}</span>`;
+      if (str.startsWith('"')) {
+        html += highlightDoubleQuotedString(str);
+      } else {
+        html += `<span class="tok-string">${escapeHtml(str)}</span>`;
+      }
     } else if (phpTag) {
       html += `<span class="tok-php">${escapeHtml(phpTag)}</span>`;
     } else if (variable) {
@@ -378,6 +430,8 @@ export function highlightPhp(code: string): string {
       html += `<span class="tok-fn">${escapeHtml(fnCall)}</span>`;
     } else if (number) {
       html += `<span class="tok-number">${escapeHtml(number)}</span>`;
+    } else if (punct) {
+      html += `<span class="tok-operator">${escapeHtml(punct)}</span>`;
     } else {
       html += escapeHtml(full);
     }

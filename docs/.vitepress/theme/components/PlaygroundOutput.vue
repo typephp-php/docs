@@ -41,7 +41,7 @@
       <div class="resize-grip"></div>
     </div>
 
-    <div v-if="isRunning" class="executing-progress-bar"></div>
+    <div v-if="effectiveShowStop" class="executing-progress-bar"></div>
 
     <!-- Header with Multi-Tabs -->
     <div class="drawer-header" @click="mode === 'drawer' ? toggleCollapse() : null">
@@ -146,32 +146,24 @@
 
         <!-- Quick Re-Run / Stop Button (Embedded Mode Only) -->
         <button
-          v-if="mode === 'embedded' && isRunning"
+          v-if="mode === 'embedded'"
           type="button"
-          class="console-stop-btn"
-          title="Stop execution"
-          @click="$emit('stop')"
+          :class="effectiveShowStop ? 'console-stop-btn' : 'console-run-btn'"
+          :title="effectiveShowStop ? 'Stop execution' : 'Re-run code'"
+          @click="effectiveShowStop ? $emit('stop') : $emit('run')"
         >
-          <span class="stop-icon-wrap" aria-hidden="true">
+          <span v-if="effectiveShowStop" class="stop-icon-wrap" aria-hidden="true">
             <svg class="console-spin" viewBox="0 0 24 24" width="11" height="11" fill="none">
               <circle cx="12" cy="12" r="9.5" stroke="rgba(255, 255, 255, 0.35)" stroke-width="2.5" />
               <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" />
             </svg>
             <span class="stop-square"></span>
           </span>
-          <span>Stop</span>
-        </button>
-        <button
-          v-else-if="mode === 'embedded'"
-          type="button"
-          class="console-run-btn"
-          title="Re-run code"
-          @click="$emit('run')"
-        >
-          <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor">
+          <span v-else-if="effectiveShowBusy" class="spinner-small" aria-hidden="true"></span>
+          <svg v-else viewBox="0 0 24 24" width="10" height="10" fill="currentColor">
             <path d="M8 5v14l11-7z" />
           </svg>
-          <span>Run</span>
+          <span>{{ effectiveShowStop ? 'Stop' : 'Run' }}</span>
         </button>
 
         <!-- Collapse Toggle (Drawer only) -->
@@ -186,26 +178,27 @@
     </div>
 
     <!-- Body -->
-    <div v-show="mode === 'embedded' || !isCollapsed" ref="drawerBodyRef" class="drawer-body">
+    <div
+      v-show="mode === 'embedded' || !isCollapsed"
+      ref="drawerBodyRef"
+      class="drawer-body"
+      :style="lockedBodyHeight ? { minHeight: lockedBodyHeight } : undefined"
+    >
       <!-- 1. Console Stream Tab View -->
       <div v-if="activeTab === 'console'" class="console-view"
         :class="{ 'is-executing': isRunning && (stdout || stderr) }">
-        <div v-if="isRunning && !stdout && !stderr" class="running-indicator-wrap">
+        <div v-if="isRunning && bootProgress < 100 && !stdout && !stderr" class="running-indicator-wrap">
           <div class="running-indicator">
             <span class="spinner"></span>
 
-            <span v-if="bootProgress < 100" class="running-label">
+            <span class="running-label">
               {{ statusMessage || 'Initializing PHP 8.5 WebAssembly...' }}
               <strong class="running-percent">{{ bootProgress }}%</strong>
               <span class="cold-start-tag">(one-time browser setup)</span>
             </span>
-
-            <span v-else>
-              Executing code in PHP 8.5...
-            </span>
           </div>
 
-          <div v-if="bootProgress < 100" class="console-boot-track">
+          <div class="console-boot-track">
             <div class="console-boot-fill" :style="{ width: `${bootProgress}%` }"></div>
           </div>
         </div>
@@ -341,6 +334,8 @@ const props = withDefaults(defineProps<{
   statusMessage: string;
   bootProgress?: number;
   isRunning: boolean;
+  showStop?: boolean;
+  showBusy?: boolean;
   position?: 'bottom' | 'side';
   report?: AuditReportDocument | null;
   isReportModeActive?: boolean;
@@ -378,6 +373,25 @@ const drawerWidth = ref<number>(
 const copied = ref<boolean>(false);
 const copiedReportJson = ref<boolean>(false);
 const drawerBodyRef = ref<HTMLDivElement | null>(null);
+const lockedBodyHeight = ref<string>('');
+const effectiveShowStop = computed(() => props.showStop ?? props.isRunning);
+const effectiveShowBusy = computed(() => props.showBusy ?? props.isRunning);
+
+watch(
+  () => props.isRunning,
+  (running) => {
+    if (props.mode !== 'embedded') return;
+    if (running) {
+      const el = drawerBodyRef.value;
+      if (el && el.offsetHeight > 0) {
+        lockedBodyHeight.value = `${el.offsetHeight}px`;
+      }
+    } else {
+      lockedBodyHeight.value = '';
+    }
+  },
+  { flush: 'sync' }
+);
 
 watch([() => props.stdout, () => props.stderr], () => {
   if (!props.isRunning || activeTab.value !== 'console') return;
@@ -1512,12 +1526,14 @@ defineExpose({
 }
 
 .spinner-small {
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
   border-top-color: #fff;
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
 }
 
 .executing-progress-bar {
@@ -1549,6 +1565,10 @@ defineExpose({
 
 .console-view.is-executing {
   opacity: 1;
+}
+
+.drawer-container.is-embedded .console-view {
+  min-height: 46px;
 }
 
 .cold-start-tag {

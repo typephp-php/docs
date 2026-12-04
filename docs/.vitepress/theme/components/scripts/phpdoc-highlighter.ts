@@ -280,6 +280,15 @@ function tokenizePhpCode(lineFrom: number, text: string, lineTokens: LineToken[]
   const ignored = getIgnoredCodeRanges(text);
   let match: RegExpExecArray | null;
 
+  const strictTypesMatch = /\b(strict_types)\b/.exec(text);
+  if (strictTypesMatch && !isInsideIgnored(strictTypesMatch.index, strictTypesMatch.index + 12, ignored)) {
+    lineTokens.push({
+      from: lineFrom + strictTypesMatch.index,
+      to: lineFrom + strictTypesMatch.index + 12,
+      deco: classDeco,
+    });
+  }
+
   const methodCallRegex = /(?:->|\?->)\s*([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)\s*(?=\(|\.\.\.)/g;
   while ((match = methodCallRegex.exec(text)) !== null) {
     const name = match[1];

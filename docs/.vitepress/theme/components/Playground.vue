@@ -12,6 +12,8 @@
       :font-size="fontSize"
       :is-ready="isReady"
       :is-running="isRunning"
+      :show-stop="showStopButton"
+      :show-busy="isBriefBusy"
       :init-error="initError"
       :worker-status="workerStatus"
       :config="config"
@@ -80,6 +82,7 @@
         :duration="duration"
         :status-message="workerStatus"
         :is-running="isRunning"
+        :show-stop="showStopButton"
         :report="report"
         :is-report-mode-active="config.onViolation === 'report'"
         :report-view-mode="reportViewMode"
@@ -164,6 +167,8 @@ const fontSize = ref<number>(13.5);
 const isReady = ref<boolean>(false);
 const hasBootedOnce = ref<boolean>(false);
 const isRunning = ref<boolean>(false);
+const isBriefBusy = ref<boolean>(false);
+const showStopButton = ref<boolean>(false);
 const initError = ref<boolean>(false);
 const workerStatus = ref<string>('Initializing PHP 8.5 WebAssembly...');
 const workerProgress = ref<number>(0);
@@ -216,10 +221,41 @@ let worker: Worker | null = null;
 let saveDraftTimer: ReturnType<typeof setTimeout> | null = null;
 let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null;
 let lintTimer: ReturnType<typeof setTimeout> | null = null;
+let busyUiTimer: ReturnType<typeof setTimeout> | null = null;
+let minFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 let lintRevision = 0;
 let runSequence = 0;
 let activeRunId = 0;
 let lastRunTimestamp = 0;
+let runStartedAt = 0;
+let streamUnlocked = false;
+let bufferedStdout = '';
+let bufferedStderr = '';
+
+function finishRunBusyFeedback() {
+  if (busyUiTimer) {
+    clearTimeout(busyUiTimer);
+    busyUiTimer = null;
+  }
+  showStopButton.value = false;
+  isRunning.value = false;
+
+  const remaining = Math.max(0, 240 - (performance.now() - runStartedAt));
+  if (minFeedbackTimer) {
+    clearTimeout(minFeedbackTimer);
+    minFeedbackTimer = null;
+  }
+  if (remaining > 0) {
+    minFeedbackTimer = setTimeout(() => {
+      minFeedbackTimer = null;
+      if (!isRunning.value) {
+        isBriefBusy.value = false;
+      }
+    }, remaining);
+  } else {
+    isBriefBusy.value = false;
+  }
+}
 
 const effectivePosition = computed<'bottom' | 'side'>(() => {
   return windowWidth.value < 960 ? 'bottom' : layoutPosition.value;
@@ -545,7 +581,8 @@ function spawnWorker(autoRunOnReady: boolean) {
       const errorEvent = err as ErrorEvent;
       const errorMsg = errorEvent.message || (err as any)?.error?.message || 'Worker thread failed to execute';
       initError.value = true;
-      isRunning.value = false;
+      activeRunId = 0;
+      finishRunBusyFeedback();
       workerStatus.value = `Worker Error: ${errorMsg}`;
       stderr.value = `Worker Error: ${errorMsg}\nLocation: ${errorEvent.filename || 'playground.worker.ts'}:${errorEvent.lineno || 0}\n\nCheck browser DevTools (F12) Console for details.`;
     };
@@ -576,13 +613,19 @@ function spawnWorker(autoRunOnReady: boolean) {
 
         case 'INIT_ERROR':
           initError.value = true;
-          isRunning.value = false;
+          activeRunId = 0;
+          finishRunBusyFeedback();
           workerStatus.value = `Init Failed: ${data.error}`;
           stderr.value = `Engine Initialization Error: ${data.error}`;
           break;
 
         case 'RUN_STREAM_CHUNK':
           if (data.runId === activeRunId && typeof data.chunk === 'string') {
+            if (!streamUnlocked) {
+              if (data.stream === 'stdout') bufferedStdout += data.chunk;
+              else if (data.stream === 'stderr') bufferedStderr += data.chunk;
+              break;
+            }
             if (data.stream === 'stdout') {
               stdout.value += data.chunk;
             } else if (data.stream === 'stderr') {
@@ -594,7 +637,7 @@ function spawnWorker(autoRunOnReady: boolean) {
         case 'RUN_RESULT':
           if (typeof data.runId === 'number' && data.runId !== activeRunId) break;
           activeRunId = 0;
-          isRunning.value = false;
+          finishRunBusyFeedback();
           stdout.value = data.stdout;
           stderr.value = data.stderr;
           exitCode.value = data.exitCode;
@@ -636,6 +679,14 @@ function spawnWorker(autoRunOnReady: boolean) {
 function stopExecution() {
   if (!isRunning.value) return;
 
+  if (busyUiTimer) {
+    clearTimeout(busyUiTimer);
+    busyUiTimer = null;
+  }
+  if (minFeedbackTimer) {
+    clearTimeout(minFeedbackTimer);
+    minFeedbackTimer = null;
+  }
   if (worker) {
     worker.terminate();
     worker = null;
@@ -647,12 +698,20 @@ function stopExecution() {
 
   lastRunTimestamp = 0;
   activeRunId = 0;
+  isBriefBusy.value = false;
+  showStopButton.value = false;
   isRunning.value = false;
   isReady.value = false;
   initError.value = false;
   workerProgress.value = 0;
   workerStatus.value = 'Restarting PHP 8.5 engine...';
 
+  if (!streamUnlocked) {
+    stdout.value = bufferedStdout;
+    stderr.value = bufferedStderr;
+    bufferedStdout = '';
+    bufferedStderr = '';
+  }
   report.value = null;
   stderr.value = (stderr.value ? stderr.value.trimEnd() + '\n\n' : '') + 'Execution stopped by user (worker restarted).';
   exitCode.value = 130;
@@ -859,19 +918,59 @@ function runCode() {
   const activeWorker = worker;
   if (!activeWorker) return;
 
-  activeRunId = ++runSequence;
+  if (busyUiTimer) {
+    clearTimeout(busyUiTimer);
+    busyUiTimer = null;
+  }
+  if (minFeedbackTimer) {
+    clearTimeout(minFeedbackTimer);
+    minFeedbackTimer = null;
+  }
+
+  const runId = ++runSequence;
+  activeRunId = runId;
+  runStartedAt = now;
+
+  const hasPreviousOutput =
+    stdout.value !== '' || stderr.value !== '' || exitCode.value !== null || report.value !== null;
+
+  streamUnlocked = !hasPreviousOutput;
+  bufferedStdout = '';
+  bufferedStderr = '';
+
+  isBriefBusy.value = true;
+  showStopButton.value = false;
   isRunning.value = true;
-  stdout.value = '';
-  stderr.value = '';
-  exitCode.value = null;
-  duration.value = '';
-  report.value = null;
+
+  if (streamUnlocked) {
+    stdout.value = '';
+    stderr.value = '';
+    exitCode.value = null;
+    duration.value = '';
+    report.value = null;
+  }
+
+  busyUiTimer = setTimeout(() => {
+    busyUiTimer = null;
+    if (activeRunId !== runId || !isRunning.value) return;
+    if (!streamUnlocked) {
+      streamUnlocked = true;
+      stdout.value = bufferedStdout;
+      stderr.value = bufferedStderr;
+      bufferedStdout = '';
+      bufferedStderr = '';
+      exitCode.value = null;
+      duration.value = '';
+      report.value = null;
+    }
+    showStopButton.value = true;
+  }, 120);
 
   outputDrawerRef.value?.expand();
 
   activeWorker.postMessage({
     action: 'RUN',
-    runId: activeRunId,
+    runId,
     code: files.value['index.php'] ?? '',
     files: JSON.parse(JSON.stringify(files.value)),
     activeFile: activeFile.value,
@@ -1049,6 +1148,8 @@ onUnmounted(() => {
   if (saveDraftTimer) clearTimeout(saveDraftTimer);
   if (savedBadgeTimer) clearTimeout(savedBadgeTimer);
   if (lintTimer) clearTimeout(lintTimer);
+  if (busyUiTimer) clearTimeout(busyUiTimer);
+  if (minFeedbackTimer) clearTimeout(minFeedbackTimer);
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', handleWindowResize);
     window.removeEventListener('keydown', handleGlobalKeyDown);

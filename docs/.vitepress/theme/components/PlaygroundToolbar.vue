@@ -45,33 +45,25 @@
     <!-- Center: Run / Stop & View Mode Switcher -->
     <div class="toolbar-center">
       <button
-        v-if="isRunning"
         type="button"
-        class="stop-btn"
-        title="Stop execution and restart PHP 8.5 engine"
-        @click="$emit('stop')"
+        :class="showStop ? 'stop-btn' : 'run-btn'"
+        :disabled="!isReady && !showStop"
+        :title="showStop ? 'Stop execution and restart PHP 8.5 engine' : 'Run code (Ctrl+Enter)'"
+        @click="showStop ? $emit('stop') : $emit('run')"
       >
-        <span class="stop-icon-wrap" aria-hidden="true">
+        <span v-if="showStop" class="stop-icon-wrap" aria-hidden="true">
           <svg class="animate-spin" viewBox="0 0 24 24" width="14" height="14" fill="none">
             <circle cx="12" cy="12" r="9.5" stroke="rgba(255, 255, 255, 0.35)" stroke-width="2.5" />
             <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" />
           </svg>
           <span class="stop-square"></span>
         </span>
-        <span>Stop</span>
-      </button>
-      <button
-        v-else
-        type="button"
-        class="run-btn"
-        :disabled="!isReady"
-        @click="$emit('run')"
-      >
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+        <span v-else-if="showBusy" class="run-btn-spinner" aria-hidden="true"></span>
+        <svg v-else viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
           <path d="M8 5v14l11-7z" />
         </svg>
-        <span>{{ !isReady ? '...' : 'Run' }}</span>
-        <span class="key-hint">Ctrl+Enter</span>
+        <span>{{ showStop ? 'Stop' : (!isReady ? '...' : 'Run') }}</span>
+        <span v-if="!showStop" class="key-hint">Ctrl+Enter</span>
       </button>
 
       <div class="view-mode-toggle">
@@ -231,6 +223,8 @@ defineProps<{
   fontSize: number;
   isReady: boolean;
   isRunning: boolean;
+  showStop?: boolean;
+  showBusy?: boolean;
   initError: boolean;
   workerStatus: string;
   config: PlaygroundConfig;
@@ -455,6 +449,17 @@ function onPresetChange(e: Event) {
 .run-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.run-btn-spinner {
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: toolbar-spin 0.7s linear infinite;
+  flex-shrink: 0;
 }
 
 .saved-pill {
