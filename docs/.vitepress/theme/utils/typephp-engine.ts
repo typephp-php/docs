@@ -8,6 +8,7 @@ export interface RunResult {
   exitCode: number | null;
   duration: string;
   report: any | null;
+  cancelled?: boolean;
 }
 
 export interface TransformResult {
@@ -26,6 +27,7 @@ interface QueueItem {
   payload: any;
   resolve: (val: any) => void;
   reject: (err: any) => void;
+  onChunk?: (stream: 'stdout' | 'stderr', chunk: string) => void;
 }
 
 export type StatusListener = (status: string, progress: number) => void;
@@ -39,6 +41,10 @@ class TypePHPEngine {
   private isProcessing: boolean = false;
   private activeItem: QueueItem | null = null;
   private lintRevision: number = 0;
+  private runRevision: number = 0;
+  private baseUrl: string = '/docs/';
+  private cancelledRunIds: Set<number> = new Set();
+  private pendingInitRuns: Map<number, (val: RunResult) => void> = new Map();
 
   private currentStatus: string = 'Initializing PHP 8.5 WebAssembly...';
   private currentProgress: number = 0;
@@ -80,17 +86,20 @@ class TypePHPEngine {
   }
 
   public init(baseUrl: string = '/docs/'): Promise<void> {
+    if (baseUrl) this.baseUrl = baseUrl;
     if (this.isReady) return Promise.resolve();
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = new Promise((resolve, reject) => {
       try {
-        this.worker = new Worker(
+        const activeWorker = new Worker(
           new URL('../workers/playground.worker.ts', import.meta.url),
           { type: 'module' }
         );
+        this.worker = activeWorker;
 
-        this.worker.onerror = (err: ErrorEvent) => {
+        activeWorker.onerror = (err: ErrorEvent) => {
+          if (this.worker !== activeWorker) return;
           const msg = err.message || 'Worker thread failed to execute';
           this.initError = msg;
           this.notifyStatus(`Worker Error: ${msg}`);
@@ -102,7 +111,8 @@ class TypePHPEngine {
           reject(new Error(msg));
         };
 
-        this.worker.onmessage = (event: MessageEvent) => {
+        activeWorker.onmessage = (event: MessageEvent) => {
+          if (this.worker !== activeWorker) return;
           const data = event.data;
 
           switch (data.type) {
@@ -121,6 +131,16 @@ class TypePHPEngine {
               this.initError = data.error;
               this.notifyStatus(`Init Error: ${data.error}`);
               reject(new Error(data.error));
+              break;
+
+            case 'RUN_STREAM_CHUNK':
+              if (
+                this.activeItem &&
+                this.activeItem.action === 'RUN' &&
+                data.runId === this.activeItem.payload.runId
+              ) {
+                this.activeItem.onChunk?.(data.stream, data.chunk);
+              }
               break;
 
             case 'RUN_RESULT':
@@ -178,21 +198,128 @@ class TypePHPEngine {
     return this.initPromise;
   }
 
+  public nextRunId(): number {
+    return ++this.runRevision;
+  }
+
+  public cancelRun(runId: number): void {
+    if (!runId) return;
+    this.cancelledRunIds.add(runId);
+
+    const pendingResolve = this.pendingInitRuns.get(runId);
+    if (pendingResolve) {
+      this.pendingInitRuns.delete(runId);
+      pendingResolve({
+        ok: false,
+        stdout: '',
+        stderr: 'Execution stopped by user.',
+        exitCode: 130,
+        duration: '0.0',
+        report: null,
+        cancelled: true,
+      });
+    }
+
+    const queuedIdx = this.queue.findIndex(
+      (item) => item.action === 'RUN' && item.payload.runId === runId
+    );
+    if (queuedIdx !== -1) {
+      const [removed] = this.queue.splice(queuedIdx, 1);
+      removed.resolve({
+        ok: false,
+        stdout: '',
+        stderr: 'Execution stopped by user.',
+        exitCode: 130,
+        duration: '0.0',
+        report: null,
+        cancelled: true,
+      });
+      return;
+    }
+
+    if (
+      this.activeItem &&
+      this.activeItem.action === 'RUN' &&
+      this.activeItem.payload.runId === runId
+    ) {
+      const stopped = this.activeItem;
+      this.activeItem = null;
+      this.isProcessing = false;
+
+      if (this.worker) {
+        this.worker.terminate();
+        this.worker = null;
+      }
+      this.isReady = false;
+      this.initPromise = null;
+      this.initError = null;
+      this.notifyStatus('Restarting PHP 8.5 engine...', 0);
+
+      stopped.resolve({
+        ok: false,
+        stdout: '',
+        stderr: 'Execution stopped by user (worker restarted).',
+        exitCode: 130,
+        duration: '0.0',
+        report: null,
+        cancelled: true,
+      });
+
+      this.init(this.baseUrl).catch(() => {});
+    }
+  }
+
   public async run(
     code: string,
     config: any = {},
     files?: Record<string, string>,
-    activeFile?: string
+    activeFile?: string,
+    onChunk?: (stream: 'stdout' | 'stderr', chunk: string) => void,
+    explicitRunId?: number
   ): Promise<RunResult> {
-    await this.init();
+    const runId = explicitRunId ?? ++this.runRevision;
+
+    if (!this.isReady) {
+      let initWaitResolved = false;
+      await new Promise<void>((resolveInit, rejectInit) => {
+        this.pendingInitRuns.set(runId, () => {
+          initWaitResolved = true;
+          resolveInit();
+        });
+        this.init(this.baseUrl)
+          .then(() => {
+            this.pendingInitRuns.delete(runId);
+            if (!initWaitResolved) resolveInit();
+          })
+          .catch((err) => {
+            this.pendingInitRuns.delete(runId);
+            if (!initWaitResolved) rejectInit(err);
+          });
+      });
+    }
+
+    if (this.cancelledRunIds.has(runId)) {
+      this.cancelledRunIds.delete(runId);
+      return {
+        ok: false,
+        stdout: '',
+        stderr: 'Execution stopped by user.',
+        exitCode: 130,
+        duration: '0.0',
+        report: null,
+        cancelled: true,
+      };
+    }
+
     const cleanConfig = JSON.parse(JSON.stringify(config || {}));
     const cleanFiles = files ? JSON.parse(JSON.stringify(files)) : undefined;
     return new Promise((resolve, reject) => {
       this.queue.push({
         action: 'RUN',
-        payload: { code, config: cleanConfig, files: cleanFiles, activeFile },
+        payload: { code, config: cleanConfig, files: cleanFiles, activeFile, runId },
         resolve,
         reject,
+        onChunk,
       });
       this.processNext();
     });

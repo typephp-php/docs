@@ -144,14 +144,34 @@
           &times;
         </button>
 
-        <!-- Quick Re-Run Button (Embedded Mode Only) -->
-        <button v-if="mode === 'embedded'" class="console-run-btn" :disabled="isRunning" title="Re-run code"
-          @click="$emit('run')">
-          <span v-if="isRunning" class="spinner-small"></span>
-          <svg v-else viewBox="0 0 24 24" width="10" height="10" fill="currentColor">
+        <!-- Quick Re-Run / Stop Button (Embedded Mode Only) -->
+        <button
+          v-if="mode === 'embedded' && isRunning"
+          type="button"
+          class="console-stop-btn"
+          title="Stop execution"
+          @click="$emit('stop')"
+        >
+          <span class="stop-icon-wrap" aria-hidden="true">
+            <svg class="console-spin" viewBox="0 0 24 24" width="11" height="11" fill="none">
+              <circle cx="12" cy="12" r="9.5" stroke="rgba(255, 255, 255, 0.35)" stroke-width="2.5" />
+              <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" />
+            </svg>
+            <span class="stop-square"></span>
+          </span>
+          <span>Stop</span>
+        </button>
+        <button
+          v-else-if="mode === 'embedded'"
+          type="button"
+          class="console-run-btn"
+          title="Re-run code"
+          @click="$emit('run')"
+        >
+          <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor">
             <path d="M8 5v14l11-7z" />
           </svg>
-          <span>{{ isRunning ? '...' : 'Run' }}</span>
+          <span>Run</span>
         </button>
 
         <!-- Collapse Toggle (Drawer only) -->
@@ -166,7 +186,7 @@
     </div>
 
     <!-- Body -->
-    <div v-show="mode === 'embedded' || !isCollapsed" class="drawer-body">
+    <div v-show="mode === 'embedded' || !isCollapsed" ref="drawerBodyRef" class="drawer-body">
       <!-- 1. Console Stream Tab View -->
       <div v-if="activeTab === 'console'" class="console-view"
         :class="{ 'is-executing': isRunning && (stdout || stderr) }">
@@ -310,7 +330,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, nextTick } from 'vue';
 import type { AuditReportDocument } from '../presets';
 
 const props = withDefaults(defineProps<{
@@ -342,6 +362,7 @@ const emit = defineEmits<{
   (e: 'update:reportViewMode', mode: 'cards' | 'json'): void;
   (e: 'close'): void;
   (e: 'run'): void;
+  (e: 'stop'): void;
 }>();
 
 const activeTab = ref<'console' | 'report'>('console');
@@ -356,6 +377,20 @@ const drawerWidth = ref<number>(
 );
 const copied = ref<boolean>(false);
 const copiedReportJson = ref<boolean>(false);
+const drawerBodyRef = ref<HTMLDivElement | null>(null);
+
+watch([() => props.stdout, () => props.stderr], () => {
+  if (!props.isRunning || activeTab.value !== 'console') return;
+  const el = drawerBodyRef.value;
+  if (!el) return;
+  const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  if (!isNearBottom) return;
+  nextTick(() => {
+    if (drawerBodyRef.value) {
+      drawerBodyRef.value.scrollTop = drawerBodyRef.value.scrollHeight;
+    }
+  });
+});
 
 const totalReportViolations = computed(() => {
   return props.report?.summary?.total_violations ?? 0;
@@ -1431,6 +1466,51 @@ defineExpose({
   cursor: not-allowed;
 }
 
+.console-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 4px;
+  border: none;
+  background: #dc2626;
+  color: #fff;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.console-stop-btn:hover {
+  background: #ef4444;
+}
+
+.console-stop-btn .stop-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.console-stop-btn .console-spin {
+  display: block;
+  animation: spin 0.8s linear infinite;
+}
+
+.console-stop-btn .stop-square {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: #ffffff;
+  pointer-events: none;
+}
+
 .spinner-small {
   width: 9px;
   height: 9px;
@@ -1468,8 +1548,7 @@ defineExpose({
 }
 
 .console-view.is-executing {
-  opacity: 0.6;
-  pointer-events: none;
+  opacity: 1;
 }
 
 .cold-start-tag {

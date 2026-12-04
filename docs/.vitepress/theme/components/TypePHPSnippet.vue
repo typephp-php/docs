@@ -66,9 +66,29 @@
             </svg>
           </button>
 
-          <button class="run-snippet-btn" :disabled="isRunning" @click="runSnippet">
-            <span v-if="isRunning" class="spinner"></span>
-            <svg v-else viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
+          <button
+            v-if="isRunning"
+            type="button"
+            class="stop-snippet-btn"
+            title="Stop execution"
+            @click="stopSnippet"
+          >
+            <span class="stop-icon-wrap" aria-hidden="true">
+              <svg class="snippet-spin" viewBox="0 0 24 24" width="12" height="12" fill="none">
+                <circle cx="12" cy="12" r="9.5" stroke="rgba(255, 255, 255, 0.35)" stroke-width="2.5" />
+                <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" />
+              </svg>
+              <span class="stop-square"></span>
+            </span>
+            <span class="run-text">Stop</span>
+          </button>
+          <button
+            v-else
+            type="button"
+            class="run-snippet-btn"
+            @click="runSnippet"
+          >
+            <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
               <path d="M8 5v14l11-7z" />
             </svg>
             <span class="run-text">Run</span>
@@ -156,7 +176,7 @@
     <PlaygroundOutput v-if="hasRun" mode="embedded" :stdout="stdout" :stderr="stderr" :exit-code="exitCode"
       :duration="duration" :status-message="statusMessage" :boot-progress="bootProgress" :is-running="isRunning" :report="report"
       :is-report-mode-active="localConfig.onViolation === 'report'" :report-view-mode="snippetReportViewMode"
-      @run="runSnippet" @clear="clearConsole" @clear-report="report = null"
+      @run="runSnippet" @stop="stopSnippet" @clear="clearConsole" @clear-report="report = null"
       @update:report-view-mode="snippetReportViewMode = $event" @close="hasRun = false" />
   </div>
 </template>
@@ -274,6 +294,7 @@ const diagnostics = ref<EditorDiagnostic[]>([]);
 const wasmSymbols = shallowRef<WasmProjectSymbols | null>(null);
 let lintTimer: ReturnType<typeof setTimeout> | null = null;
 let lintRevision = 0;
+let activeRunId = 0;
 let unsubscribeStatus: (() => void) | null = null;
 
 function scheduleLint(immediate = false) {
@@ -476,6 +497,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (lintTimer) clearTimeout(lintTimer);
+  if (activeRunId) {
+    getTypePHPEngine(site.value.base || '/').cancelRun(activeRunId);
+    activeRunId = 0;
+  }
   if (unsubscribeStatus) {
     unsubscribeStatus();
     unsubscribeStatus = null;
@@ -618,6 +643,17 @@ function openInPlayground() {
 
 let lastRunTimestamp = 0;
 
+function stopSnippet() {
+  if (!isRunning.value) return;
+  const runId = activeRunId;
+  activeRunId = 0;
+  lastRunTimestamp = 0;
+  isRunning.value = false;
+  if (runId) {
+    getTypePHPEngine(site.value.base || '/').cancelRun(runId);
+  }
+}
+
 async function runSnippet() {
   const now = performance.now();
   if (now - lastRunTimestamp < 250 || isRunning.value) return;
@@ -628,16 +664,40 @@ async function runSnippet() {
     : (editableCode.value || sourceCode.value || extractCode());
   if (!codeToRun && !isMultiFile.value) return;
 
+  const engine = getTypePHPEngine(site.value.base || '/');
+  const runId = engine.nextRunId();
+  activeRunId = runId;
+
+  stdout.value = '';
+  stderr.value = '';
+  exitCode.value = null;
+  duration.value = '';
+  report.value = null;
   isRunning.value = true;
   hasRun.value = true;
 
-  const engine = getTypePHPEngine(site.value.base || '/');
+  const onChunk = (stream: 'stdout' | 'stderr', chunk: string) => {
+    if (activeRunId !== runId) return;
+    if (stream === 'stdout') {
+      stdout.value += chunk;
+    } else {
+      stderr.value += chunk;
+    }
+  };
 
   try {
     const cleanConfig = JSON.parse(JSON.stringify(localConfig.value));
     const res: RunResult = isMultiFile.value
-      ? await engine.run(codeToRun, cleanConfig, editableFiles.value, activeFile.value)
-      : await engine.run(codeToRun, cleanConfig);
+      ? await engine.run(codeToRun, cleanConfig, editableFiles.value, activeFile.value, onChunk, runId)
+      : await engine.run(codeToRun, cleanConfig, undefined, undefined, onChunk, runId);
+
+    if (res.cancelled) {
+      stderr.value = (stderr.value ? stderr.value.trimEnd() + '\n\n' : '') + res.stderr;
+      exitCode.value = res.exitCode;
+      duration.value = res.duration;
+      report.value = null;
+      return;
+    }
 
     stdout.value = res.stdout;
     stderr.value = res.stderr;
@@ -649,6 +709,9 @@ async function runSnippet() {
     stderr.value = `Execution Error: ${err?.message || err}`;
     exitCode.value = 255;
   } finally {
+    if (activeRunId === runId) {
+      activeRunId = 0;
+    }
     isRunning.value = false;
   }
 }
@@ -950,6 +1013,52 @@ function copyCode() {
   cursor: not-allowed;
 }
 
+.stop-snippet-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  height: 24px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 4px;
+  border: none;
+  background: #dc2626;
+  color: #fff;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.stop-snippet-btn:hover {
+  background: #ef4444;
+}
+
+.stop-snippet-btn .stop-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.stop-snippet-btn .snippet-spin {
+  display: block;
+  animation: spin 0.8s linear infinite;
+}
+
+.stop-snippet-btn .stop-square {
+  position: absolute;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 1px;
+  background: #ffffff;
+  pointer-events: none;
+}
+
 .snippet-body {
   position: relative;
   background: var(--vp-code-block-bg, var(--vp-c-bg-soft));
@@ -1152,7 +1261,8 @@ function copyCode() {
     height: 11px !important;
   }
 
-  .run-snippet-btn {
+  .run-snippet-btn,
+  .stop-snippet-btn {
     height: 22px !important;
     padding: 0 7px !important;
     font-size: 10.5px !important;

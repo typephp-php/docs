@@ -217,6 +217,8 @@ let saveDraftTimer: ReturnType<typeof setTimeout> | null = null;
 let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null;
 let lintTimer: ReturnType<typeof setTimeout> | null = null;
 let lintRevision = 0;
+let runSequence = 0;
+let activeRunId = 0;
 let lastRunTimestamp = 0;
 
 const effectivePosition = computed<'bottom' | 'side'>(() => {
@@ -579,7 +581,19 @@ function spawnWorker(autoRunOnReady: boolean) {
           stderr.value = `Engine Initialization Error: ${data.error}`;
           break;
 
+        case 'RUN_STREAM_CHUNK':
+          if (data.runId === activeRunId && typeof data.chunk === 'string') {
+            if (data.stream === 'stdout') {
+              stdout.value += data.chunk;
+            } else if (data.stream === 'stderr') {
+              stderr.value += data.chunk;
+            }
+          }
+          break;
+
         case 'RUN_RESULT':
+          if (typeof data.runId === 'number' && data.runId !== activeRunId) break;
+          activeRunId = 0;
           isRunning.value = false;
           stdout.value = data.stdout;
           stderr.value = data.stderr;
@@ -632,15 +646,15 @@ function stopExecution() {
   }
 
   lastRunTimestamp = 0;
+  activeRunId = 0;
   isRunning.value = false;
   isReady.value = false;
   initError.value = false;
   workerProgress.value = 0;
   workerStatus.value = 'Restarting PHP 8.5 engine...';
 
-  stdout.value = '';
   report.value = null;
-  stderr.value = 'Execution stopped by user (worker restarted).';
+  stderr.value = (stderr.value ? stderr.value.trimEnd() + '\n\n' : '') + 'Execution stopped by user (worker restarted).';
   exitCode.value = 130;
 
   spawnWorker(false);
@@ -845,12 +859,19 @@ function runCode() {
   const activeWorker = worker;
   if (!activeWorker) return;
 
+  activeRunId = ++runSequence;
   isRunning.value = true;
+  stdout.value = '';
+  stderr.value = '';
+  exitCode.value = null;
+  duration.value = '';
+  report.value = null;
 
   outputDrawerRef.value?.expand();
 
   activeWorker.postMessage({
     action: 'RUN',
+    runId: activeRunId,
     code: files.value['index.php'] ?? '',
     files: JSON.parse(JSON.stringify(files.value)),
     activeFile: activeFile.value,

@@ -4,6 +4,52 @@ import { hashContent } from '../components/scripts/php-type-algebra';
 
 let php: PHP | null = null;
 let isReady = false;
+let activeRunStreamId = 0;
+let currentRunStreamId = 0;
+let pendingStdout = '';
+let pendingStderr = '';
+let streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let lastStreamFlushAt = 0;
+
+function resetStreamBuffers() {
+  if (streamFlushTimer) {
+    clearTimeout(streamFlushTimer);
+    streamFlushTimer = null;
+  }
+  pendingStdout = '';
+  pendingStderr = '';
+}
+
+function flushWorkerStream(runId: number) {
+  if (streamFlushTimer) {
+    clearTimeout(streamFlushTimer);
+    streamFlushTimer = null;
+  }
+  if (runId === 0 || runId !== activeRunStreamId) {
+    pendingStdout = '';
+    pendingStderr = '';
+    return;
+  }
+  if (pendingStdout) {
+    self.postMessage({
+      type: 'RUN_STREAM_CHUNK',
+      runId,
+      stream: 'stdout',
+      chunk: sanitizeOutput(pendingStdout),
+    });
+    pendingStdout = '';
+  }
+  if (pendingStderr) {
+    self.postMessage({
+      type: 'RUN_STREAM_CHUNK',
+      runId,
+      stream: 'stderr',
+      chunk: sanitizeOutput(pendingStderr),
+    });
+    pendingStderr = '';
+  }
+  lastStreamFlushAt = performance.now();
+}
 
 const RUNNER_PHP = `<?php
 declare(strict_types=1);
@@ -61,7 +107,14 @@ function sanitizeText(string $text): string {
 set_error_handler(function (int $errno, string $errstr) {
     if (str_contains($errstr, '[TypePHP Violation]')) {
         $cleanStr = sanitizeText($errstr);
-        file_put_contents('php://stderr', "PHP Warning:  {$cleanStr}\\n");
+        $warnLine = "PHP Warning:  {$cleanStr}\\n";
+        file_put_contents('php://stderr', $warnLine);
+        if (function_exists('post_message_to_js')) {
+            $json = json_encode(['type' => 'stderr', 'data' => $warnLine], JSON_INVALID_UTF8_SUBSTITUTE);
+            if ($json !== false) {
+                @post_message_to_js($json);
+            }
+        }
         return true;
     }
     return false;
@@ -387,7 +440,20 @@ if (is_dir('/workspace/transformed')) {
 }
 
 try {
-    ob_start('sanitizeText');
+    ob_implicit_flush(true);
+    ob_start(static function (string $chunk): string {
+        if ($chunk === '') {
+            return '';
+        }
+        $clean = sanitizeText($chunk);
+        if (function_exists('post_message_to_js')) {
+            $json = json_encode(['type' => 'stdout', 'data' => $clean], JSON_INVALID_UTF8_SUBSTITUTE);
+            if ($json !== false) {
+                @post_message_to_js($json);
+            }
+        }
+        return $clean;
+    }, 1);
     foreach ($functionHelperFiles as $helperFile) {
         require_once $helperFile;
     }
@@ -4907,6 +4973,29 @@ async function initRuntime(baseUrl: string) {
     emitProgress('Compiling WebAssembly & preparing TypePHP...', true);
 
     php = new PHP(runtimeId);
+    php.onMessage((raw: string) => {
+      if (activeRunStreamId === 0) return;
+      try {
+        const msg = JSON.parse(raw);
+        if (!msg || typeof msg !== 'object' || typeof msg.data !== 'string' || !msg.data) {
+          return;
+        }
+        if (msg.type === 'stdout') {
+          pendingStdout += msg.data;
+        } else if (msg.type === 'stderr') {
+          pendingStderr += msg.data;
+        } else {
+          return;
+        }
+
+        const runId = activeRunStreamId;
+        if (performance.now() - lastStreamFlushAt >= 25) {
+          flushWorkerStream(runId);
+        } else if (!streamFlushTimer) {
+          streamFlushTimer = setTimeout(() => flushWorkerStream(runId), 25);
+        }
+      } catch {}
+    });
     const bundle = await bundlePromise;
     bundleRatio = 1;
 
@@ -4952,9 +5041,15 @@ async function runCode(
   code: string,
   config?: any,
   files?: Record<string, string>,
-  activeFile?: string
+  activeFile?: string,
+  runId?: number
 ) {
   if (!php || !isReady) return;
+
+  const resolvedRunId = typeof runId === 'number' && runId > 0 ? runId : ++currentRunStreamId;
+  resetStreamBuffers();
+  lastStreamFlushAt = 0;
+  activeRunStreamId = resolvedRunId;
 
   try {
     try {
@@ -4980,6 +5075,8 @@ async function runCode(
     ]);
 
     const duration = (performance.now() - startTime).toFixed(1);
+    resetStreamBuffers();
+    activeRunStreamId = 0;
 
     let parsedReport = null;
     try {
@@ -4993,6 +5090,7 @@ async function runCode(
 
     self.postMessage({
       type: 'RUN_RESULT',
+      runId: resolvedRunId,
       stdout: sanitizeOutput(stdout),
       stderr: sanitizeOutput(stderr),
       exitCode,
@@ -5000,8 +5098,11 @@ async function runCode(
       report: parsedReport,
     });
   } catch (error: any) {
+    resetStreamBuffers();
+    activeRunStreamId = 0;
     self.postMessage({
       type: 'RUN_RESULT',
+      runId: resolvedRunId,
       stdout: '',
       stderr: `Worker Execution Error: ${error?.message || String(error)}`,
       exitCode: 255,
@@ -5123,14 +5224,14 @@ async function lintCode(
 }
 
 self.onmessage = async (event: MessageEvent) => {
-  const { action, code, files, activeFile, revision, baseUrl, config } = event.data;
+  const { action, code, files, activeFile, revision, runId, baseUrl, config } = event.data;
 
   switch (action) {
     case 'INIT':
       await initRuntime(baseUrl || '/docs/');
       break;
     case 'RUN':
-      await runCode(code || '', config, files, activeFile);
+      await runCode(code || '', config, files, activeFile, runId);
       break;
     case 'TRANSFORM':
       await transformCode(code || '', config, files, activeFile);

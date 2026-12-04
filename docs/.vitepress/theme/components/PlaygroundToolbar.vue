@@ -51,9 +51,13 @@
         title="Stop execution and restart PHP 8.5 engine"
         @click="$emit('stop')"
       >
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
-          <rect x="6" y="6" width="12" height="12" rx="1.5" />
-        </svg>
+        <span class="stop-icon-wrap" aria-hidden="true">
+          <svg class="animate-spin" viewBox="0 0 24 24" width="14" height="14" fill="none">
+            <circle cx="12" cy="12" r="9.5" stroke="rgba(255, 255, 255, 0.35)" stroke-width="2.5" />
+            <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" />
+          </svg>
+          <span class="stop-square"></span>
+        </span>
         <span>Stop</span>
       </button>
       <button
@@ -485,6 +489,29 @@ function onPresetChange(e: Event) {
 
 .stop-btn:hover {
   background-color: #ef4444;
+}
+
+.stop-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.stop-icon-wrap svg {
+  display: block;
+}
+
+.stop-square {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background-color: #ffffff;
+  pointer-events: none;
 }
 
 .key-hint {
