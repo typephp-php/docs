@@ -90,7 +90,7 @@ try {
 While class inheritance hierarchies are strictly invariant by default (`Box<Dog>` is rejected where `Box<Animal>` is expected), TypePHP intentionally permits **one-way subset compatibility** into broader unions, intersections, and scalar upper bounds even on invariant containers:
 
 - **Union subsets:** `Box<Dog>` → `Box<Dog|Cat>`, and `Box<Dog|Cat>` → `Box<Dog|Cat|Bird>`
-- **Intersection narrowing:** `Box<Countable&ArrayAccess&Iterator>` → `Box<Countable&ArrayAccess>`
+- **Intersection widening:** `Box<Countable&ArrayAccess&Iterator>` → `Box<Countable&ArrayAccess>`
 - **Scalar & upper-bound refinements:** `Map<string>` → `Map<array-key>`, `Box<positive-int>` → `Box<int>`
 - **Broader into narrower is always rejected:** `Box<Dog|Cat|Bird>` → `Box<Dog|Cat>` and `Box<Countable&ArrayAccess>` → `Box<Countable&ArrayAccess&Iterator>` immediately throw a `TypeError`.
 
