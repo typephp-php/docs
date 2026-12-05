@@ -85,24 +85,27 @@ try {
 
 </TypePHPSnippet>
 
-### Union Subsets, Intersections & Upper Bounds Under Invariance
+### Union Subsets & Upper Bounds Under Invariance
 
-While class inheritance hierarchies are strictly invariant by default (`Box<Dog>` is rejected where `Box<Animal>` is expected), TypePHP intentionally permits **one-way subset compatibility** into broader unions, intersections, and scalar upper bounds even on invariant containers:
+While class inheritance and intersection subtyping are strictly invariant by default (`Box<Dog>` → `Box<Animal>` / `Box<?Animal>` and `Box<Countable&ArrayAccess&Iterator>` → `Box<Countable&ArrayAccess>` are rejected), TypePHP intentionally permits **one-way subset compatibility** into broader unions and scalar/upper bounds even on invariant containers:
 
-- **Union subsets:** `Box<Dog>` → `Box<Dog|Cat>`, and `Box<Dog|Cat>` → `Box<Dog|Cat|Bird>`
-- **Intersection widening:** `Box<Countable&ArrayAccess&Iterator>` → `Box<Countable&ArrayAccess>`
-- **Scalar & upper-bound refinements:** `Map<string>` → `Map<array-key>`, `Box<positive-int>` → `Box<int>`
-- **Broader into narrower is always rejected:** `Box<Dog|Cat|Bird>` → `Box<Dog|Cat>` and `Box<Countable&ArrayAccess>` → `Box<Countable&ArrayAccess&Iterator>` immediately throw a `TypeError`.
+- **Union subsets:** `Box<Dog>` → `Box<?Dog>`, `Box<Dog>` → `Box<Dog|Cat>`, and `Box<Dog|Cat>` → `Box<Dog|Cat|Bird>`
+- **Scalar & upper-bound refinements:** `Map<string>` → `Map<array-key>`, `Box<positive-int>` → `Box<int>`, `Box<Dog>` → `Box<object>`
+- **Strict mismatches are always rejected:** `Box<Dog>` → `Box<?Animal>`, `Box<Dog|Cat|Bird>` → `Box<Dog|Cat>`, and `Box<Countable&ArrayAccess&Iterator>` → `Box<Countable&ArrayAccess>` immediately throw a `TypeError` (while reordered exact intersections like `Box<ArrayAccess&Countable>` ↔ `Box<Countable&ArrayAccess>` match).
 
 #### Why Runtime Reified Generics Work This Way
 
-Static analyzers operate under type erasure and must assume worst-case mutations up front. TypePHP inspects live objects in memory via `\WeakMap`, and three real-world PHP realities make subset widening essential at runtime:
+Static analyzers operate under type erasure and must assume worst-case mutations up front. TypePHP inspects live objects in memory via `\WeakMap`, and three real-world PHP realities make union and upper-bound subset compatibility essential at runtime:
 
 1. **PHPStan's `@template-covariant` parameter ban:** Even read-only collection interfaces (`Map<K, V>`, `Collection<E>`) expose lookup methods like `get(K $key)` or `contains(E $element)`. Static analyzers forbid `@template-covariant` when a template appears in any parameter, forcing real-world libraries to declare those templates invariant.
 2. **Concrete runtime values vs. union static types:** When iterating a `Map<string, int|null>` and yielding `new MapEntry($k, $v)`, PHP at runtime sees a concrete `10` (not static `int|null`), binding the entry to `MapEntry<string, int>`. Allowing `MapEntry<string, int>` into `MapEntry<string, int|null>` prevents false positives on valid PHPStan code.
 3. **Untyped closures falling back to upper bounds:** PHP Reflection cannot read return types from untyped closures like `fn ($x) => $x->key`. Unbound templates fall back to their upper bound (`array-key`, `string|int|bool|float|object`), while the returned container infers the concrete runtime type (`string` or `int`).
 
-Crucially, **runtime memory safety is never compromised**: passing `Box<Dog>` into a function expecting `Box<Dog|Cat>` does **not** widen the object's `\WeakMap` binding. If that function attempts to push a `Cat`, `\WeakMap` still sees `T = Dog` and halts the write immediately.
+Crucially, **runtime memory safety is never compromised**: passing `Box<Dog>` into a function expecting `Box<Dog|Cat>` does **not** widen the object's `\WeakMap` binding. In exchange for eliminating false positives on read-only paths and concrete runtime values, an incompatible write fails at the mutation site rather than up front at the call boundary—the moment code attempts to push a `Cat`, `\WeakMap` still sees `T = Dog` and halts the write immediately.
+
+::: tip Excluded Vendor Containers
+Write-site `\WeakMap` enforcement (such as `$box->add(...)`) runs inside the container's own instrumented methods. If your container class lives under `vendor/`, make sure its package is whitelisted in `typephp.php`'s `include` array (or loaded via an extension) if you want method-level mutation checks enforced on it.
+:::
 
 *(For more on the philosophy behind this tradeoff, see [When Static Analyzers Teach You the Wrong Way](/blog/when-static-analyzers-teach-the-wrong-way).)*
 
