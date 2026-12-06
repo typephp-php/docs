@@ -1,6 +1,6 @@
 ---
 title: "Function & Static Method Generics"
-description: "Call-site generic inference in PHP: single and multi-template functions, static<T> factories, class-string<T> DI containers, variadics, and bidirectional array_map."
+description: "Call-site generic inference in PHP: single and multi-template functions, static<T> factories, class-string<T> & new<T> DI containers, variadics, and bidirectional array_map."
 ---
 
 # Function & Static Method Generics
@@ -248,6 +248,99 @@ resolveRepository(UnrelatedService::class);
 ```
 
 </TypePHPSnippet>
+
+### `new<T>` Instantiation Types & Literal `class-string` Inference
+
+When a template parameter represents the **class-string itself** (`@template T of class-string<HandlerInterface>`) rather than the object type, use **`new<T>`** to resolve that class-string back into an instance of the target class.
+
+TypePHP's inference engine preserves the **exact literal class-string** (e.g. `'EmailHandler'`) whenever a template is bounded by `class-string` or `class-string<Bound>`, rather than widening it to plain `string`. That allows `new<T>` to resolve to the exact concrete class at runtime:
+
+| `new<...>` Form | Resolved Runtime Type |
+| :--- | :--- |
+| `new<T>` *(where `T of class-string<Foo>`)* | Exact class bound to `T` (e.g. `EmailHandler`) |
+| `new<User::class>` / `new<'App\\User'>` | `User` / `App\User` |
+| `new<self::DEFAULT_CLASS>` | Instance of the class stored in the constant |
+| `new<value-of<self::HANDLERS>>` | Union of instances for every class-string in the map |
+| `new<Foo::class\|Bar::class>` | `Foo\|Bar` |
+| `new<class-string<Animal>>` | `Animal` |
+| `new<class-string>` / `new<string>` | `object` |
+
+<TypePHPSnippet title="new<T> Factory & Literal class-string Inference" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+interface HandlerInterface
+{
+    public function name(): string;
+}
+
+class EmailHandler implements HandlerInterface
+{
+    public function name(): string { return 'email'; }
+}
+
+class WebhookHandler implements HandlerInterface
+{
+    public function name(): string { return 'webhook'; }
+}
+
+/**
+ * T is bounded by class-string<HandlerInterface>, so passing EmailHandler::class
+ * binds T to the literal class-string 'EmailHandler' and resolves new<T> to EmailHandler!
+ *
+ * @template T of class-string<HandlerInterface>
+ * @param T $handlerClass
+ * @return new<T>
+ */
+function buildHandler(string $handlerClass): HandlerInterface
+{
+    return new $handlerClass();
+}
+
+/**
+ * Buggy factory: ignores $handlerClass and always returns WebhookHandler!
+ *
+ * @template T of class-string<HandlerInterface>
+ * @param T $handlerClass
+ * @return new<T>
+ */
+function buggyBuildHandler(string $handlerClass): HandlerInterface
+{
+    return new WebhookHandler();
+}
+
+// 1. Valid: T = 'EmailHandler' -> new<T> resolves to EmailHandler
+$handler = buildHandler(EmailHandler::class);
+echo "✓ Built handler: " . get_class($handler) . " ({$handler->name()})\n\n";
+
+// 2. Invalid Return: T = 'EmailHandler' -> new<T> demands EmailHandler, not WebhookHandler!
+echo "Calling buggyBuildHandler(EmailHandler::class)...\n";
+buggyBuildHandler(EmailHandler::class);
+```
+
+</TypePHPSnippet>
+
+`new<...>` also works directly with class constant maps via `value-of<...>`:
+
+```php:line-numbers
+class HandlerRegistry
+{
+    public const HANDLERS = [
+        'email'   => EmailHandler::class,
+        'webhook' => WebhookHandler::class,
+    ];
+
+    /** @return new<value-of<self::HANDLERS>> */
+    public function make(string $key): object
+    {
+        $class = self::HANDLERS[$key];
+        return new $class();
+    }
+}
+```
 
 ---
 

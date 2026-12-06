@@ -33,8 +33,8 @@ $age = -10;
 
 TypePHP validates all supported type categories on inline variable assignments:
 * **Scalars:** `positive-int`, `non-empty-string`, `numeric-string`, `truthy`
-* **Arrays & Shapes:** `array{id: int, name: string}`, `list<positive-int>`, `int[]`
-* **Objects:** `/** @var \App\Models\User */`
+* **Arrays & Shapes:** `array{id: int, name: string}`, `list<positive-int>`, `int[]`, `class-string-map<T, T>`, `array<K of ..., V>`
+* **Objects:** `/** @var \App\Models\User */`, `/** @var new<User::class> */`
 * **Unions & Intersections:** `positive-int|non-empty-string`, `Countable&ArrayAccess`
 * **Generics:** `/** @var Collection<User> */`
 * **Callables:** `/** @var callable(positive-int): non-empty-string */`
@@ -154,6 +154,44 @@ If you are destructuring an untyped array and want to explicitly annotate the re
 [$id, $username] = [-5, 'Alice'];
 // Throws: TypeError: Variable $id must be of type positive-int
 ```
+
+---
+
+## Pre-Validation on `unset()` Mutations
+
+Removing an array key or shape field with `unset()` can silently violate contracts such as required array shape keys, `non-empty-array`, or sequential `list<T>` indices. TypePHP evaluates prospective `unset()` mutations on typed variables and class properties before executing the removal:
+
+* **Required Shape Keys & Lists:** Attempting to `unset()` a required shape key or break a sequential `list<T>` throws a `TypeError` before the array is mutated.
+* **Compile-Time Elimination:** When `unset()` is provably safe (for example, `unset($map[$k])` on `array<string, int>`, `int[]`, or `class-string-map<T, T>`), TypePHP omits the runtime check completely.
+
+<TypePHPSnippet title="Pre-Validation on unset() Mutations" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+/** @var array{id: positive-int, name: non-empty-string, note?: string} */
+$user = [
+    'id'   => 1,
+    'name' => 'Alice',
+    'note' => 'vip',
+];
+
+// 1. Valid: 'note' is optional in the array shape
+unset($user['note']);
+echo "✓ Removed optional key 'note'\n\n";
+
+// 2. Invalid: Removing required key 'id' violates the shape contract!
+echo "Attempting to unset required key 'id'...\n";
+try {
+    unset($user['id']);
+} catch (\TypeError $e) {
+    echo "✗ Blocked invalid unset():\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
 
 ---
 

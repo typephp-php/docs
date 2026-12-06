@@ -1,11 +1,11 @@
 ---
 title: "Arrays, Lists & Shape Composition"
-description: "Validate list<T>, array<K, V>, sealed and unsealed array shapes, ShapeA & ShapeB composition, tuples, key-of/value-of, offset access, and object shapes in PHP."
+description: "Validate list<T>, array<K, V>, class-string-map, key-dependent arrays and unsealed shapes, ShapeA & ShapeB composition, tuples, key-of/value-of, offset access, and object shapes in PHP."
 ---
 
 # Arrays & Shapes
 
-TypePHP provides runtime enforcement for sequential lists, key-value generic maps, typed arrays, positional tuples, sealed and unsealed array shapes, schema composition, homogeneous/heterogeneous unions, variadic array wrapping, key/value extractions, offset access, and object shapes.
+TypePHP provides runtime enforcement for sequential lists, key-value generic maps, `class-string-map` registries, key-dependent arrays and unsealed shapes, typed arrays, positional tuples, sealed and unsealed array shapes, schema composition, homogeneous/heterogeneous unions, variadic array wrapping, key/value extractions, offset access, and object shapes.
 
 ::: tip Interactive Learning in Every Snippet:
 Every code snippet on this page runs real **PHP 8.5 WebAssembly** in your browser.
@@ -457,7 +457,7 @@ Array shapes define exact key-value contracts for associative arrays:
 ::: tip Try the In-Place Challenge:
 1. Click **Edit** below.
 2. In `processSealed([...])` on line 23, remove `'draft' => true` to watch it pass.
-3. Next, add a new field `'role' => 999` to `processUnsealed([...])` and click **Run** — watch TypePHP catch the integer because unsealed values must be strings (`...<string, string>`)!
+3. Next, add a new field `'role' => 999` to `processUnsealed([...])` and click **Run** to watch TypePHP catch the integer because unsealed values must be strings (`...<string, string>`)!
 :::
 
 <TypePHPSnippet title="Sealed vs. Unsealed Shapes" default-view="source">
@@ -496,6 +496,62 @@ processSealed([
     'username' => 'Alice',
     'draft' => true,
 ]);
+```
+
+</TypePHPSnippet>
+
+### Key-Dependent Unsealed Shapes (`array{..., ...<K of Bound, V>}`)
+
+Unsealed array shapes can declare a local key template (`K of Bound`) in the rest spread so that every additional dynamic key selects its own value type via conditional types or offset lookups:
+
+<TypePHPSnippet title="Key-Dependent Unsealed Shapes" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Fixed required key 'id', plus extra keys whose value types depend on K!
+ *
+ * @param array{
+ *     id: positive-int,
+ *     ...<K of 'flag'|'retries', (K is 'flag' ? bool : positive-int)>
+ * } $record
+ */
+function saveRecord(array $record): void
+{
+    echo "✓ Saved record #{$record['id']} with " . (count($record) - 1) . " extra field(s)\n";
+}
+
+// 1. Valid: Fixed 'id' plus valid dependent extra fields
+saveRecord([
+    'id'      => 1,
+    'flag'    => true,
+    'retries' => 3,
+]);
+
+echo "\n";
+
+// 2. Invalid Extra Value: 'retries' requires positive-int, not bool!
+try {
+    saveRecord([
+        'id'      => 1,
+        'retries' => true,
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Dependent unsealed value failure:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 3. Invalid Extra Key: 'other' violates K of 'flag'|'retries'!
+try {
+    saveRecord([
+        'id'    => 1,
+        'other' => 10,
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Dependent unsealed key failure:\n   " . $e->getMessage() . "\n";
+}
 ```
 
 </TypePHPSnippet>
@@ -555,7 +611,7 @@ $service->publish([
 </TypePHPSnippet>
 
 ::: tip Composing Schemas with Type Aliases
-Notice how `@phpstan-type` enables defining modular, reusable shape contracts that compose cleanly via intersections (`Identifiable & Taggable`). 
+Notice how `@phpstan-type` enables defining modular, reusable shape contracts, including parameterized shape factories like `@phpstan-type ApiResult<T> array{ok: true, data: T}`, which compose cleanly via intersections (`Identifiable & Taggable`).
 
 To learn how to define, export, and import modular schemas across different classes, check out the [Type Aliases (`@phpstan-type`) Guide](/docs/supported-types/type-aliases).
 :::
@@ -796,6 +852,134 @@ $service->configure(3306, 'PDO\\MySQL\\Driver');
 // 2. Invalid port: 70000 exceeds int<1, 65535> extracted from offset!
 echo "\nPassing port 70000 exceeding int<1, 65535>...\n";
 $service->configure(70000, 'PDO\\MySQL\\Driver');
+```
+
+</TypePHPSnippet>
+
+---
+
+## Class-String Maps (`class-string-map<T of Bound, V>`)
+
+A **`class-string-map`** maps class-string keys to values whose type depends directly on each key's class `T`. This is ideal for dependency injection containers, service registries, handler maps, and repository lookups:
+
+* **Identity Service Maps (`class-string-map<T of ServiceInterface, T>`):** Every key `SomeService::class` must map to an instance of `SomeService` itself (unbounded `class-string-map<T, T>` defaults to `T of object`).
+* **Parameterized Value Maps (`class-string-map<T of Entity, Repository<T>>` / `class-string-map<T, callable(T): void>`):** Substitutes each key class `T` into generic containers, callables, or conditional expressions before validating the entry value.
+* **Single-Entry Mutation & Utility Support:** Enforced on whole arrays, inline `$map[$class] = $val` mutations, class property writes, `key-of<...>`, `value-of<...>`, `foreach` type propagation, and hybrid $O(1)$ sampling.
+
+<TypePHPSnippet title="Class-String Maps (class-string-map<T of Bound, T>)" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\ServiceMap;
+
+interface ServiceInterface {}
+class MailerService implements ServiceInterface {}
+class CacheService implements ServiceInterface {}
+class UnrelatedObject {}
+
+/**
+ * Each key class T of ServiceInterface must map to an instance of that exact class T!
+ *
+ * @param class-string-map<T of ServiceInterface, T> $services
+ */
+function bootServices(array $services): void
+{
+    echo "✓ Verified service map with " . count($services) . " service(s)\n";
+}
+
+// 1. Valid: Every class-string key maps to an instance of itself
+bootServices([
+    MailerService::class => new MailerService(),
+    CacheService::class  => new CacheService(),
+]);
+
+echo "\n";
+
+// 2. Value Mismatch: MailerService::class mapped to CacheService!
+try {
+    bootServices([
+        MailerService::class => new CacheService(),
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Value mismatch:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 3. Key Bound Violation: UnrelatedObject does not implement ServiceInterface!
+try {
+    bootServices([
+        UnrelatedObject::class => new UnrelatedObject(),
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Key bound violation:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 4. Inline @var single-entry mutation check:
+/** @var class-string-map<T of ServiceInterface, T> $registry */
+$registry = [MailerService::class => new MailerService()];
+
+echo "Attempting to overwrite MailerService::class slot with CacheService...\n";
+$registry[MailerService::class] = new CacheService();
+```
+
+</TypePHPSnippet>
+
+---
+
+## Key-Dependent Generic Arrays (`array<K of Bound, V>`)
+
+Beyond `class-string-map`, TypePHP supports declaring a local key template (`K of Bound`) directly inside **`array<K of Bound, V>`** and **`non-empty-array<K of Bound, V>`**. For every entry `$k => $v`:
+1. TypePHP validates `$k` against `Bound`.
+2. Binds `K` to the entry's literal key type (`'port'`, `'host'`, `0`, etc.).
+3. Substitutes `K` into `V` (evaluating conditional types or offset access like `Schema[K]`) and validates `$v`.
+
+*(Local key templates safely shadow any outer class or method `@template K` and work seamlessly on inline single-element assignments `$arr[$k] = $v` as well.)*
+
+<TypePHPSnippet title="Key-Dependent Generic Arrays (array<K of ..., V>)" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+/**
+ * @param array<K of 'port'|'host'|'debug', (
+ *     K is 'port' ? int<1, 65535> : (K is 'debug' ? bool : non-empty-string)
+ * )> $options
+ */
+function applyOptions(array $options): void
+{
+    echo "✓ Applied " . count($options) . " validated option(s)\n";
+}
+
+// 1. Valid: Every key selects its own dependent value type!
+applyOptions([
+    'host'  => '127.0.0.1',
+    'port'  => 5432,
+    'debug' => true,
+]);
+
+echo "\n";
+
+// 2. Invalid Value for Key 'port': 99999 exceeds int<1, 65535>!
+try {
+    applyOptions([
+        'port' => 99999,
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Dependent value violation:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 3. Invalid Key: 'unknown' violates K of 'port'|'host'|'debug'!
+try {
+    applyOptions([
+        'unknown' => 'value',
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Dependent key violation:\n   " . $e->getMessage() . "\n";
+}
 ```
 
 </TypePHPSnippet>

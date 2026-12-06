@@ -1,6 +1,6 @@
 ---
 title: "Configuration Reference (typephp.php)"
-description: "Complete typephp.php and composer.json configuration reference: violation modes (throw, warn, report), compile-time elimination, caching, stubs, and path globs."
+description: "Complete typephp.php, composer.json, and environment variable reference: violation modes (throw, warn, report), TYPEPHP_DEBUG logging, compile-time elimination, caching, stubs, and path globs."
 ---
 
 # Configuration
@@ -423,7 +423,7 @@ flowchart LR
     style D fill:#64748b,color:#fff,stroke-width:0px
 ```
 
-1. **Environment Variables (Highest Priority):** `TYPEPHP_AUTO_BOOT`, `TYPEPHP_ELIMINATE_STATICALLY_PROVEN_CHECKS`, `TYPEPHP_ON_VIOLATION`, `TYPEPHP_REPORT_FILE`, `TYPEPHP_FAIL_ON_REPORT`, `TYPEPHP_FAIL_ON_ZERO_FILES`, `TYPEPHP_REDACT_VALUES`.
+1. **Environment Variables (Highest Priority):** `TYPEPHP_AUTO_BOOT`, `TYPEPHP_ELIMINATE_STATICALLY_PROVEN_CHECKS`, `TYPEPHP_ON_VIOLATION`, `TYPEPHP_REPORT_FILE`, `TYPEPHP_FAIL_ON_REPORT`, `TYPEPHP_FAIL_ON_ZERO_FILES`, `TYPEPHP_REDACT_VALUES`, plus the environment-only `TYPEPHP_DEBUG` diagnostic toggle.
 2. **`typephp.php` Config File:** Overrides `composer.json` settings if explicitly defined in `typephp.php`.
 3. **`composer.json` (`extra.typephp`):** Used when `typephp.php` does not explicitly set the option.
 4. **Base Defaults:** `eliminate_statically_proven_checks: true`, `auto_boot: true`, `on_violation: 'throw'`, `report_file: null`, `fail_on_report: false`, `fail_on_zero_files: false`, `redact_values: false`.
@@ -462,3 +462,38 @@ flowchart LR
 | **`'inline_vars'`** | `[...]` | Fine-grained configuration for local `@var` variable validations. |
 | **`'include'`** | `[...]` | Path globs to intercept and type-check. |
 | **`'exclude'`** | `[...]` | Path globs to ignore and leave untouched. |
+
+---
+
+## Debug Mode (`TYPEPHP_DEBUG`)
+
+To remain fail-open and never crash your application due to malformed PHPDoc comments, broken stub files, or unreflectable dynamic symbols, TypePHP catches and swallows internal exceptions by default.
+
+When you need visibility into those swallowed internal errors (for example, to investigate why a specific DocBlock or stub file was silently skipped, or when preparing a bug report), enable debug logging via the **`TYPEPHP_DEBUG`** environment variable:
+
+```bash
+# Enable debug logging for a test run or script execution
+TYPEPHP_DEBUG=true ./vendor/bin/pest
+
+# Works with any truthy boolean value (1, true, on, yes)
+TYPEPHP_DEBUG=1 vendor/bin/typephp index.php
+```
+
+### Log Output Format
+
+When enabled, `DebugLog::swallowed()` writes each caught internal exception to PHP's configured `error_log` with both its original throw location and the internal catch site:
+
+```text
+[TypePHP Debug] Swallowed PHPStan\PhpDocParser\Parser\ParserException: Unexpected token ... (thrown at .../TypeParser.php:123, swallowed at .../DocblockExtractor.php:176)
+```
+
+### Key Details
+
+* **Environment-Variable Only:** `TYPEPHP_DEBUG` is intentionally read only from the environment (`$_ENV`, `$_SERVER`, or `getenv()`) rather than `typephp.php` or `composer.json`, keeping project config files clean and avoiding AST cache invalidation.
+* **Still Fail-Open:** Enabling `TYPEPHP_DEBUG` only logs swallowed exceptions; it does not turn internal parser or reflection errors into fatal exceptions.
+* **Zero Overhead When Disabled:** When unset or falsy, debug logging returns immediately with no backtrace capture or I/O.
+
+```bash
+# Combine with Audit Mode to diagnose both contract violations and skipped DocBlocks in one pass
+TYPEPHP_DEBUG=true TYPEPHP_ON_VIOLATION=report TYPEPHP_REPORT_FILE=var/typephp-report.json ./vendor/bin/pest
+```

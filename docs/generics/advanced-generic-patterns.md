@@ -123,7 +123,7 @@ function inspectCollection(Collection $collection): int
 
 ### Breaking Circular & Self-Referential Dependencies
 
-Enterprise architectures often define circular generic contracts—for example, an `Entity` that knows its `EntityId`, while the `EntityId` knows its `Entity`. In standard invariant systems, this causes recursive deadlocks. 
+Enterprise architectures often define circular generic contracts, for example, an `Entity` that knows its `EntityId`, while the `EntityId` knows its `Entity`. In standard invariant systems, this causes recursive deadlocks. 
 
 Wildcards (`<*>`) act as an **existential boundary** that breaks circular recursion cleanly:
 
@@ -474,6 +474,13 @@ function evaluateAnimalResult(mixed $input, mixed $output): mixed
 evaluateAnimalResult(new Dog(), 42);           // Return must be positive-int
 evaluateAnimalResult(new Cat(), 'valid_text'); // Return must be non-empty-string
 ```
+
+::: tip Related Generic & Dependent Patterns
+TypePHP combines conditional types and template substitution with several specialized generic constructs:
+* **Key-Dependent Maps & Shapes:** Map class-string keys to matching instances with `class-string-map<T of Bound, V>`, or bind per-entry key templates with `array<K of Bound, V>` and unsealed shapes `array{..., ...<K of Bound, V>}`. See [Arrays & Shapes](/docs/supported-types/arrays-and-shapes).
+* **Parameterized & Recursive Type Aliases:** Declare reusable generic aliases like `@phpstan-type Pair<TFirst, TSecond = TFirst>` and recursive tree aliases. See [Type Aliases](/docs/supported-types/type-aliases).
+* **`new<T>` Instantiation Types:** Convert `class-string` templates and constant maps directly into object instance contracts. See [Function & Static Method Generics](/docs/generics/function-and-static-method-generics).
+:::
 
 ---
 

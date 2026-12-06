@@ -470,6 +470,48 @@ class CalculationContext
 
 ---
 
+## Directly Annotated Closures & Arrow Functions
+
+In addition to validating callables passed into functions, TypePHP enforces PHPDoc contracts (`@param`, `@return`, `@param-out`, and `@template`) placed directly on closures (`function (...) { ... }`) and short arrow functions (`fn (...) => ...`), including docblocks attached to their enclosing assignment, `return`, argument, or array item:
+
+<TypePHPSnippet title="Directly Annotated Arrow Functions & Closures" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+/**
+ * @param positive-int $price
+ * @param int<1, 99> $discountPercent
+ * @return positive-int
+ */
+$applyDiscount = static fn (int $price, int $discountPercent): int => (int) round(
+    $price * (100 - $discountPercent) / 100
+);
+
+// 1. Valid call
+echo "✓ Discounted price: " . $applyDiscount(200, 25) . "\n\n";
+
+// 2. Invalid parameter: discount 150 exceeds int<1, 99>!
+try {
+    $applyDiscount(200, 150);
+} catch (\TypeError $e) {
+    echo "✗ Arrow function parameter failure:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 3. Invalid return: 1 * 1 / 100 rounds to 0, violating positive-int!
+try {
+    $applyDiscount(1, 99);
+} catch (\TypeError $e) {
+    echo "✗ Arrow function return failure:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+---
+
 ## Inline `@var` Callable Contracts
 
 Enforce argument and return contracts on local variables assigned with inline `@var` callable docblocks:

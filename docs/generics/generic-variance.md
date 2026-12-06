@@ -101,7 +101,7 @@ Static analyzers operate under type erasure and must assume worst-case mutations
 2. **Concrete runtime values vs. union static types:** When iterating a `Map<string, int|null>` and yielding `new MapEntry($k, $v)`, PHP at runtime sees a concrete `10` (not static `int|null`), binding the entry to `MapEntry<string, int>`. Allowing `MapEntry<string, int>` into `MapEntry<string, int|null>` prevents false positives on valid PHPStan code.
 3. **Untyped closures falling back to upper bounds:** PHP Reflection cannot read return types from untyped closures like `fn ($x) => $x->key`. Unbound templates fall back to their upper bound (`array-key`, `string|int|bool|float|object`), while the returned container infers the concrete runtime type (`string` or `int`).
 
-Crucially, **runtime memory safety is never compromised**: passing `Box<Dog>` into a function expecting `Box<Dog|Cat>` does **not** widen the object's `\WeakMap` binding. In exchange for eliminating false positives on read-only paths and concrete runtime values, an incompatible write fails at the mutation site rather than up front at the call boundary—the moment code attempts to push a `Cat`, `\WeakMap` still sees `T = Dog` and halts the write immediately.
+Crucially, **runtime memory safety is never compromised**: passing `Box<Dog>` into a function expecting `Box<Dog|Cat>` does **not** widen the object's `\WeakMap` binding. In exchange for eliminating false positives on read-only paths and concrete runtime values, an incompatible write fails at the mutation site rather than up front at the call boundary. The moment code attempts to push a `Cat`, `\WeakMap` still sees `T = Dog` and halts the write immediately.
 
 ::: tip Excluded Vendor Containers
 Write-site `\WeakMap` enforcement (such as `$box->add(...)`) runs inside the container's own instrumented methods. If your container class lives under `vendor/`, make sure its package is whitelisted in `typephp.php`'s `include` array (or loaded via an extension) if you want method-level mutation checks enforced on it.
@@ -284,7 +284,7 @@ try {
 </TypePHPSnippet>
 
 ::: info Contravariance Across All Type Categories
-TypePHP enforces contravariant supertype direction uniformly—not only for class hierarchies (`Consumer<Animal>` → `Consumer<Dog>`), but also for scalar refinements (`Consumer<int>` → `Consumer<positive-int>`), integer ranges (`Consumer<int>` → `Consumer<int<1, 10>>`), string literals (`Consumer<string>` → `Consumer<'foo'>`), `class-string<T>`, `object` (`Consumer<object>` → `Consumer<Dog>`), collections (`Consumer<array>` → `Consumer<list>`), unions (`Consumer<int|string>` → `Consumer<int>`), intersections (`Consumer<A>` → `Consumer<A&B>`), and `mixed`.
+TypePHP enforces contravariant supertype direction uniformly, not only for class hierarchies (`Consumer<Animal>` → `Consumer<Dog>`), but also for scalar refinements (`Consumer<int>` → `Consumer<positive-int>`), integer ranges (`Consumer<int>` → `Consumer<int<1, 10>>`), string literals (`Consumer<string>` → `Consumer<'foo'>`), `class-string<T>`, `object` (`Consumer<object>` → `Consumer<Dog>`), collections (`Consumer<array>` → `Consumer<list>`), unions (`Consumer<int|string>` → `Consumer<int>`), intersections (`Consumer<A>` → `Consumer<A&B>`), and `mixed`.
 :::
 
 ---

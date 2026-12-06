@@ -1,11 +1,11 @@
 ---
 title: "Type Aliases (@phpstan-type & @psalm-type)"
-description: "Define local @phpstan-type and @psalm-type aliases, share schemas across classes with @phpstan-import-type and 'as' renaming, and compose aliases at runtime."
+description: "Define local, generic (@phpstan-type Pair<T, U = T>), and recursive type aliases, share them with @phpstan-import-type and 'as' renaming, and compose schemas at runtime."
 ---
 
 # Type Aliases
 
-TypePHP supports declaring local type aliases (`@phpstan-type` / `@psalm-type`) and importing type aliases from other classes (`@phpstan-import-type` / `@psalm-import-type`). This allows you to centralize and reuse complex array shapes, unions, and generic structures across your application.
+TypePHP supports declaring local, parameterized (generic), and recursive type aliases (`@phpstan-type` / `@psalm-type`) and importing them from other classes (`@phpstan-import-type` / `@psalm-import-type`). This allows you to centralize and reuse complex array shapes, unions, and generic structures across your application.
 
 > **Tooling Compatibility:** Both PHPStan syntax (`@phpstan-type`, `@phpstan-import-type`) and Psalm syntax (`@psalm-type`, `@psalm-import-type`) are parsed identically and enforced at runtime.
 
@@ -14,7 +14,7 @@ TypePHP supports declaring local type aliases (`@phpstan-type` / `@psalm-type`) 
 ## How Type Aliases Work
 
 When you declare or import a type alias:
-1. **AST Pre-Substitution:** During reflection and file analysis, `DocblockExtractor` and `DocblockParser` resolve the alias into its underlying concrete TypeNode.
+1. **AST Pre-Substitution:** During reflection and file analysis, `DocblockExtractor` and `DocblockParser` expand plain, generic (`Alias<T>`), and recursive aliases into their underlying concrete TypeNodes.
 2. **$O(1)$ Static Caching:** The resolved contract is memoized in static memory. Subsequent function calls execute at native speed with zero alias re-parsing overhead.
 3. **Recursive Resolution:** Type aliases can reference other aliases, compose shapes, and form multi-class import chains.
 
@@ -481,6 +481,233 @@ try {
     ]);
 } catch (\TypeError $e) {
     echo "✗ Missing key from composed alias:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+---
+
+## Generic (Parameterized) Type Aliases (`@phpstan-type Name<T>`)
+
+Type aliases can declare their own template parameters, turning reusable shapes and unions into parameterized type factories:
+
+```php:line-numbers
+/**
+ * @phpstan-type ApiResult<T> array{ok: true, data: T}|array{ok: false, error: non-empty-string}
+ * @phpstan-type Pair<TFirst, TSecond = TFirst> array{0: TFirst, 1: TSecond}
+ * @psalm-type AnimalSlot<T of Animal> array{resident: T}
+ * @phpstan-type IntPair Pair<positive-int>
+ */
+```
+
+### Supported Generic Alias Capabilities
+
+* **Multiple Template Parameters:** Parameterize an alias with any number of placeholders (`@phpstan-type Entry<K, V> array{key: K, value: V}`).
+* **Default & Dependent Defaults (`= Default`):** Trailing parameters can omit arguments and fall back to defaults, including defaults referencing earlier alias parameters (e.g. `Pair<TFirst, TSecond = TFirst>` expands `Pair<positive-int>` to `array{0: positive-int, 1: positive-int}`).
+* **Upper Bounds (`of Bound`):** Concrete type arguments passed to a generic alias are checked against `of Bound` (e.g. `AnimalSlot<Car>` is rejected when `T of Animal`), while outer method/class `@template` parameters remain deferred for runtime inference.
+* **Composition with Plain Aliases:** Plain aliases can instantiate generic aliases directly (`@phpstan-type IntPair Pair<positive-int>`).
+
+<TypePHPSnippet title="Generic Type Aliases, Defaults & Upper Bounds" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\GenericAliases;
+
+abstract class Animal { public function __construct(public string $name) {} }
+class Dog extends Animal {}
+class Car {}
+
+/**
+ * @phpstan-type ApiResult<T> array{ok: true, data: T}|array{ok: false, error: non-empty-string}
+ * @phpstan-type Pair<TFirst, TSecond = TFirst> array{0: TFirst, 1: TSecond}
+ * @psalm-type AnimalSlot<T of Animal> array{resident: T}
+ * @phpstan-type IntPair Pair<positive-int>
+ */
+class RegistryService
+{
+    /**
+     * @param ApiResult<positive-int> $result
+     */
+    public function handleResult(array $result): void
+    {
+        echo $result['ok']
+            ? "✓ Result data: {$result['data']}\n"
+            : "✓ Error payload: {$result['error']}\n";
+    }
+
+    /**
+     * @param IntPair $pair
+     * @param Pair<non-empty-string, positive-int> $labeled
+     */
+    public function recordPairs(array $pair, array $labeled): void
+    {
+        echo "✓ Pairs recorded: [{$pair[0]}, {$pair[1]}] and [{$labeled[0]}, {$labeled[1]}]\n";
+    }
+
+    /**
+     * @param AnimalSlot<Dog> $slot
+     */
+    public function boardDog(array $slot): void
+    {
+        echo "✓ Boarded: {$slot['resident']->name}\n";
+    }
+
+    /**
+     * Invalid concrete type argument: Car violates `T of Animal`!
+     *
+     * @param AnimalSlot<Car> $slot
+     */
+    public function boardInvalid(array $slot): void {}
+}
+
+$service = new RegistryService();
+
+// 1. Happy paths
+$service->handleResult(['ok' => true, 'data' => 42]);
+$service->handleResult(['ok' => false, 'error' => 'Rate limited']);
+$service->recordPairs([10, 20], ['score', 99]);
+$service->boardDog(['resident' => new Dog('Buddy')]);
+
+echo "\n";
+
+// 2. Failure on parameterized ApiResult<positive-int>
+try {
+    $service->handleResult(['ok' => true, 'data' => -5]);
+} catch (\TypeError $e) {
+    echo "✗ ApiResult<positive-int> failure:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 3. Failure on generic alias upper bound (Car does not satisfy T of Animal)
+try {
+    $service->boardInvalid(['resident' => new Car()]);
+} catch (\TypeError $e) {
+    echo "✗ Generic alias bound violation:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+---
+
+## Importing & Renaming Generic Type Aliases
+
+Generic aliases can be imported across classes with `@phpstan-import-type` / `@psalm-import-type` and renamed with `as`. TypePHP preserves the declaring scope of imported generic aliases so nested references to sibling helper aliases continue expanding automatically, even when the importing class never imported those helper aliases directly:
+
+<TypePHPSnippet title="Importing & Renaming Generic Type Aliases" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\Shared;
+
+/**
+ * @phpstan-type Envelope<T> array{status: 'ok', payload: T}
+ * @phpstan-type TimedEnvelope<T> array{timestamp: positive-int, envelope: Envelope<T>}
+ */
+class ResponseTypes {}
+
+namespace App\Controllers;
+
+use App\Shared\ResponseTypes;
+
+/**
+ * Imports only TimedEnvelope as ApiEnvelope; sibling helper Envelope<T> resolves automatically!
+ *
+ * @phpstan-import-type TimedEnvelope from ResponseTypes as ApiEnvelope
+ */
+class MetricsController
+{
+    /**
+     * @param ApiEnvelope<list<positive-int>> $response
+     */
+    public function emit(array $response): void
+    {
+        echo "✓ Emitted " . count($response['envelope']['payload']) . " metric(s) at {$response['timestamp']}\n";
+    }
+}
+
+$controller = new MetricsController();
+
+// 1. Valid nested generic alias payload
+$controller->emit([
+    'timestamp' => 1700000000,
+    'envelope' => ['status' => 'ok', 'payload' => [10, 20, 30]],
+]);
+
+echo "\n";
+
+// 2. Invalid nested item: -5 violates list<positive-int> inside imported Envelope<T>
+try {
+    $controller->emit([
+        'timestamp' => 1700000000,
+        'envelope' => ['status' => 'ok', 'payload' => [10, -5]],
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Imported generic alias violation:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+---
+
+## Recursive & Self-Referential Type Aliases
+
+Both plain and generic type aliases can reference themselves recursively (for example, JSON trees, AST nodes, or nested menus). TypePHP binds recursive placeholders safely during AST substitution and enforces a bounded runtime recursion guard so deeply nested or cyclic data never causes stack overflows:
+
+<TypePHPSnippet title="Recursive Generic Type Alias (TreeNode<T>)" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\Trees;
+
+/**
+ * @phpstan-type TreeNode<T> array{value: T, children: list<TreeNode<T>>}
+ */
+class TreeValidator
+{
+    /**
+     * @param TreeNode<positive-int> $root
+     */
+    public function inspect(array $root): void
+    {
+        echo "✓ Valid tree rooted at node #{$root['value']}\n";
+    }
+}
+
+$validator = new TreeValidator();
+
+// 1. Valid multi-level recursive tree
+$validator->inspect([
+    'value' => 1,
+    'children' => [
+        ['value' => 2, 'children' => [
+            ['value' => 3, 'children' => []],
+        ]],
+    ],
+]);
+
+echo "\n";
+
+// 2. Invalid deeply nested node: -99 violates positive-int at level 2
+try {
+    $validator->inspect([
+        'value' => 1,
+        'children' => [
+            ['value' => -99, 'children' => []],
+        ],
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Recursive tree violation:\n   " . $e->getMessage() . "\n";
 }
 ```
 
