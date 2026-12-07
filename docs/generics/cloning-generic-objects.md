@@ -183,7 +183,7 @@ TypePHP executes `clone` expressions via `RuntimeTypeChecker::executeClone()` us
 
 PHP 8.5 introduces functional object cloning via the `clone($object, [...])` syntax, allowing developers to clone an object and override specific properties in a single expression.
 
-TypePHP seamlessly intercepts this syntax—including named arguments (`object:`, `withProperties:`)—using `RuntimeTypeChecker::executeCloneWith()`. Both the target object and override array expressions are evaluated **once**, and TypePHP performs three operations atomically:
+TypePHP seamlessly intercepts this syntax, including named arguments (`object:`, `withProperties:`), using `RuntimeTypeChecker::executeCloneWith()`. Both the target object and override array expressions are evaluated **once**, and TypePHP performs three operations atomically:
 1. Copies the generic `\WeakMap` bindings from the original object to the new clone (using the exception-safe clone stack).
 2. Executes the native PHP 8.5 `clone($object, $properties)` inside the caller's lexical scope (preserving `private`/`protected` property visibility).
 3. **Validates every overridden property dynamically against its declared `@var` contract** using the newly copied generic context.

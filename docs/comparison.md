@@ -1,6 +1,6 @@
 ---
 title: "Comparison with Other PHP Type Tools"
-description: "Compare TypePHP (typephp/typephp) with PHPStan, Psalm, Phan, Mago, beberlei/assert, webmozart/assert, Valinor, and Swoole TypePHP."
+description: "Compare TypePHP (typephp/typephp) with PHPStan, Psalm, Phan, Mago, beberlei/assert, webmozart/assert, Valinor, Box Augmented Types, and Swoole TypePHP."
 ---
 
 # Comparison with Other Tools
@@ -39,6 +39,7 @@ flowchart LR
 | **Native `assert()`** | Language Construct | Runtime (dev only) | No (manual calls) | No | **Yes** (where written) | **Yes** |
 | **`cuyz/valinor`** | Object Mapper / Hydrator | Runtime (at `map()`) | **Yes** (DTO hydration) | No (validates on map) | **Yes** (at map boundary) | **Yes** |
 | **`azjezz/psl` (`Psl\Type`)** | Runtime Type Combinators | Runtime | No (explicit schemas) | No | **Yes** (where called) | **Yes** |
+| **Box Augmented Types (`box/augmented_types`)** | C++ Zend Extension (PHP 5) | Runtime (Zend Engine hooks) | **Yes** (`@param` / `@return`) | No | **Yes** (params & returns) | No (PHP 5 only, Unix C++ ext) |
 | **Swoole TypePHP (`swoole/typephp`)** | AOT PHP-to-C++ Compiler | Build-Time -> Native Binary | Subset / Typed PHP | C++ Containers | Compile-time subset | No (AOT subset) |
 
 ---
@@ -218,7 +219,38 @@ Framework validation libraries are built for **end-user input validation**, incl
 
 ---
 
-## 4. Same Name, Different Project: TypePHP vs. Swoole TypePHP
+## 4. Runtime PHPDoc Prior Art: Box Augmented Types (`box/augmented_types`)
+
+Long before PHP 7 introduced native scalar and return types, Box open-sourced **[`box/augmented_types`](https://github.com/box/augmented_types)** (2014) as a pioneering C++ Zend Engine extension (`zend_extension`) for PHP 5 that enforced PHPDoc `@param` and `@return` annotations at runtime by hooking `zend_compile_file`, `zend_compile_string`, and `zend_execute` / `zend_execute_ex`.
+
+Augmented Types proved that runtime PHPDoc enforcement was viable in real production codebases, worked alongside opcode cachers with file/directory whitelisting and blacklisting, and helped popularize `Type[]` docblock array notation in the PHP ecosystem.
+
+### How TypePHP Builds on That Idea for Modern PHP
+
+| | **TypePHP (`typephp/typephp`)** | **Box Augmented Types (`box/augmented_types`)** |
+| :--- | :--- | :--- |
+| **Architecture** | Pure-PHP userland (`file://` `StreamWrapper`, AST transformation, OPcache-friendly disk cache) | C++ Zend Engine extension (`zend_extension`) with a Bison/Flex PHPDoc compiler hooking Zend compile and execute loops |
+| **Installation & OS Support** | `composer require` with zero compilation (Linux, macOS, Windows, Docker, WASM) | Requires `phpize`, `bison`, `flex`, `php5-dev`, `libstdc++`, and `zend_extension=...` in `php.ini`; Unix-only (no Windows support) |
+| **PHP Version Support** | **Modern PHP 8.1 to 8.6** (enums, readonly, PHP 8.4 hooks, PHP 8.5 `clone()` and constant closures) | **PHP 5 only** (historical / unmaintained since ~2014; predates PHP 7/8 scalar types and `TypeError`) |
+| **Annotation Ergonomics** | Incremental and opt-in: unannotated params/returns pass through; full LSP inheritance across parents, interfaces, and traits | Required every argument and `@return` (including `@return void` and `Type\|void` for optional defaults) to be annotated on enforced functions |
+| **Type System Depth** | Full PHPStan/Psalm type algebra: reified `\WeakMap` generics, variance, typestates (`@self-out`), sealed/unsealed & key-dependent shapes, `class-string-map`, `new<T>`, generic/recursive aliases, conditionals, scalar refinements, lazy callables and generators | Primitives, classes, `mixed`, `void`, unions (`string\|int`), typed and compound arrays (`float[]`, `(int\|string)[]`), and `*T` varargs (no generics, shapes, refinements, or generator/callable validation) |
+| **Enforcement Scope** | Functions, methods, closures, local `@var`, properties, hooks, constants, by-ref/`@param-out`, magic `@property`/`@method` | Function and method `@param` / `@return` only (including constructors) |
+| **Selective Enforcement** | Path specificity globs (`include`/`exclude`), `@typephp-ignore`, `vendor_boundary_only`, stubs | INI directives (`augmented_types.enforce_by_default`, `whitelist`, `blacklist`) and runtime `augmented_types_whitelist()` / `augmented_types_blacklist()` |
+| **Violation Handling** | Catchable `TypePHP\Exception\TypeError` (`extends \TypeError`), non-fatal `'warn'`, or `'report'` JSON audit with parallel sharding | Uncatchable PHP fatal error on mismatch |
+| **License** | **MIT** | **Apache-2.0** |
+
+### Why TypePHP Chose Pure PHP Instead of a C Extension
+
+Hooking the Zend Engine in C++ gave Box low per-check overhead in PHP 5, but it also tied the project to internal Zend Engine ABIs and Unix C++ build toolchains, making it hard to install across developer laptops, CI containers, Windows, and PaaS hosts, and expensive to maintain across major PHP releases.
+
+TypePHP takes the opposite architectural trade-off:
+* **Zero-Friction Portability:** Runs anywhere Composer runs (Linux, macOS, Windows, Docker, and even PHP WebAssembly in the browser) with no compiled binary or `php.ini` changes.
+* **Modern Type Theory:** Because TypePHP builds directly on `nikic/php-parser` and `phpstan/phpdoc-parser` in PHP, it can reify full PHPStan/Psalm generics, shapes, dependent maps, and typestates without maintaining a custom C++ parser.
+* **Near-Native Throughput:** Instead of relying on C hooks, TypePHP eliminates runtime checks on statically proven AST expressions at transform time, compiles hot paths into monomorphic plans, and caches transformed PHP files straight into OPcache.
+
+---
+
+## 5. Same Name, Different Project: TypePHP vs. Swoole TypePHP
 
 There are **two completely independent open-source projects** named **TypePHP** in the PHP ecosystem. Because they share a name, they are frequently confused, even though they solve completely different problems with opposite architectures.
 
@@ -239,7 +271,7 @@ There are **two completely independent open-source projects** named **TypePHP** 
 
 ---
 
-## 5. Recommended Combinations
+## 6. Recommended Combinations
 
 Rather than picking a single tool, most production PHP teams combine tools across layers:
 

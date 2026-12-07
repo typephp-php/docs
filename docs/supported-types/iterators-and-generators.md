@@ -1,6 +1,6 @@
 ---
 title: "Iterators & Generators"
-description: "Lazy on-the-fly validation for Traversable<K, V>, Iterator, and Generator<TKey, TValue, TSend, TReturn> streams, yield from delegation, and $gen->send()."
+description: "Lazy on-the-fly validation for Traversable<K, V>, Iterator, key-dependent streams, and Generator<TKey, TValue, TSend, TReturn>, yield from delegation, and $gen->send()."
 ---
 
 # Iterators & Generators
@@ -109,6 +109,16 @@ handleAbstract($collection);
 ```
 
 </TypePHPSnippet>
+
+::: info Runtime Transparency Guard for `IteratorProxy`
+Even on abstract `iterable<T>` or `Traversable<K, V>` parameters, TypePHP inspects the function or closure body at AST transformation time before injecting `IteratorProxy`. Wrapping is automatically skipped when proxying the parameter could break runtime transparency or cause unnecessary Copy-on-Write delegation, including when the body:
+
+* Checks `instanceof` against a concrete class or an interface outside `Traversable`, `Iterator`, `OuterIterator`, and `Countable`.
+* Reads or writes properties (`$stream->prop`, `$stream?->prop`) or array offsets (`$stream[$key]`).
+* Binds the parameter by reference (`&$stream`).
+* Calls identity or reflection functions (`get_class`, `get_debug_type`, `is_a`, `is_subclass_of`, `method_exists`, `property_exists`, `spl_object_id`, `spl_object_hash`, `class_implements`, `class_parents`, `class_uses`).
+* Forwards the parameter to another call without directly iterating it (`foreach`, `yield from`, `iterator_to_array`, `iterator_count`, or `iterator_apply`).
+:::
 
 ---
 
@@ -393,6 +403,48 @@ try {
     $badGen->send(['action' => 'delete']);
 } catch (\TypeError $e) {
     echo "✗ Caught invalid TSend shape error:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+---
+
+## Key-Dependent Streams (`Generator<K of Bound, V>` & `Traversable<K of Bound, V>`)
+
+Just like key-dependent arrays (`array<K of Bound, V>`), `Generator`, `Traversable`, and `iterable` contracts can declare a local key template (`K of Bound`) so that each yielded key dynamically determines the required value type on the fly:
+
+<TypePHPSnippet title="Key-Dependent Generator Streams" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Each yielded key K selects the required value contract lazily on yield!
+ *
+ * @return Generator<K of 'port'|'host', (K is 'port' ? int<1, 65535> : non-empty-string)>
+ */
+function streamConfig(): Generator
+{
+    yield 'host' => '127.0.0.1';
+    yield 'port' => 5432;
+    yield 'port' => 99999; // Violates int<1, 65535> for K = 'port'!
+}
+
+$gen = streamConfig();
+
+echo "✓ Yield 1: {$gen->key()} => {$gen->current()}\n";
+$gen->next();
+
+echo "✓ Yield 2: {$gen->key()} => {$gen->current()}\n\n";
+
+echo "Advancing to invalid port yield...\n";
+try {
+    $gen->next();
+} catch (\TypeError $e) {
+    echo "✗ Caught key-dependent yield error:\n   " . $e->getMessage() . "\n";
 }
 ```
 

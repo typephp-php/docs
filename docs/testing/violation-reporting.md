@@ -228,7 +228,7 @@ return [
 
 ### Protecting CI from Silent False Negatives
 
-In large codebases or monorepos, a misconfigured path (or a `composer.json` located in a subdirectory) can cause `include` patterns to match **zero files**. In a naive reporting setup, an empty run reports `0 violations`, which looks identical to a clean run—creating a dangerous false positive where your CI passes despite nothing being validated.
+In large codebases or monorepos, a misconfigured path (or a `composer.json` located in a subdirectory) can cause `include` patterns to match **zero files**. In a naive reporting setup, an empty run reports `0 violations`, which looks identical to a clean run, creating a dangerous false positive where your CI passes despite nothing being validated.
 
 TypePHP prevents this silent false-negative gate in two ways:
 
@@ -350,6 +350,16 @@ flowchart TD
 - **Violation Site (`file` & `line`):** Points to the exact line where invalid data was received, returned, or assigned.
 - **Declaration Site (`declared_in`):** Resolves across inheritance hierarchies, interfaces, and traits to point to the file and line where the DocBlock was physically authored.
 - **Calling Frame (`caller`):** Traces the call stack to identify the function or test method that initiated the call.
+
+::: tip Debugging Silently Skipped DocBlocks (`TYPEPHP_DEBUG`)
+To stay fail-open in production and test suites, TypePHP swallows internal parser, reflection, and stub exceptions by default. If an expected violation is missing from your audit report, enable debug logging via the environment variable `TYPEPHP_DEBUG=true`:
+
+```bash
+TYPEPHP_DEBUG=true TYPEPHP_ON_VIOLATION=report ./vendor/bin/pest
+```
+
+Every swallowed internal exception is written to PHP's `error_log` with both the throw site and catch site (for example, `[TypePHP Debug] Swallowed ... (thrown at ..., swallowed at ...)`), without changing fail-open runtime behavior.
+:::
 
 ---
 

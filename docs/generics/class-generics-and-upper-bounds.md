@@ -685,7 +685,7 @@ $collection->add(new Product('SKU-100'));
 </TypePHPSnippet>
 
 ::: info Optional Constructor Defaults & Direct Property Writes
-- **Nullable Constructor Defaults (`@param ?T $item = null` vs `@param T $item = null`):** If a constructor declares `@param T $item` (non-nullable) with `= null`, calling `new Box()` passes `null` for `T` and binds `T = null` (`Box<null>`). Use **`@param ?T $item`** (or `@param T|null $item`) for optional parameters—when `null` is passed to `?T`, TypePHP leaves `T` unbound (`TypePHP::getGenericTypes($box) === []`) until specialized later.
+- **Nullable Constructor Defaults (`@param ?T $item = null` vs `@param T $item = null`):** If a constructor declares `@param T $item` (non-nullable) with `= null`, calling `new Box()` passes `null` for `T` and binds `T = null` (`Box<null>`). Use **`@param ?T $item`** (or `@param T|null $item`) for optional parameters. When `null` is passed to `?T`, TypePHP leaves `T` unbound (`TypePHP::getGenericTypes($box) === []`) until specialized later.
 - **Calls Only, Not Property Writes:** TypePHP's first-use inference runs on **constructors and method calls** (such as `$box->set('string')`), not on direct public property assignments (`$box->item = 'string'`). If a generic instance with unbound `T` has a public property written directly, `T` falls back to its declared upper bound (`mixed` if unbounded) unless prebound with `/** @var Box<string> */`, given a `@template T = Default`, or locked by a prior method/constructor call.
 :::
 

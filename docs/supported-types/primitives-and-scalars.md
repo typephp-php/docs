@@ -1,6 +1,6 @@
 ---
 title: "Primitives, Ranges & Scalar Refinements"
-description: "Runtime enforcement for positive-int, int<min, max>, int-mask-of, non-empty-string, numeric-string, class-string<T>, float refinements, and zero-coercion rules."
+description: "Runtime enforcement for positive-int, int<min, max>, int-mask-of, non-empty-string, numeric-string, class-string<T>, new<T>, float<min, max>, finite-float, and zero-coercion rules."
 ---
 
 # Primitives & Scalars
@@ -501,11 +501,17 @@ try {
 
 </TypePHPSnippet>
 
+::: tip `Class::class` Literals & `new<T>` Instantiation Types
+TypePHP resolves `Class::class` constant literals against `class-string` and `class-string<T>` bounds covariantly (e.g. `UserRepository::class` satisfies `class-string<RepositoryInterface>`), preserves exact literal class-strings during generic template inference, and supports **`new<T>`** to turn a `class-string` type expression back into an object instance contract.
+
+See [`new<T>` Instantiation Types](/docs/generics/function-and-static-method-generics#new-t-instantiation-types-literal-class-string-inference) for interactive factory examples.
+:::
+
 ---
 
-## Float Refinements
+## Float Refinements & Bounded Ranges
 
-TypePHP enforces signs and bounds on floating-point parameters (and note that whole integers widen losslessly to float):
+TypePHP enforces signs, finiteness, and numeric bounds on floating-point parameters (whole integers widen losslessly to float, while `NAN` is strictly rejected by `finite-float` and `float<min, max>`):
 
 | Refinement Keyword | Constraint Rule | Valid Examples | Invalid Examples |
 | :--- | :--- | :--- | :--- |
@@ -514,6 +520,8 @@ TypePHP enforces signs and bounds on floating-point parameters (and note that wh
 | **`non-positive-float`** | Float <= 0.0 | `0.0`, `-1.5` | `1.5`, `10` |
 | **`non-negative-float`** | Float >= 0.0 | `0.0`, `1.5`, `10` | `-1.5`, `-5` |
 | **`non-zero-float`** | Float != 0.0 | `1.5`, `-1.5`, `5` | `0.0`, `0` |
+| **`finite-float`** | `is_finite($val) === true` | `0.0`, `3.14`, `-10` | `INF`, `-INF`, `NAN` |
+| **`float<min, max>`** | $\text{min} \le n \le \text{max}$ (non-NaN) | `float<0.0, 1.0>` (e.g. `0.75`) | `-0.1`, `1.5`, `NAN` |
 
 <TypePHPSnippet title="Float Refinements & Boundaries" default-view="source">
 
@@ -530,15 +538,19 @@ class FloatChecker
      * @param non-positive-float $nonPos
      * @param non-negative-float $nonNeg
      * @param non-zero-float $nonZero
+     * @param finite-float $finite
+     * @param float<0.0, 1.0> $ratio
      */
     public function verifyFloats(
         float $pos,
         float $neg,
         float $nonPos,
         float $nonNeg,
-        float $nonZero
+        float $nonZero,
+        float $finite,
+        float $ratio
     ): void {
-        echo "✓ All 5 float refinements satisfied!\n";
+        echo "✓ All 7 float refinements satisfied!\n";
     }
 }
 
@@ -550,42 +562,58 @@ $checker->verifyFloats(
     neg: -15.50,
     nonPos: 0.0,
     nonNeg: 10, // whole integer widens cleanly
-    nonZero: -1.2
+    nonZero: -1.2,
+    finite: 3.14159,
+    ratio: 0.75
 );
 
 // 2. Test positive-float (0.0 is not strictly positive)
 try {
-    $checker->verifyFloats(0.0, -15.5, 0.0, 1.0, 1.0);
+    $checker->verifyFloats(0.0, -15.5, 0.0, 1.0, 1.0, 1.0, 0.5);
 } catch (\TypeError $e) {
     echo "✗ positive-float check:\n   " . $e->getMessage() . "\n";
 }
 
 // 3. Test negative-float (0.0 is not strictly negative)
 try {
-    $checker->verifyFloats(1.0, 0.0, 0.0, 1.0, 1.0);
+    $checker->verifyFloats(1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.5);
 } catch (\TypeError $e) {
     echo "✗ negative-float check:\n   " . $e->getMessage() . "\n";
 }
 
 // 4. Test non-positive-float (1.5 is positive)
 try {
-    $checker->verifyFloats(1.0, -1.0, 1.5, 1.0, 1.0);
+    $checker->verifyFloats(1.0, -1.0, 1.5, 1.0, 1.0, 1.0, 0.5);
 } catch (\TypeError $e) {
     echo "✗ non-positive-float check:\n   " . $e->getMessage() . "\n";
 }
 
 // 5. Test non-negative-float (-1.5 is negative)
 try {
-    $checker->verifyFloats(1.0, -1.0, 0.0, -1.5, 1.0);
+    $checker->verifyFloats(1.0, -1.0, 0.0, -1.5, 1.0, 1.0, 0.5);
 } catch (\TypeError $e) {
     echo "✗ non-negative-float check:\n   " . $e->getMessage() . "\n";
 }
 
 // 6. Test non-zero-float (0.0 is zero)
 try {
-    $checker->verifyFloats(1.0, -1.0, 0.0, 1.0, 0.0);
+    $checker->verifyFloats(1.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.5);
 } catch (\TypeError $e) {
     echo "✗ non-zero-float check:\n   " . $e->getMessage() . "\n";
+}
+
+// 7. Test finite-float (INF is not finite)
+try {
+    $checker->verifyFloats(1.0, -1.0, 0.0, 1.0, 1.0, INF, 0.5);
+} catch (\TypeError $e) {
+    echo "✗ finite-float check:\n   " . $e->getMessage() . "\n";
+}
+
+// 8. Test float<0.0, 1.0> range boundary (1.5 > 1.0)
+try {
+    $checker->verifyFloats(1.0, -1.0, 0.0, 1.0, 1.0, 1.0, 1.5);
+} catch (\TypeError $e) {
+    echo "✗ float<0.0, 1.0> range check:\n   " . $e->getMessage() . "\n";
 }
 ```
 
