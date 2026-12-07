@@ -611,7 +611,7 @@ $service->publish([
 </TypePHPSnippet>
 
 ::: tip Composing Schemas with Type Aliases
-Notice how `@phpstan-type` enables defining modular, reusable shape contracts, including parameterized shape factories like `@phpstan-type ApiResult<T> array{ok: true, data: T}`, which compose cleanly via intersections (`Identifiable & Taggable`).
+Notice how `@phpstan-type` enables defining modular, reusable shape contracts, including parameterized shape factories (`@phpstan-type ApiResult<T> array{ok: true, data: T}`) and recursive tree aliases (`TreeNode<T>`), that compose cleanly via intersections (`Identifiable & Taggable`).
 
 To learn how to define, export, and import modular schemas across different classes, check out the [Type Aliases (`@phpstan-type`) Guide](/docs/supported-types/type-aliases).
 :::

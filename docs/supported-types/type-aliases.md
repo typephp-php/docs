@@ -504,7 +504,7 @@ Type aliases can declare their own template parameters, turning reusable shapes 
 ### Supported Generic Alias Capabilities
 
 * **Multiple Template Parameters:** Parameterize an alias with any number of placeholders (`@phpstan-type Entry<K, V> array{key: K, value: V}`).
-* **Default & Dependent Defaults (`= Default`):** Trailing parameters can omit arguments and fall back to defaults, including defaults referencing earlier alias parameters (e.g. `Pair<TFirst, TSecond = TFirst>` expands `Pair<positive-int>` to `array{0: positive-int, 1: positive-int}`).
+* **Default & Dependent Defaults (`= Default`):** Trailing parameters can omit arguments and fall back to defaults, including defaults referencing earlier alias parameters (for example, `Pair<TFirst, TSecond = TFirst>` expands `Pair<positive-int>` to `array{0: positive-int, 1: positive-int}`).
 * **Upper Bounds (`of Bound`):** Concrete type arguments passed to a generic alias are checked against `of Bound` (e.g. `AnimalSlot<Car>` is rejected when `T of Animal`), while outer method/class `@template` parameters remain deferred for runtime inference.
 * **Composition with Plain Aliases:** Plain aliases can instantiate generic aliases directly (`@phpstan-type IntPair Pair<positive-int>`).
 
@@ -657,9 +657,136 @@ try {
 
 ---
 
-## Recursive & Self-Referential Type Aliases
+## Recursive & Mutually Recursive Type Aliases
 
-Both plain and generic type aliases can reference themselves recursively (for example, JSON trees, AST nodes, or nested menus). TypePHP binds recursive placeholders safely during AST substitution and enforces a bounded runtime recursion guard so deeply nested or cyclic data never causes stack overflows:
+TypePHP supports **self-referential**, **mutually recursive**, and **recursive generic** type aliases. Instead of unrolling recursive definitions infinitely at parse time, TypePHP binds cyclic placeholder nodes (`typephp_recursive_alias`) inside the AST and evaluates them lazily as it traverses nested runtime values.
+
+### Plain Self-Referential Aliases (`JsonValue`)
+
+Use self-referential aliases to validate arbitrarily nested recursive payloads such as JSON documents, configuration trees, or nested menus:
+
+<TypePHPSnippet title="Self-Referential Recursive Alias (JsonValue)" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\Json;
+
+/**
+ * @phpstan-type JsonValue int|float|string|bool|null|array<array-key, JsonValue>
+ */
+class JsonValidator
+{
+    /**
+     * @param JsonValue $payload
+     */
+    public function validate(mixed $payload): void
+    {
+        echo "✓ Valid JSON value\n";
+    }
+}
+
+$validator = new JsonValidator();
+
+// 1. Valid arbitrarily nested JSON structure
+$validator->validate([
+    'user' => [
+        'id' => 1,
+        'tags' => ['php', 'typephp'],
+        'meta' => ['active' => true, 'note' => null],
+    ],
+]);
+
+echo "\n";
+
+// 2. Invalid deeply nested object inside recursive JsonValue
+try {
+    $validator->validate([
+        'user' => [
+            'invalid' => new \stdClass(),
+        ],
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Recursive JsonValue violation:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+### Mutually Recursive Aliases (`Category` & `Entry`)
+
+Two or more aliases on the same class can reference each other in a cycle. TypePHP links both sides of the cycle and reports exact nested key breadcrumbs on failure:
+
+<TypePHPSnippet title="Mutually Recursive Type Aliases" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\Catalog;
+
+/**
+ * @phpstan-type Category array{name: non-empty-string, items: list<Entry>}
+ * @phpstan-type Entry array{title: non-empty-string, subcategory?: Category}
+ */
+class CatalogValidator
+{
+    /**
+     * @param Category $category
+     */
+    public function register(array $category): void
+    {
+        echo "✓ Registered category '{$category['name']}'\n";
+    }
+}
+
+$catalog = new CatalogValidator();
+
+// 1. Valid mutually recursive structure (Category -> Entry -> Category -> Entry)
+$catalog->register([
+    'name' => 'Languages',
+    'items' => [
+        [
+            'title' => 'PHP',
+            'subcategory' => [
+                'name' => 'Tooling',
+                'items' => [
+                    ['title' => 'TypePHP'],
+                ],
+            ],
+        ],
+    ],
+]);
+
+echo "\n";
+
+// 2. Invalid nested subcategory name (empty string violates non-empty-string)
+try {
+    $catalog->register([
+        'name' => 'Languages',
+        'items' => [
+            [
+                'title' => 'PHP',
+                'subcategory' => [
+                    'name' => '',
+                    'items' => [],
+                ],
+            ],
+        ],
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Mutually recursive alias violation:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+### Recursive Generic Aliases (`TreeNode<T>`)
+
+Generic type aliases can also reference themselves recursively with their template parameters (for example, typed trees or recursive AST nodes):
 
 <TypePHPSnippet title="Recursive Generic Type Alias (TreeNode<T>)" default-view="source">
 
@@ -712,3 +839,10 @@ try {
 ```
 
 </TypePHPSnippet>
+
+::: info Cycle Safety & Recursion Guards
+* **Readable Diagnostics:** Cyclic placeholders retain their alias name, so error messages display compact types like `array<array-key, JsonValue>` instead of infinitely expanded strings.
+* **Bounded Runtime Depth:** `TypeValidatorRegistry` caps recursive alias traversal depth (128 levels) and depth hits (32) so cyclic PHP array references (such as `$node['self'] = &$node;`) or extremely deep trees never trigger a stack overflow.
+* **Generic Expansion & Direct Cycle Safety:** Non-converging generic expansions (such as `Wrap<T>` expanding into `Wrap<list<T>>`) are bounded cleanly, and degenerate direct cycles (`@phpstan-type Loop Loop`) safely degrade to `mixed`.
+* **Imports & Outer Templates:** Recursive aliases work across `@phpstan-import-type` imports and inside generic classes or methods without losing their recursive bindings during template substitution.
+:::
