@@ -1,11 +1,11 @@
 ---
 title: "Type Aliases (@phpstan-type & @psalm-type)"
-description: "Define local, generic (@phpstan-type Pair<T, U = T>), and recursive type aliases, share them with @phpstan-import-type and 'as' renaming, and compose schemas at runtime."
+description: "Define class, function, method, generic (@phpstan-type Pair<T, U = T>), and recursive type aliases, and import them from classes, functions, or methods at runtime."
 ---
 
 # Type Aliases
 
-TypePHP supports declaring local, parameterized (generic), and recursive type aliases (`@phpstan-type` / `@psalm-type`) and importing them from other classes (`@phpstan-import-type` / `@psalm-import-type`). This allows you to centralize and reuse complex array shapes, unions, and generic structures across your application.
+TypePHP supports declaring local, parameterized (generic), and recursive type aliases (`@phpstan-type` / `@psalm-type`) on classes, interfaces, traits, enums, standalone functions, class methods, and closures, as well as importing them from classes, functions, or methods (`@phpstan-import-type` / `@psalm-import-type`). This allows you to centralize and reuse complex array shapes, unions, and generic structures across your application.
 
 > **Tooling Compatibility:** Both PHPStan syntax (`@phpstan-type`, `@phpstan-import-type`) and Psalm syntax (`@psalm-type`, `@psalm-import-type`) are parsed identically and enforced at runtime.
 
@@ -16,21 +16,21 @@ TypePHP supports declaring local, parameterized (generic), and recursive type al
 When you declare or import a type alias:
 1. **AST Pre-Substitution:** During reflection and file analysis, `DocblockExtractor` and `DocblockParser` expand plain, generic (`Alias<T>`), and recursive aliases into their underlying concrete TypeNodes.
 2. **$O(1)$ Static Caching:** The resolved contract is memoized in static memory. Subsequent function calls execute at native speed with zero alias re-parsing overhead.
-3. **Recursive Resolution:** Type aliases can reference other aliases, compose shapes, and form multi-class import chains.
+3. **Recursive Resolution:** Type aliases can reference other aliases, compose shapes, and form multi-hop import chains across classes, functions, and methods.
 
 ---
 
-## Class-Scope Isolation (Strict Non-Global Rule)
+## Lexical Scope Isolation (Non-Global Rule)
 
-In strict accordance with the PHPStan and Psalm type system specifications, **type aliases are strictly class-scoped**:
+In strict accordance with the PHPStan and Psalm type system specifications, **type aliases are strictly scoped to the declaration where they are defined**:
 
-* An alias declared on `ClassA` is **only visible inside `ClassA`**.
+* An alias declared on `ClassA` is **only visible inside `ClassA`**, and an alias declared on a function or method is **only visible inside that function or method** (including its parameters, return type, inline `@var` tags, closures, and anonymous classes).
 * Type aliases **do NOT leak into the global namespace** or into other classes in the same file.
 * If a standalone function or another class attempts to reference `UserShape` without importing it, TypePHP will not recognize it as an alias. Instead, TypePHP treats `UserShape` as a nominal class name (looking for an actual `class UserShape {}`), causing validation to fail.
 
-To consume an alias outside its declaring class, consumer classes **must explicitly import it** via `@phpstan-import-type`:
+To consume an alias outside its declaring class, function, or method, consumers **must explicitly import it** via `@phpstan-import-type`:
 
-<TypePHPSnippet title="Class-Scope Isolation & Non-Global Behavior" default-view="source">
+<TypePHPSnippet title="Lexical Scope Isolation & Non-Global Behavior" default-view="source">
 
 ```php:line-numbers
 <?php
@@ -160,6 +160,106 @@ try {
 
 ---
 
+## Function & Method Scoped Type Aliases
+
+In addition to class-level declarations, you can declare `@phpstan-type` / `@psalm-type` and `@phpstan-import-type` / `@psalm-import-type` directly above **standalone functions**, **class methods**, and **closures** (matching PHPStan 2.3+ and Psalm):
+
+* **Full Body Visibility:** A function or method alias is active across its own PHPDoc (`@param`, `@return`, `@param-out`, `@self-out`, `@template` bounds and defaults) as well as inside its body on inline `@var` annotations, nested closures or arrow functions, and anonymous classes.
+* **Shadowing Precedence:** An alias declared or imported on a method shadows a class-level alias of the same name for that method and its body, while sibling methods continue using the class-level alias. Nested closures and anonymous classes inherit enclosing function or method aliases and can shadow them with their own `@phpstan-type` declarations.
+* **Template Integration:** Function and method aliases can reference class or method `@template` parameters, and `@template` bounds or defaults on the same function or method can reference the alias (`@template T of LocalBox = LocalBox`).
+
+<TypePHPSnippet title="Function & Method Scoped Type Aliases & Shadowing" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\ScopedAliases;
+
+/**
+ * Function-scoped alias visible in @param, @return, inline @var, and inner closures:
+ *
+ * @phpstan-type ScoreRange int<1, 100>
+ * @param ScoreRange $initial
+ * @return ScoreRange
+ */
+function normalizeScore(int $initial): int
+{
+    /** @var ScoreRange $clamped */
+    $clamped = $initial;
+
+    /**
+     * @param ScoreRange $x
+     * @return ScoreRange
+     */
+    $verify = static fn (int $x): int => $x;
+
+    return $verify($clamped);
+}
+
+/**
+ * Class-level Status is 'class_draft'|'class_published'
+ *
+ * @phpstan-type Status 'class_draft'|'class_published'
+ */
+class ArticleWorkflow
+{
+    /**
+     * Method-level @phpstan-type shadows the class-level Status for this method and its body!
+     *
+     * @phpstan-type Status 'archived'|'purged'
+     * @param Status $status
+     * @return Status
+     */
+    public function archive(string $status): string
+    {
+        /** @var Status $localStatus */
+        $localStatus = $status;
+
+        return $localStatus;
+    }
+
+    /**
+     * Sibling method still uses the class-level Status!
+     *
+     * @param Status $status
+     */
+    public function publish(string $status): void
+    {
+        echo "✓ Published with class-level status: {$status}\n";
+    }
+}
+
+// 1. Valid function-scoped alias call
+echo "✓ Normalized score: " . normalizeScore(85) . "\n";
+
+// 2. Method-level alias shadows class-level alias, while sibling keeps class-level alias
+$workflow = new ArticleWorkflow();
+echo "✓ Archived with method-shadowed status: " . $workflow->archive('archived') . "\n";
+$workflow->publish('class_published');
+
+echo "\n";
+
+// 3. Passing class-level literal 'class_draft' into archive() fails because method shadowed Status!
+try {
+    $workflow->archive('class_draft');
+} catch (\TypeError $e) {
+    echo "✗ Method shadowing check:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 4. Function-scoped alias rejects 150 (outside int<1, 100>)
+try {
+    normalizeScore(150);
+} catch (\TypeError $e) {
+    echo "✗ Function-scoped alias check:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+---
+
 ## Imported Type Aliases (`@phpstan-import-type` / `@psalm-import-type`)
 
 To share type aliases across multiple classes, declare your schemas in a central definition class (e.g. `GlobalTypes` or a domain model) and import them into other classes using `@phpstan-import-type` or `@psalm-import-type`:
@@ -222,6 +322,104 @@ try {
     $api->saveUser(['id' => 42, 'email' => 'alice@example.com'], 'manager');
 } catch (\TypeError $e) {
     echo "✗ Imported SharedRole violation:\n   " . $e->getMessage() . "\n";
+}
+```
+
+</TypePHPSnippet>
+
+---
+
+## Importing Type Aliases from Functions & Methods
+
+Beyond importing from classes, TypePHP allows importing type aliases directly from **standalone functions** (`from function ...`) and **class, interface, trait, or enum methods** (`from Class::method`), with optional `()` parentheses and `as` renaming:
+
+| Import Source | Supported Syntax Examples |
+| :--- | :--- |
+| **Standalone Function** | `@phpstan-import-type Money from function defaultPrice`<br>`@phpstan-import-type Money from function \App\Helpers\defaultPrice() as LocalMoney` |
+| **Class / Interface / Trait Method** | `@phpstan-import-type CartItem from CartService::addItem`<br>`@phpstan-import-type CartItem from CartService::addItem() as ImportedCartItem` |
+| **Relative Method (`self` / `parent`)** | `@phpstan-import-type CartItem from self::addItem`<br>`@phpstan-import-type BasePayload from parent::accept as LocalPayload` |
+
+Function imports respect `use function` imports (including `use function ... as alias`), current namespace resolution, global function fallback, and forward references to functions declared later in the same file. Method imports resolve across inherited parent methods, interfaces, and aliased trait methods (`use Trait { oldMethod as newMethod; }`).
+
+<TypePHPSnippet title="Importing Type Aliases from Functions & Methods" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\CallableImports;
+
+/**
+ * Standalone function declaring a reusable type alias:
+ *
+ * @phpstan-type MoneyAmount array{cents: positive-int, currency: 'USD'|'EUR'}
+ * @return MoneyAmount
+ */
+function defaultPrice(): array
+{
+    return ['cents' => 1000, 'currency' => 'USD'];
+}
+
+class CartService
+{
+    /**
+     * Method importing MoneyAmount from defaultPrice() and declaring CartItem:
+     *
+     * @phpstan-import-type MoneyAmount from function defaultPrice
+     * @phpstan-type CartItem array{sku: non-empty-string, price: MoneyAmount}
+     * @param CartItem $item
+     */
+    public function addItem(array $item): void
+    {
+        echo "✓ Added {$item['sku']} ({$item['price']['cents']} {$item['price']['currency']})\n";
+    }
+
+    /**
+     * Sibling method importing CartItem from self::addItem:
+     *
+     * @phpstan-import-type CartItem from self::addItem
+     * @param list<CartItem> $items
+     */
+    public function checkout(array $items): void
+    {
+        foreach ($items as $item) {
+            $this->addItem($item);
+        }
+    }
+}
+
+/**
+ * External function importing CartItem directly from CartService::addItem():
+ *
+ * @phpstan-import-type CartItem from CartService::addItem() as ImportedCartItem
+ * @param ImportedCartItem $item
+ */
+function previewCartItem(array $item): void
+{
+    echo "✓ Previewed item: {$item['sku']}\n";
+}
+
+$cart = new CartService();
+$validItem = [
+    'sku' => 'BOOK-01',
+    'price' => ['cents' => 2500, 'currency' => 'USD'],
+];
+
+// 1. Valid calls across function import, self::method import, and Class::method() import
+$cart->checkout([$validItem]);
+previewCartItem($validItem);
+
+echo "\n";
+
+// 2. Invalid nested price cents (-500 violates MoneyAmount imported from function defaultPrice)
+try {
+    previewCartItem([
+        'sku' => 'BOOK-01',
+        'price' => ['cents' => -500, 'currency' => 'USD'],
+    ]);
+} catch (\TypeError $e) {
+    echo "✗ Cross-callable import violation:\n   " . $e->getMessage() . "\n";
 }
 ```
 
