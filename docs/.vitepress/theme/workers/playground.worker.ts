@@ -2214,63 +2214,99 @@ function collectTypeNameNodes($typeNode, array &$out): void {
     }
 }
 
-function collectDocTypeRefs($node, array &$out): void {
+function collectDocTypeRefs($node, array &$out, array $scopedTemplates = []): void {
     if ($node === null) return;
+    if (
+        class_exists(\\PHPStan\\PhpDocParser\\Ast\\Type\\TemplateDeclarationTypeNode::class) &&
+        $node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\TemplateDeclarationTypeNode
+    ) {
+        collectDocTypeRefs($node->bound, $out, $scopedTemplates);
+        return;
+    }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\IdentifierTypeNode) {
-        $out[] = $node->name;
+        if (!isset($scopedTemplates[$node->name])) {
+            $out[] = $node->name;
+        }
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\GenericTypeNode) {
-        collectDocTypeRefs($node->type, $out);
+        collectDocTypeRefs($node->type, $out, $scopedTemplates);
+        $innerTemplates = $scopedTemplates;
+        $hasTplDeclClass = class_exists(\\PHPStan\\PhpDocParser\\Ast\\Type\\TemplateDeclarationTypeNode::class);
         foreach ($node->genericTypes as $arg) {
-            collectDocTypeRefs($arg, $out);
+            if ($hasTplDeclClass && $arg instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\TemplateDeclarationTypeNode) {
+                collectDocTypeRefs($arg->bound, $out, $innerTemplates);
+                $innerTemplates[$arg->name] = true;
+            } else {
+                collectDocTypeRefs($arg, $out, $innerTemplates);
+            }
         }
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\NullableTypeNode || $node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\ArrayTypeNode) {
-        collectDocTypeRefs($node->type, $out);
+        collectDocTypeRefs($node->type, $out, $scopedTemplates);
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\UnionTypeNode || $node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\IntersectionTypeNode) {
         foreach ($node->types as $sub) {
-            collectDocTypeRefs($sub, $out);
+            collectDocTypeRefs($sub, $out, $scopedTemplates);
         }
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\ArrayShapeNode || $node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\ObjectShapeNode) {
         foreach ($node->items as $item) {
-            collectDocTypeRefs($item->valueType, $out);
+            collectDocTypeRefs($item->valueType, $out, $scopedTemplates);
         }
         if (property_exists($node, 'unsealedType') && $node->unsealedType !== null) {
-            collectDocTypeRefs($node->unsealedType->keyType ?? null, $out);
-            collectDocTypeRefs($node->unsealedType->valueType ?? null, $out);
+            $unsealedTemplates = $scopedTemplates;
+            $kType = $node->unsealedType->keyType ?? null;
+            if (
+                class_exists(\\PHPStan\\PhpDocParser\\Ast\\Type\\TemplateDeclarationTypeNode::class) &&
+                $kType instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\TemplateDeclarationTypeNode
+            ) {
+                collectDocTypeRefs($kType->bound, $out, $unsealedTemplates);
+                $unsealedTemplates[$kType->name] = true;
+            } else {
+                collectDocTypeRefs($kType, $out, $unsealedTemplates);
+            }
+            collectDocTypeRefs($node->unsealedType->valueType ?? null, $out, $unsealedTemplates);
         }
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\CallableTypeNode) {
-        collectDocTypeRefs($node->identifier, $out);
-        foreach ($node->parameters as $param) {
-            collectDocTypeRefs($param->type, $out);
+        collectDocTypeRefs($node->identifier, $out, $scopedTemplates);
+        $callTemplates = $scopedTemplates;
+        if (property_exists($node, 'templateTypes') && is_array($node->templateTypes)) {
+            foreach ($node->templateTypes as $tp) {
+                collectDocTypeRefs($tp->bound, $out, $callTemplates);
+                if (property_exists($tp, 'default')) {
+                    collectDocTypeRefs($tp->default, $out, $callTemplates);
+                }
+                $callTemplates[$tp->name] = true;
+            }
         }
-        collectDocTypeRefs($node->returnType, $out);
+        foreach ($node->parameters as $param) {
+            collectDocTypeRefs($param->type, $out, $callTemplates);
+        }
+        collectDocTypeRefs($node->returnType, $out, $callTemplates);
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\ConditionalTypeNode) {
-        collectDocTypeRefs($node->subjectType, $out);
-        collectDocTypeRefs($node->targetType, $out);
-        collectDocTypeRefs($node->if, $out);
-        collectDocTypeRefs($node->else, $out);
+        collectDocTypeRefs($node->subjectType, $out, $scopedTemplates);
+        collectDocTypeRefs($node->targetType, $out, $scopedTemplates);
+        collectDocTypeRefs($node->if, $out, $scopedTemplates);
+        collectDocTypeRefs($node->else, $out, $scopedTemplates);
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\ConditionalTypeForParameterNode) {
-        collectDocTypeRefs($node->targetType, $out);
-        collectDocTypeRefs($node->if, $out);
-        collectDocTypeRefs($node->else, $out);
+        collectDocTypeRefs($node->targetType, $out, $scopedTemplates);
+        collectDocTypeRefs($node->if, $out, $scopedTemplates);
+        collectDocTypeRefs($node->else, $out, $scopedTemplates);
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\OffsetAccessTypeNode) {
-        collectDocTypeRefs($node->type, $out);
-        collectDocTypeRefs($node->offset, $out);
+        collectDocTypeRefs($node->type, $out, $scopedTemplates);
+        collectDocTypeRefs($node->offset, $out, $scopedTemplates);
         return;
     }
     if ($node instanceof \\PHPStan\\PhpDocParser\\Ast\\Type\\ConstTypeNode) {
