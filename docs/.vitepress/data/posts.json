@@ -2,7 +2,7 @@
   {
     "title": "Abandoning DRY on the Hot Path: Significantly Cutting Millions of Function Calls",
     "url": "/blog/abandoning-dry-on-the-hot-path",
-    "date": "November 27 2026",
+    "date": "November 27, 2026",
     "readTime": "7 min read",
     "badge": "Deep Dive",
     "badgeClass": "badge-guide",
