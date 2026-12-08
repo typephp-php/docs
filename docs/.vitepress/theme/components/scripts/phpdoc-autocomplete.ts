@@ -10,6 +10,7 @@ import {
   extractShapeFields,
   extractStringLiterals,
   parseTypeAliasDecl,
+  parseTypeAliasImport,
   parseGenericTypeExpr,
 } from './php-type-algebra';
 import {
@@ -1366,6 +1367,45 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         }
 
         const visibleAliases = getVisibleTypeAliases(project, activeFile, currentLine);
+        // Also surface aliases declared earlier in the current docblock while actively typing
+        for (let ln = currentLine - 1; ln >= Math.max(1, currentLine - 30); ln--) {
+          const txt = state.doc.line(ln).text.trim();
+          if (txt.includes('*/')) break;
+          const typeTag = /@(?:phpstan-|psalm-)?type\s+([\s\S]+)$/.exec(txt);
+          if (typeTag) {
+            const decl = parseTypeAliasDecl(typeTag[1]);
+            if (decl && !visibleAliases.has(decl.name)) {
+              visibleAliases.set(decl.name, {
+                name: decl.name,
+                sourceFile: activeFile,
+                line: ln,
+                signature: `type ${decl.name}`,
+                docType: decl.typeExpr,
+                templateParams: decl.templateParams,
+                templateDecls: decl.templateDecls,
+                templateDefaults: decl.templateDefaults,
+              });
+            }
+          } else {
+            const impTag = /@(?:phpstan-|psalm-)?import-type\s+([\s\S]+)$/.exec(txt);
+            const imp = impTag ? parseTypeAliasImport(impTag[1]) : null;
+            if (imp && !visibleAliases.has(imp.localName)) {
+              visibleAliases.set(imp.localName, {
+                name: imp.localName,
+                sourceFile: activeFile,
+                line: ln,
+                signature: `import-type ${imp.importedAlias}`,
+                docType: '',
+                isImport: true,
+                importedFrom: imp.fromTarget,
+                importedFromKind: imp.fromKind,
+                importedFromMethod: imp.fromMethod,
+                importedAlias: imp.importedAlias,
+              });
+            }
+          }
+          if (txt.startsWith('/**')) break;
+        }
         for (const alias of visibleAliases.values()) {
           const resolved = resolveTypeAliasDefinition(alias, project) || alias;
           const tParams = resolved.templateParams || [];

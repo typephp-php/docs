@@ -378,15 +378,17 @@ function highlightDoubleQuotedString(str: string): string {
 export function highlightPhp(code: string): string {
   const TOKEN_REGEX = new RegExp(
     [
-      '(/\\*\\*[\\s\\S]*?\\*/|/\\*[\\s\\S]*?\\*/|//.*|#.*)',
+      '(/\\*\\*[\\s\\S]*?\\*/|/\\*[\\s\\S]*?\\*/|//.*|#(?!\\[).*)',
       `('(?:\\\\.|[^'\\\\])*'|"(?:\\\\.|[^"\\\\])*")`,
       '(<\\?(?:php|=)?|\\?>)',
       '(\\$[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*)',
-      '(\\b(?:declare|use|class|interface|trait|enum|extends|implements|public|protected|private|static|readonly|function|fn|return|new|if|else|elseif|isset|empty|throw|try|catch|finally|match|switch|case|break|continue|foreach|for|while|as|yield|echo|print)\\b)',
-      '(\\bstdClass\\b|(?<![a-zA-Z0-9_])\\\\[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*(?:\\\\[a-zA-Z0-9_\\x7f-\\xff]+)*\\b|\\b[A-Z][a-zA-Z0-9_]*(?:\\\\[a-zA-Z0-9_]+)*\\b|\\b(?:key-of|value-of|int-mask-of|int-mask|int|string|bool|boolean|float|double|array|void|never|mixed|object|callable|iterable|true|false|null|self|parent|PHP_EOL|strict_types)\\b)',
+      '(\\b(?:declare|namespace|use|class|interface|trait|enum|extends|implements|abstract|final|public|protected|private|static|readonly|const|var|function|fn|return|new|clone|instanceof|if|else|elseif|isset|empty|unset|throw|try|catch|finally|match|switch|case|default|break|continue|foreach|for|while|do|as|yield|echo|print|global|require|require_once|include|include_once|list|exit|die|eval|and|or|xor)\\b)',
+      '(\\b(?:true|false|null|PHP_EOL|PHP_INT_MAX|PHP_INT_MIN|PHP_FLOAT_MAX|PHP_VERSION|INF|NAN)\\b|\\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\\b)',
+      '(\\b(?:self|parent)\\b)',
+      '(\\bstdClass\\b|\\b[A-Z][a-zA-Z0-9_]*\\b|\\b(?:int|string|bool|boolean|float|double|array|void|never|mixed|object|callable|iterable|strict_types)\\b)',
       '(\\b[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*(?=\\s*\\())',
       '((?<=[(\\[,=:]\\s*|=>\\s*|return\\s+)-\\d+(?:\\.\\d+)?\\b|\\b\\d+(?:\\.\\d+)?\\b)',
-      '([{}()[\\];,.:=+\\-*/<>!&|?~^%@]+)',
+      '([{}()[\\];,.:=+\\-*/<>!&|?~^%@\\\\]+)',
     ].join('|'),
     'g'
   );
@@ -400,7 +402,20 @@ export function highlightPhp(code: string): string {
       html += escapeHtml(code.slice(lastIndex, match.index));
     }
 
-    const [full, comment, str, phpTag, variable, keyword, typeOrClass, fnCall, number, punct] = match;
+    const [
+      full,
+      comment,
+      str,
+      phpTag,
+      variable,
+      keyword,
+      boolOrConst,
+      selfOrParent,
+      typeOrClass,
+      fnCall,
+      number,
+      punct,
+    ] = match;
 
     if (comment) {
       if (comment.startsWith('/**')) {
@@ -423,9 +438,31 @@ export function highlightPhp(code: string): string {
         html += `<span class="tok-var">${escapeHtml(variable)}</span>`;
       }
     } else if (keyword) {
-      html += `<span class="tok-keyword">${escapeHtml(keyword)}</span>`;
+      if (keyword === 'static') {
+        const before = code.slice(Math.max(0, match.index - 24), match.index);
+        const after = code.slice(TOKEN_REGEX.lastIndex, TOKEN_REGEX.lastIndex + 10);
+        const isClassRef =
+          /^\s*::/.test(after) ||
+          /\bnew\s+$/.test(before) ||
+          /:\s*\??\s*$/.test(before);
+        html += `<span class="${isClassRef ? 'tok-php-self-static' : 'tok-keyword'}">${escapeHtml(keyword)}</span>`;
+      } else {
+        html += `<span class="tok-keyword">${escapeHtml(keyword)}</span>`;
+      }
+    } else if (boolOrConst) {
+      html += `<span class="tok-const">${escapeHtml(boolOrConst)}</span>`;
+    } else if (selfOrParent) {
+      const before = code.slice(Math.max(0, match.index - 3), match.index);
+      const isMember = before.endsWith('->') || before.endsWith('?->') || before.endsWith('$');
+      html += isMember
+        ? escapeHtml(selfOrParent)
+        : `<span class="tok-php-self-static">${escapeHtml(selfOrParent)}</span>`;
     } else if (typeOrClass) {
-      html += `<span class="tok-type">${escapeHtml(typeOrClass)}</span>`;
+      const before = code.slice(Math.max(0, match.index - 3), match.index);
+      const isMember = before.endsWith('->') || before.endsWith('?->') || before.endsWith('::') || before.endsWith('$');
+      html += isMember
+        ? escapeHtml(typeOrClass)
+        : `<span class="tok-type">${escapeHtml(typeOrClass)}</span>`;
     } else if (fnCall) {
       html += `<span class="tok-fn">${escapeHtml(fnCall)}</span>`;
     } else if (number) {

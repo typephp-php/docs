@@ -1285,11 +1285,197 @@ function parseGenericExpr(string $expr): array {
     return [trim($expr), []];
 }
 
-function unwrapArrayElem(string $expr): ?string {
+function resolvePhpTypeAliasDef(array $alias, array $allAliases, array $classMeta, array $visited = []): ?array {
+    $key = ($alias['file'] ?? '') . ':' . ($alias['line'] ?? 0) . ':' . ($alias['name'] ?? '');
+    if (isset($visited[$key])) return null;
+    $visited[$key] = true;
+
+    if (empty($alias['isImport'])) {
+        return $alias;
+    }
+
+    $targetName = $alias['importedAlias'] ?? $alias['name'] ?? '';
+    $fromLower = strtolower(ltrim((string) ($alias['importedFrom'] ?? ''), '\\\\'));
+    $fromKind = $alias['importedFromKind'] ?? 'class';
+    $fromMethodLower = strtolower((string) ($alias['importedFromMethod'] ?? ''));
+    if ($targetName === '' || $fromLower === '') return null;
+
+    $findMatch = function (callable $pred) use ($allAliases, $classMeta, $visited): ?array {
+        $hits = array_values(array_filter($allAliases, $pred));
+        usort($hits, fn($a, $b) => (!empty($a['isImport']) ? 1 : 0) <=> (!empty($b['isImport']) ? 1 : 0));
+        foreach ($hits as $h) {
+            $res = resolvePhpTypeAliasDef($h, $allAliases, $classMeta, $visited);
+            if ($res !== null) return $res;
+        }
+        return null;
+    };
+
+    if ($fromKind === 'function') {
+        $shortFn = strtolower(basename(str_replace('\\\\', '/', $fromLower)));
+        return $findMatch(function ($c) use ($targetName, $fromLower, $shortFn) {
+            if (($c['name'] ?? '') !== $targetName || ($c['scopeKind'] ?? '') !== 'function') return false;
+            $fn = strtolower((string) ($c['ownerFunction'] ?? ''));
+            return $fn === $fromLower || $fn === $shortFn;
+        });
+    }
+
+    $queue = [$fromLower];
+    $seen = [];
+    while (!empty($queue)) {
+        $cur = array_shift($queue);
+        if (isset($seen[$cur])) continue;
+        $seen[$cur] = true;
+
+        $hit = $findMatch(function ($c) use ($targetName, $cur, $fromKind, $fromMethodLower) {
+            if (($c['name'] ?? '') !== $targetName) return false;
+            if ($fromKind === 'method') {
+                return ($c['scopeKind'] ?? '') === 'method'
+                    && strtolower((string) ($c['ownerFqcn'] ?? '')) === $cur
+                    && strtolower((string) ($c['ownerMethod'] ?? '')) === $fromMethodLower;
+            }
+            return ($c['scopeKind'] ?? '') === 'class'
+                && strtolower((string) ($c['ownerFqcn'] ?? '')) === $cur;
+        });
+        if ($hit !== null) return $hit;
+
+        if (isset($classMeta[$cur])) {
+            foreach (array_merge($classMeta[$cur]['parents'] ?? [], $classMeta[$cur]['traits'] ?? []) as $p) {
+                $queue[] = strtolower(ltrim((string) $p, '\\\\'));
+            }
+        }
+    }
+    return null;
+}
+
+function expandPhpTypeAliases(
+    string $typeExpr,
+    array $allAliases,
+    array $classMeta,
+    string $file,
+    int $line,
+    int $depth = 0,
+    array $visited = []
+): string {
+    $clean = trim($typeExpr);
+    if ($clean === '' || $depth > 8 || empty($allAliases)) return $clean;
+
+    $unions = splitTopSep($clean, '|');
+    if (count($unions) > 1) {
+        return implode('|', array_map(
+            fn($p) => expandPhpTypeAliases($p, $allAliases, $classMeta, $file, $line, $depth + 1, $visited),
+            $unions
+        ));
+    }
+
+    if (str_starts_with($clean, '(') && str_ends_with($clean, ')')) {
+        return expandPhpTypeAliases(substr($clean, 1, -1), $allAliases, $classMeta, $file, $line, $depth + 1, $visited);
+    }
+    if (str_starts_with($clean, '?')) {
+        return '?' . expandPhpTypeAliases(substr($clean, 1), $allAliases, $classMeta, $file, $line, $depth + 1, $visited);
+    }
+
+    $lookupAlias = function (string $shortName) use ($allAliases, $file, $line): ?array {
+        $scoped = [];
+        foreach ($allAliases as $a) {
+            if (($a['name'] ?? '') !== $shortName) continue;
+            if (($a['file'] ?? '') !== $file) continue;
+            $s = (int) ($a['scopeStartLine'] ?? $a['line'] ?? 0);
+            $e = (int) ($a['scopeEndLine'] ?? $s);
+            if ($line >= $s && $line <= $e) $scoped[] = $a;
+        }
+        if (empty($scoped)) return null;
+        usort($scoped, function ($a, $b) {
+            $spanA = (int) ($a['scopeEndLine'] ?? 0) - (int) ($a['scopeStartLine'] ?? 0);
+            $spanB = (int) ($b['scopeEndLine'] ?? 0) - (int) ($b['scopeStartLine'] ?? 0);
+            if ($spanA !== $spanB) return $spanA <=> $spanB;
+            return (!empty($a['isImport']) ? 1 : 0) <=> (!empty($b['isImport']) ? 1 : 0);
+        });
+        return $scoped[0];
+    };
+
+    [$rawBase, $args] = parseGenericExpr($clean);
+    $shortBase = basename(str_replace('\\\\', '/', ltrim($rawBase, '\\\\')));
+    $entry = $lookupAlias($shortBase);
+    if ($entry !== null) {
+        $resolved = resolvePhpTypeAliasDef($entry, $allAliases, $classMeta);
+        if ($resolved !== null && ($resolved['docType'] ?? '') !== '') {
+            $vKey = ($resolved['file'] ?? '') . ':' . ($resolved['line'] ?? 0) . ':' . ($resolved['name'] ?? '');
+            if (isset($visited[$vKey])) return $clean;
+            $visited[$vKey] = true;
+
+            $body = (string) $resolved['docType'];
+            $tParams = $resolved['templateParams'] ?? [];
+            if (!empty($tParams)) {
+                $expandedArgs = array_map(
+                    fn($a) => expandPhpTypeAliases($a, $allAliases, $classMeta, $file, $line, $depth + 1, $visited),
+                    $args
+                );
+                $tDefaults = $resolved['templateDefaults'] ?? [];
+                $subs = [];
+                foreach ($tParams as $i => $tp) {
+                    if (isset($expandedArgs[$i])) {
+                        $subs[$tp] = $expandedArgs[$i];
+                    } elseif (isset($tDefaults[$tp])) {
+                        $subs[$tp] = substituteTemplates((string) $tDefaults[$tp], $subs);
+                    }
+                }
+                $body = substituteTemplates($body, $subs);
+            }
+
+            return expandPhpTypeAliases(
+                $body,
+                $allAliases,
+                $classMeta,
+                (string) ($resolved['file'] ?? $file),
+                (int) ($resolved['line'] ?? $line),
+                $depth + 1,
+                $visited
+            );
+        }
+    }
+
+    return $clean;
+}
+
+function unwrapArrayElem(string $expr, ?string $keyExpr = null): ?string {
     $clean = trim($expr);
     if ($clean === '') return null;
+    if (str_starts_with($clean, '?')) $clean = ltrim(substr($clean, 1));
+
+    $unions = splitTopSep($clean, '|');
+    if (count($unions) > 1) {
+        foreach ($unions as $branch) {
+            $hit = unwrapArrayElem($branch, $keyExpr);
+            if ($hit !== null && $hit !== 'null') return $hit;
+        }
+        return null;
+    }
+
     if (str_ends_with($clean, '[]')) {
         return trim(substr($clean, 0, -2));
+    }
+
+    if (preg_match('/^(?:array|non-empty-array)\\{([\\s\\S]+)\\}$/', $clean, $sm)) {
+        $fields = splitTopCommas($sm[1]);
+        $nextIdx = 0;
+        $allVals = [];
+        foreach ($fields as $field) {
+            $f = trim($field);
+            if ($f === '' || str_starts_with($f, '...')) continue;
+            if (preg_match('/^[\\\'"]?([a-zA-Z0-9_-]+)[\\\'"]?\\??\\s*:(?!:)\\s*([\\s\\S]+)$/', $f, $fm)) {
+                $fKey = $fm[1];
+                $fVal = trim($fm[2]);
+                if (ctype_digit($fKey)) $nextIdx = max($nextIdx, (int) $fKey + 1);
+            } else {
+                $fKey = (string) ($nextIdx++);
+                $fVal = $f;
+            }
+            if ($keyExpr !== null && $fKey === $keyExpr) {
+                return $fVal;
+            }
+            if (!in_array($fVal, $allVals, true)) $allVals[] = $fVal;
+        }
+        return ($keyExpr === null && count($allVals) === 1) ? $allVals[0] : null;
     }
     [$base, $args] = parseGenericExpr($clean);
     $lb = strtolower($base);
@@ -3663,7 +3849,9 @@ if ($ast !== null) {
             $resolveExpr = function ($expr, array $varTypes, ?string $enclosingClassFqcn, array $nsCtx, ?string $expectedType = null) use (
                 &$resolveExpr,
                 &$classMeta,
-                &$workspaceFunctions
+                &$workspaceFunctions,
+                &$workspaceTypeAliases,
+                $activeFile
             ): ?string {
                 if ($expr instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($expr->name)) {
                     if ($expr->name === 'this') return $enclosingClassFqcn;
@@ -3726,7 +3914,16 @@ if ($ast !== null) {
                 }
                 if ($expr instanceof \\PhpParser\\Node\\Expr\\ArrayDimFetch) {
                     $base = $resolveExpr($expr->var, $varTypes, $enclosingClassFqcn, $nsCtx);
-                    return $base !== null ? unwrapArrayElem($base) : null;
+                    if ($base === null) return null;
+                    $dimKey = null;
+                    if ($expr->dim instanceof \\PhpParser\\Node\\Scalar\\String_) {
+                        $dimKey = $expr->dim->value;
+                    } elseif ($expr->dim instanceof \\PhpParser\\Node\\Scalar\\Int_ || $expr->dim instanceof \\PhpParser\\Node\\Scalar\\LNumber) {
+                        $dimKey = (string) $expr->dim->value;
+                    }
+                    $expandedBase = expandPhpTypeAliases($base, $workspaceTypeAliases, $classMeta, $activeFile, $expr->getStartLine());
+                    $elem = unwrapArrayElem($expandedBase, $dimKey);
+                    return $elem !== null ? expandPhpTypeAliases($elem, $workspaceTypeAliases, $classMeta, $activeFile, $expr->getStartLine()) : null;
                 }
                 if (
                     ($expr instanceof \\PhpParser\\Node\\Expr\\PropertyFetch || $expr instanceof \\PhpParser\\Node\\Expr\\NullsafePropertyFetch) &&
@@ -3734,6 +3931,7 @@ if ($ast !== null) {
                 ) {
                     $ownerType = $resolveExpr($expr->var, $varTypes, $enclosingClassFqcn, $nsCtx);
                     if ($ownerType === null) return null;
+                    $ownerType = expandPhpTypeAliases($ownerType, $workspaceTypeAliases, $classMeta, $activeFile, $expr->getStartLine());
                     [$baseCls, $args] = parseGenericExpr($ownerType);
                     $cap = collectClassCapabilities($baseCls, $classMeta);
                     $pName = $expr->name->toString();
@@ -3751,6 +3949,7 @@ if ($ast !== null) {
                 ) {
                     $ownerType = $resolveExpr($expr->var, $varTypes, $enclosingClassFqcn, $nsCtx);
                     if ($ownerType === null) return null;
+                    $ownerType = expandPhpTypeAliases($ownerType, $workspaceTypeAliases, $classMeta, $activeFile, $expr->getStartLine());
                     [$baseCls, $args] = parseGenericExpr($ownerType);
                     $cap = collectClassCapabilities($baseCls, $classMeta);
                     $ml = strtolower($expr->name->toString());
@@ -3920,7 +4119,9 @@ if ($ast !== null) {
                 $emitNodeDiag,
                 $resolveExpr,
                 $docLexer,
-                $phpDocParser
+                $phpDocParser,
+                $workspaceTypeAliases,
+                $activeFile
             ) extends \\PhpParser\\NodeVisitorAbstract {
                 public array $workspaceClasses;
                 public array $workspaceByShort;
@@ -3933,6 +4134,8 @@ if ($ast !== null) {
                 public $resolveExpr;
                 public $docLexer;
                 public $phpDocParser;
+                public array $workspaceTypeAliases;
+                public string $activeFile;
                 public array $varScopeStack = [[]];
                 public array $definedScopeStack = [[]];
                 public array $scopeDisabledStack = [false];
@@ -3961,7 +4164,9 @@ if ($ast !== null) {
                     callable $emitNodeDiag,
                     callable $resolveExpr,
                     $docLexer,
-                    $phpDocParser
+                    $phpDocParser,
+                    array &$wta,
+                    string $activeFile
                 ) {
                     $this->workspaceClasses = &$wc;
                     $this->workspaceByShort = &$wbs;
@@ -3974,6 +4179,8 @@ if ($ast !== null) {
                     $this->resolveExpr = $resolveExpr;
                     $this->docLexer = $docLexer;
                     $this->phpDocParser = $phpDocParser;
+                    $this->workspaceTypeAliases = &$wta;
+                    $this->activeFile = $activeFile;
                 }
 
                 private function currentClass(): ?string {
@@ -4636,6 +4843,7 @@ if ($ast !== null) {
                         $idx = count($this->varScopeStack) - 1;
                         $recvType = ($this->resolveExpr)($node->var, $this->varScopeStack[$idx], $this->currentClass(), $nsCtx);
                         if ($recvType !== null) {
+                            $recvType = expandPhpTypeAliases($recvType, $this->workspaceTypeAliases, $this->classMeta, $this->activeFile, $node->getStartLine());
                             [$baseCls] = parseGenericExpr($recvType);
                             if (classLikeExists($baseCls, $this->workspaceClasses)) {
                                 $cap = collectClassCapabilities($baseCls, $this->classMeta);
@@ -4664,6 +4872,7 @@ if ($ast !== null) {
                         $idx = count($this->varScopeStack) - 1;
                         $recvType = ($this->resolveExpr)($node->var, $this->varScopeStack[$idx], $this->currentClass(), $nsCtx);
                         if ($recvType !== null) {
+                            $recvType = expandPhpTypeAliases($recvType, $this->workspaceTypeAliases, $this->classMeta, $this->activeFile, $node->getStartLine());
                             [$baseCls] = parseGenericExpr($recvType);
                             if (classLikeExists($baseCls, $this->workspaceClasses)) {
                                 $cap = collectClassCapabilities($baseCls, $this->classMeta);

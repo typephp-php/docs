@@ -59,7 +59,7 @@ function getIgnoredCodeRanges(text: string): Array<{ from: number; to: number }>
     const ch = text[i];
     const next = text[i + 1];
 
-    if ((ch === '/' && next === '/') || ch === '#') {
+    if ((ch === '/' && next === '/') || (ch === '#' && next !== '[')) {
       ranges.push({ from: i, to: len });
       break;
     }
@@ -235,7 +235,7 @@ function processMethodDocblock(baseOffset: number, afterTagText: string, lineTok
     lineTokens.push({
       from: baseOffset + staticPos,
       to: baseOffset + staticPos + 6,
-      deco: selfStaticDeco
+      deco: keywordDeco
     });
     searchOffset = staticPos + 6;
   }
@@ -279,6 +279,53 @@ function processMethodDocblock(baseOffset: number, afterTagText: string, lineTok
 function tokenizePhpCode(lineFrom: number, text: string, lineTokens: LineToken[]) {
   const ignored = getIgnoredCodeRanges(text);
   let match: RegExpExecArray | null;
+
+  // Ensure double-quoted strings with escapes (e.g. "\n", "\n\n") match Source view green
+  const interpRegex =
+    /(\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{1,2}|\\[0-7]{1,3}|\\[nrtvef\\$"])|(\{\$(?:[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:->[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*|\[[^\]]*\])*)\})|(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)/g;
+  for (const r of ignored) {
+    if (text[r.from] !== '"') continue;
+    const strText = text.slice(r.from, r.to);
+    interpRegex.lastIndex = 0;
+    let cursor = 0;
+    let im: RegExpExecArray | null;
+    while ((im = interpRegex.exec(strText)) !== null) {
+      const [, esc, bracedVar, simpleVar] = im;
+      if (esc) continue;
+      if (im.index > cursor) {
+        lineTokens.push({ from: lineFrom + r.from + cursor, to: lineFrom + r.from + im.index, deco: stringDeco });
+      }
+      const absStart = lineFrom + r.from + im.index;
+      if (bracedVar) {
+        const inner = bracedVar.slice(1, -1);
+        const vm = /^(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)(.*)$/.exec(inner);
+        lineTokens.push({ from: absStart, to: absStart + 1, deco: operatorDeco });
+        if (vm) {
+          lineTokens.push({
+            from: absStart + 1,
+            to: absStart + 1 + vm[1].length,
+            deco: vm[1] === '$this' ? thisDeco : varDeco,
+          });
+          if (vm[2]) {
+            lineTokens.push({ from: absStart + 1 + vm[1].length, to: absStart + bracedVar.length - 1, deco: operatorDeco });
+          }
+        } else {
+          lineTokens.push({ from: absStart + 1, to: absStart + bracedVar.length - 1, deco: varDeco });
+        }
+        lineTokens.push({ from: absStart + bracedVar.length - 1, to: absStart + bracedVar.length, deco: operatorDeco });
+      } else if (simpleVar) {
+        lineTokens.push({
+          from: absStart,
+          to: absStart + simpleVar.length,
+          deco: simpleVar === '$this' ? thisDeco : varDeco,
+        });
+      }
+      cursor = interpRegex.lastIndex;
+    }
+    if (cursor < strText.length) {
+      lineTokens.push({ from: lineFrom + r.from + cursor, to: lineFrom + r.to, deco: stringDeco });
+    }
+  }
 
   const strictTypesMatch = /\b(strict_types)\b/.exec(text);
   if (strictTypesMatch && !isInsideIgnored(strictTypesMatch.index, strictTypesMatch.index + 12, ignored)) {
@@ -403,6 +450,15 @@ function tokenizePhpCode(lineFrom: number, text: string, lineTokens: LineToken[]
     const twoCharsBefore = startPos > 1 ? text.slice(startPos - 2, startPos) : '';
     if (twoCharsBefore === '->' || twoCharsBefore === '?->' || prevChar === '$') {
       continue;
+    }
+    if (word === 'static') {
+      const before = text.slice(0, startPos);
+      const after = text.slice(startPos + 6);
+      const isClassRef =
+        /^\s*::/.test(after) ||
+        /\bnew\s+$/.test(before) ||
+        /:\s*\??\s*$/.test(before);
+      if (!isClassRef) continue;
     }
     lineTokens.push({ from, to, deco: selfStaticDeco });
   }

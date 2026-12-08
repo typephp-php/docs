@@ -106,7 +106,7 @@ const baseTheme = EditorView.theme({
   '.cm-php-self-static, .cm-php-self-static *': { color: '#e5c07b !important', fontStyle: 'italic !important', fontWeight: '600 !important' },
   '.cm-php-property, .cm-php-property *': { color: '#cbd3dd !important', fontWeight: '500 !important' },
   '.cm-phpdoc-primitive, .cm-phpdoc-primitive *': { color: '#56b6c2 !important', fontWeight: '600 !important', fontStyle: 'normal !important' },
-  '.cm-php-keyword, .cm-php-keyword *': { color: '#c678dd !important', fontWeight: '700 !important' },
+  '.cm-php-keyword, .cm-php-keyword *': { color: '#c678dd !important', fontWeight: '600 !important' },
 });
 
 onMounted(() => {
@@ -494,7 +494,7 @@ defineExpose({
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-php-keyword),
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-php-keyword) * {
   color: #a626a4 !important;
-  font-weight: 700 !important;
+  font-weight: 600 !important;
 }
 
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-primitive),

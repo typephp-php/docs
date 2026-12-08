@@ -931,6 +931,8 @@ function enrichActiveClassFromWasm(target: IndexedClass, wasmCls: IndexedClass):
       if (!existing.templateParams && wm.templateParams) {
         existing.templateParams = wm.templateParams;
       }
+    } else {
+      target.methods.set(name, { ...wm, ownerFqcn: target.fqcn });
     }
   }
 
@@ -946,6 +948,8 @@ function enrichActiveClassFromWasm(target: IndexedClass, wasmCls: IndexedClass):
       if (!existing.templateParams && wm.templateParams) {
         existing.templateParams = wm.templateParams;
       }
+    } else {
+      target.staticMethods.set(name, { ...wm, ownerFqcn: target.fqcn });
     }
   }
 
@@ -954,6 +958,8 @@ function enrichActiveClassFromWasm(target: IndexedClass, wasmCls: IndexedClass):
     if (existing) {
       if (!existing.rawType && wp.rawType) existing.rawType = wp.rawType;
       if (!existing.docType && wp.docType) existing.docType = wp.docType;
+    } else {
+      target.properties.set(name, { ...wp, ownerFqcn: target.fqcn });
     }
   }
 
@@ -962,6 +968,19 @@ function enrichActiveClassFromWasm(target: IndexedClass, wasmCls: IndexedClass):
     if (existing) {
       if (!existing.rawType && wp.rawType) existing.rawType = wp.rawType;
       if (!existing.docType && wp.docType) existing.docType = wp.docType;
+    } else {
+      target.staticProperties.set(name, { ...wp, ownerFqcn: target.fqcn });
+    }
+  }
+
+  for (const [name, wc] of wasmCls.constants) {
+    if (!target.constants.has(name)) {
+      target.constants.set(name, { ...wc, ownerFqcn: target.fqcn });
+    }
+  }
+  for (const [name, wec] of wasmCls.cases) {
+    if (!target.cases.has(name)) {
+      target.cases.set(name, { ...wec, ownerFqcn: target.fqcn });
     }
   }
 }
@@ -1908,7 +1927,10 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       const isClosure = fnName === '';
       const beforeFn = codeText.slice(0, fnOpenMatch.index);
       const isStatic = /\bstatic\b/.test(beforeFn);
-      const fnTmpls = new Set<string>(activeClass ? activeClass.templateParams : []);
+      const hostClassForFn =
+        activeClass ??
+        (pendingClass && beforeFn.includes('{') ? pendingClass : null);
+      const fnTmpls = new Set<string>(hostClassForFn ? hostClassForFn.templateParams : []);
       const methodTmpls: string[] = [];
       const fnDocParams = new Map<string, { type: string; prio: number }>();
       let docRetType: string | undefined;
@@ -1923,9 +1945,9 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         }
       }
 
-      const inheritedAliasNames = collectActiveAliasNames(activeClass);
+      const inheritedAliasNames = collectActiveAliasNames(hostClassForFn);
       const fnFqcnForAlias =
-        !activeClass && fnName
+        !hostClassForFn && fnName
           ? activeNs.name
             ? `${activeNs.name}\\${fnName}`
             : fnName
@@ -1935,19 +1957,19 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         sourceFile,
         activeNs,
         {
-          scopeKind: activeClass && fnName ? 'method' : isClosure ? 'closure' : 'function',
+          scopeKind: hostClassForFn && fnName ? 'method' : isClosure ? 'closure' : 'function',
           scopeStartLine: memberDocStartLine,
           scopeEndLine: lines.length,
-          ownerFqcn: activeClass?.fqcn,
-          ownerParent: activeClass?.parents[0],
-          ownerMethod: activeClass && fnName ? fnName : undefined,
+          ownerFqcn: hostClassForFn?.fqcn,
+          ownerParent: hostClassForFn?.parents[0],
+          ownerMethod: hostClassForFn && fnName ? fnName : undefined,
           ownerFunction: fnFqcnForAlias,
         },
         fnTmpls,
         inheritedAliasNames
       );
       registerAliases(fnAliasesList);
-      const fnAliasSet = collectActiveAliasNames(activeClass, fnAliasesList);
+      const fnAliasSet = collectActiveAliasNames(hostClassForFn, fnAliasesList);
 
       for (const pt of memberDocTags) {
         if (/@(?:phpstan-|psalm-)?return$/.test(pt.tag)) {
@@ -2013,7 +2035,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         isClosure,
         isStatic,
         visibility: parseMemberVisibility(beforeFn),
-        hostClass: activeClass,
+        hostClass: hostClassForFn,
         startLine: lineNum,
         parenDepth: 0,
         fnDocParams,

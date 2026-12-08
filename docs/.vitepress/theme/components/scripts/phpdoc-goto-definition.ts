@@ -12,6 +12,7 @@ import { forEachDiagnostic } from '@codemirror/lint';
 import {
   extractShapeFields,
   parseGenericTypeExpr,
+  parseTypeAliasDecl,
   readBalancedGroup,
   substituteTemplates,
 } from './php-type-algebra';
@@ -210,8 +211,23 @@ function constToTarget(c: IndexedConstant): DefinitionTarget {
   };
 }
 
-function aliasToTarget(a: IndexedTypeAlias, project: ProjectIndex): DefinitionTarget {
+function aliasToTarget(
+  a: IndexedTypeAlias,
+  project: ProjectIndex,
+  instantiatedExpr?: string,
+  scopeCtx?: { file: string; line: number }
+): DefinitionTarget {
   const resolved = a.isImport ? resolveTypeAliasDefinition(a, project) : null;
+  let inferredType = resolved?.docType || undefined;
+
+  const exprToExpand = instantiatedExpr || (!a.templateParams?.length ? a.name : undefined);
+  if (exprToExpand && scopeCtx) {
+    const expanded = expandTypeAliases(exprToExpand, project, 0, scopeCtx);
+    if (expanded && expanded !== exprToExpand && expanded !== a.docType) {
+      inferredType = expanded;
+    }
+  }
+
   return {
     file: a.sourceFile,
     line: a.line,
@@ -219,7 +235,7 @@ function aliasToTarget(a: IndexedTypeAlias, project: ProjectIndex): DefinitionTa
     name: a.name,
     signature: a.signature,
     docType: a.docType || undefined,
-    inferredType: resolved?.docType || undefined,
+    inferredType,
   };
 }
 
@@ -279,7 +295,75 @@ function resolveSymbolAtPos(
   if (pos < 0 || pos > view.state.doc.length) return null;
 
   const zone = getCursorZone(view.state.doc, pos);
-  if (zone === 'lineComment' || zone === 'blockComment' || zone === 'string') {
+  if (zone === 'lineComment' || zone === 'blockComment') {
+    return null;
+  }
+
+  if (zone === 'string') {
+    if (mode !== 'hover') return null;
+    const line = view.state.doc.lineAt(pos);
+    const col = pos - line.from;
+    const text = line.text;
+
+    // Hover preview for array shape keys inside $expr['key']
+    let qStart = col;
+    while (qStart > 0 && /[a-zA-Z0-9_-]/.test(text[qStart - 1])) qStart--;
+    let qEnd = col;
+    while (qEnd < text.length && /[a-zA-Z0-9_-]/.test(text[qEnd])) qEnd++;
+    const keyName = text.slice(qStart, qEnd);
+    const quote = qStart > 0 ? text[qStart - 1] : '';
+    if (
+      keyName &&
+      (quote === "'" || quote === '"') &&
+      text[qEnd] === quote &&
+      qStart >= 2 &&
+      text[qStart - 2] === '['
+    ) {
+      const project = buildProjectIndex(
+        view.state.doc,
+        getProjectContext ? getProjectContext() : undefined
+      );
+      const { activeBlock, enclosingClass, varTypes } = computeEffectiveVarTypes(
+        project,
+        line.number,
+        true,
+        view.state.doc
+      );
+      const scopeCtx = { file: project.activeFile, line: line.number, activeBlock };
+      const bracketPos = line.from + qStart - 2;
+      const chainExpr = extractArrowChainBeforePos(view.state.doc, bracketPos);
+      if (chainExpr) {
+        const exprType = resolveExpressionType(
+          chainExpr,
+          enclosingClass,
+          activeBlock,
+          varTypes,
+          project,
+          0,
+          undefined,
+          scopeCtx
+        );
+        if (exprType) {
+          const expanded = expandTypeAliases(exprType, project, 0, scopeCtx);
+          const hitField = extractShapeFields(expanded, 'array').find((f) => f.key === keyName);
+          if (hitField) {
+            return {
+              from: line.from + qStart,
+              to: line.from + qEnd,
+              target: {
+                file: project.activeFile,
+                line: line.number,
+                kind: 'property',
+                name: hitField.key,
+                signature: `${hitField.key}${hitField.optional ? '?' : ''}: ${hitField.type}`,
+                inferredType: hitField.type,
+                canNavigate: false,
+              },
+            };
+          }
+        }
+      }
+    }
     return null;
   }
 
@@ -379,6 +463,13 @@ function resolveSymbolAtPos(
         displayType = cls.fqcn;
       }
     }
+    let expandedAliasType: string | undefined;
+    if (resolvedType) {
+      const expanded = expandTypeAliases(resolvedType, project, 0, scopeCtx);
+      if (expanded && expanded !== resolvedType) {
+        expandedAliasType = expanded;
+      }
+    }
 
     const hit = finalizeHit(
       {
@@ -387,7 +478,8 @@ function resolveSymbolAtPos(
         kind: 'variable',
         name: varName,
         signature: varName,
-        inferredType: displayType,
+        docType: expandedAliasType ? displayType : undefined,
+        inferredType: expandedAliasType || displayType,
       },
       true
     );
@@ -566,13 +658,43 @@ function resolveSymbolAtPos(
         if (origin) return finalizeHit(aliasToTarget(origin, project), true);
       }
     }
+
+    const curAliasDeclMatch = /@(?:phpstan-|psalm-)?type\s+([\s\S]+)$/.exec(text);
+    if (curAliasDeclMatch) {
+      const parsedDecl = parseTypeAliasDecl(curAliasDeclMatch[1]);
+      if (parsedDecl && parsedDecl.templateParams.includes(word)) {
+        const tmplIdx = parsedDecl.templateParams.indexOf(word);
+        const declStr = parsedDecl.templateDecls[tmplIdx] || word;
+        return finalizeHit(
+          {
+            file: activeFile,
+            line: line.number,
+            kind: 'type',
+            name: word,
+            signature: `template ${declStr}`,
+            docType: `in ${parsedDecl.name}`,
+          },
+          true
+        );
+      }
+    }
   }
 
   const visibleAliases = !qualPrefixMatch
     ? getVisibleTypeAliases(project, activeFile, line.number)
     : null;
   const alias = visibleAliases?.get(word);
-  if (alias) return finalizeHit(aliasToTarget(alias, project), true);
+  if (alias) {
+    let instantiatedExpr: string | undefined;
+    const restAfterWord = text.slice(end);
+    if (restAfterWord.startsWith('<')) {
+      const closeAngle = readBalancedGroup(restAfterWord, 0, '<', '>');
+      if (closeAngle !== -1) {
+        instantiatedExpr = `${word}${restAfterWord.slice(0, closeAngle + 1)}`;
+      }
+    }
+    return finalizeHit(aliasToTarget(alias, project, instantiatedExpr, scopeCtx), true);
+  }
 
   const cls = resolveClassInfo(qualifiedWord, activeBlock, project);
   if (cls) {
