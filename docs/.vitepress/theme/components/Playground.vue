@@ -86,10 +86,12 @@
         :report="report"
         :is-report-mode-active="config.onViolation === 'report'"
         :report-view-mode="reportViewMode"
+        :available-files="fileNames"
         @clear="clearConsole"
         @clear-report="clearReport"
         @update:report-view-mode="onReportViewModeUpdate"
         @toggle-position="toggleLayoutPosition"
+        @jump-to-line="onJumpToLocation"
       />
     </main>
   </div>
@@ -776,6 +778,29 @@ function onNavigateToDefinition(target: DefinitionTarget) {
   }
   nextTick(() => {
     (editorRef.value as any)?.jumpToLine?.(target.line);
+  });
+}
+
+function onJumpToLocation(loc: { file: string; line: number }) {
+  const resolvedFile =
+    files.value[loc.file] !== undefined
+      ? loc.file
+      : loc.file === 'playground.php'
+        ? 'index.php'
+        : activeFile.value;
+
+  if (viewMode.value !== 'source') {
+    viewMode.value = 'source';
+  }
+  if (activeFile.value !== resolvedFile && files.value[resolvedFile] !== undefined) {
+    activeFile.value = resolvedFile;
+    diagnostics.value = [];
+    persistDraft();
+    triggerTransform();
+    scheduleLint(true);
+  }
+  nextTick(() => {
+    (editorRef.value as any)?.jumpToLine?.(loc.line);
   });
 }
 

@@ -167,8 +167,10 @@
     <PlaygroundOutput v-if="hasRun" mode="embedded" :stdout="stdout" :stderr="stderr" :exit-code="exitCode"
       :duration="duration" :status-message="statusMessage" :boot-progress="bootProgress" :is-running="isRunning" :show-stop="showStopButton" :show-busy="isBriefBusy" :report="report"
       :is-report-mode-active="localConfig.onViolation === 'report'" :report-view-mode="snippetReportViewMode"
+      :available-files="isMultiFile ? fileNames : ['index.php']"
       @run="runSnippet" @stop="stopSnippet" @clear="clearConsole" @clear-report="report = null"
-      @update:report-view-mode="snippetReportViewMode = $event" @close="hasRun = false" />
+      @update:report-view-mode="snippetReportViewMode = $event" @close="hasRun = false"
+      @jump-to-line="onJumpToLocation" />
   </div>
 </template>
 
@@ -561,6 +563,21 @@ function onNavigateToDefinition(target: DefinitionTarget) {
   }
   nextTick(() => {
     (snippetEditorRef.value as any)?.jumpToLine?.(target.line);
+  });
+}
+
+function onJumpToLocation(loc: { file: string; line: number }) {
+  if (isMultiFile.value && editableFiles.value[loc.file] !== undefined && activeFile.value !== loc.file) {
+    selectFile(loc.file);
+  }
+  if (currentView.value !== 'edit') {
+    hasMountedEditor.value = true;
+    currentView.value = 'edit';
+    scheduleLint(true);
+  }
+  nextTick(() => {
+    (snippetEditorRef.value as any)?.measure?.();
+    (snippetEditorRef.value as any)?.jumpToLine?.(loc.line);
   });
 }
 

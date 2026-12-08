@@ -203,12 +203,25 @@
           </div>
         </div>
 
-        <pre v-if="stdout" class="stdout-stream">{{ stdout }}</pre>
+        <pre v-if="stdout" class="stdout-stream"><template v-for="(seg, sIdx) in parsedStdoutSegments" :key="sIdx"><button
+              v-if="seg.type === 'link'"
+              type="button"
+              class="trace-line-link"
+              :title="`Jump to ${seg.file}:${seg.line}`"
+              @click="jumpTo(seg.file, seg.line)"
+            >{{ seg.text }}</button><template v-else>{{ seg.text }}</template></template></pre>
 
         <!-- Segmented STDERR Output -->
         <template v-for="(block, idx) in parsedStderrBlocks" :key="idx">
           <pre
-            :class="['stderr-stream', block.type === 'warning' ? 'is-warning' : 'is-error']">{{ block.content }}</pre>
+            :class="['stderr-stream', block.type === 'warning' ? 'is-warning' : 'is-error']"
+          ><template v-for="(seg, sIdx) in block.segments" :key="sIdx"><button
+              v-if="seg.type === 'link'"
+              type="button"
+              class="trace-line-link"
+              :title="`Jump to ${seg.file}:${seg.line}`"
+              @click="jumpTo(seg.file, seg.line)"
+            >{{ seg.text }}</button><template v-else>{{ seg.text }}</template></template></pre>
         </template>
 
         <div v-if="!stdout && !stderr && !isRunning && exitCode === null" class="empty-state">
@@ -276,7 +289,15 @@
           <div v-if="reportViewMode === 'cards'" class="violation-cards-scroll">
             <div v-for="(v, idx) in report.violations" :key="idx" class="violation-card">
               <div class="card-meta-line">
-                <span class="badge-pill line-badge">Line {{ v.line }}</span>
+                <button
+                  type="button"
+                  class="badge-pill line-badge line-badge-link"
+                  :title="`Jump to ${v.file || 'index.php'}:${v.line}`"
+                  @click="jumpTo(v.file || 'index.php', v.line)"
+                >
+                  {{ formatReportLocation(v.file, v.line) }}
+                  <span class="line-link-arrow" aria-hidden="true">↗</span>
+                </button>
                 <span class="badge-pill kind-badge">{{ v.kind }}</span>
                 <span class="card-target-name">{{ v.target }}</span>
                 <span class="card-func-name">{{ v.function }}</span>
@@ -341,6 +362,7 @@ const props = withDefaults(defineProps<{
   isReportModeActive?: boolean;
   reportViewMode?: 'cards' | 'json';
   mode?: 'drawer' | 'embedded';
+  availableFiles?: string[];
 }>(), {
   position: 'bottom',
   bootProgress: 100,
@@ -348,6 +370,7 @@ const props = withDefaults(defineProps<{
   isReportModeActive: false,
   reportViewMode: 'cards',
   mode: 'drawer',
+  availableFiles: undefined,
 });
 
 const emit = defineEmits<{
@@ -358,6 +381,7 @@ const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'run'): void;
   (e: 'stop'): void;
+  (e: 'jump-to-line', loc: { file: string; line: number }): void;
 }>();
 
 const activeTab = ref<'console' | 'report'>('console');
@@ -410,9 +434,73 @@ const totalReportViolations = computed(() => {
   return props.report?.summary?.total_violations ?? 0;
 });
 
+type OutputSegment =
+  | { type: 'text'; text: string }
+  | { type: 'link'; text: string; file: string; line: number };
+
+const LOCATION_LINK_REGEX =
+  /((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:php|stub))(?:\s+on\s+line\s+(\d+)|\((\d+)\)|:(\d+))/g;
+
+function isNavigableFile(file: string): boolean {
+  if (!props.availableFiles || props.availableFiles.length === 0) return true;
+  if (file === 'playground.php') return true;
+  return props.availableFiles.includes(file);
+}
+
+function parseOutputSegments(text: string): OutputSegment[] {
+  if (!text) return [];
+  const segments: OutputSegment[] = [];
+  let lastIdx = 0;
+  LOCATION_LINK_REGEX.lastIndex = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = LOCATION_LINK_REGEX.exec(text)) !== null) {
+    const file = m[1];
+    const line = Number(m[2] || m[3] || m[4]);
+    if (!line || line < 1 || !isNavigableFile(file)) {
+      continue;
+    }
+    if (m.index > lastIdx) {
+      segments.push({ type: 'text', text: text.slice(lastIdx, m.index) });
+    }
+    segments.push({ type: 'link', text: m[0], file, line });
+    lastIdx = LOCATION_LINK_REGEX.lastIndex;
+  }
+
+  if (lastIdx < text.length) {
+    segments.push({ type: 'text', text: text.slice(lastIdx) });
+  }
+  return segments;
+}
+
+function formatReportLocation(file: string | undefined, line: number): string {
+  if (
+    file &&
+    file !== 'playground.php' &&
+    file !== 'index.php' &&
+    props.availableFiles &&
+    props.availableFiles.length > 1
+  ) {
+    return `${file}:${line}`;
+  }
+  return `Line ${line}`;
+}
+
+function jumpTo(file: string, line: number) {
+  if (isMaximized.value) {
+    isMaximized.value = false;
+  }
+  emit('jump-to-line', { file, line });
+}
+
+const parsedStdoutSegments = computed<OutputSegment[]>(() =>
+  parseOutputSegments(props.stdout)
+);
+
 interface StderrBlock {
   type: 'warning' | 'error';
   content: string;
+  segments: OutputSegment[];
 }
 
 const parsedStderrBlocks = computed<StderrBlock[]>(() => {
@@ -437,21 +525,21 @@ const parsedStderrBlocks = computed<StderrBlock[]>(() => {
         currentBlock.content += '\n' + line;
       } else {
         if (currentBlock) blocks.push(currentBlock);
-        currentBlock = { type: 'warning', content: line };
+        currentBlock = { type: 'warning', content: line, segments: [] };
       }
     } else if (isErrorHeader(trimmed)) {
       if (currentBlock && currentBlock.type === 'error') {
         currentBlock.content += '\n' + line;
       } else {
         if (currentBlock) blocks.push(currentBlock);
-        currentBlock = { type: 'error', content: line };
+        currentBlock = { type: 'error', content: line, segments: [] };
       }
     } else {
       if (currentBlock) {
         currentBlock.content += '\n' + line;
       } else if (trimmed !== '') {
         const fallbackType = (props.exitCode !== null && props.exitCode !== 0) ? 'error' : 'warning';
-        currentBlock = { type: fallbackType, content: line };
+        currentBlock = { type: fallbackType, content: line, segments: [] };
       }
     }
   }
@@ -460,7 +548,10 @@ const parsedStderrBlocks = computed<StderrBlock[]>(() => {
     blocks.push(currentBlock);
   }
 
-  return blocks;
+  return blocks.map((b) => ({
+    ...b,
+    segments: parseOutputSegments(b.content),
+  }));
 });
 
 watch(
@@ -1070,6 +1161,28 @@ defineExpose({
   border-left-color: #dc2626;
 }
 
+.trace-line-link {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.trace-line-link:hover {
+  text-decoration-style: solid;
+  background: rgba(56, 189, 248, 0.18);
+}
+
 .empty-state {
   display: flex;
   align-items: center;
@@ -1292,6 +1405,24 @@ defineExpose({
   background: var(--vp-c-bg-mute);
   color: var(--vp-c-text-1);
   border: 1px solid var(--vp-c-divider);
+}
+
+.line-badge-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.line-badge-link:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+.line-link-arrow {
+  font-size: 9px;
+  opacity: 0.75;
 }
 
 .kind-badge {
