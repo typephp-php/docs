@@ -9,6 +9,7 @@ import { Text, type ChangeSpec } from '@codemirror/state';
 import {
   extractShapeFields,
   extractStringLiterals,
+  parseTypeAliasDecl,
   parseGenericTypeExpr,
 } from './php-type-algebra';
 import {
@@ -22,6 +23,8 @@ import {
   findDocblockTargetScope,
   findEnclosingArrayLiteralContext,
   findEnclosingCallContext,
+  getVisibleTypeAliases,
+  resolveTypeAliasDefinition,
   resolveClassInfo,
   resolveExpressionType,
   type FileSymbolIndex,
@@ -211,6 +214,8 @@ const PHPDOC_TYPE_COMPLETIONS: Completion[] = [
   { label: 'literal-string', type: 'type', detail: 'Literal string', boost: 1 },
   { label: 'class-string', type: 'type', detail: 'Existing class name', boost: 2 },
   { label: 'class-string<T>', type: 'type', detail: 'Subclass of T', boost: 2, apply: insertBracketed('class-string<', '>', '<') },
+  { label: 'class-string-map<T, V>', type: 'type', detail: 'Dependent class-string map', boost: 2, apply: insertBracketed('class-string-map<', '>', '<') },
+  { label: 'new<T>', type: 'type', detail: 'Instance of class-string T', boost: 2, apply: insertBracketed('new<', '>', '<') },
   { label: 'interface-string', type: 'type', detail: 'Existing interface', boost: 1 },
   { label: 'trait-string', type: 'type', detail: 'Existing trait', boost: 1 },
   { label: 'enum-string', type: 'type', detail: 'Existing enum', boost: 1 },
@@ -219,6 +224,7 @@ const PHPDOC_TYPE_COMPLETIONS: Completion[] = [
   { label: 'non-negative-float', type: 'type', detail: 'float >= 0.0', boost: 1 },
   { label: 'non-positive-float', type: 'type', detail: 'float <= 0.0', boost: 1 },
   { label: 'non-zero-float', type: 'type', detail: 'float != 0.0', boost: 1 },
+  { label: 'finite-float', type: 'type', detail: 'Finite float (not INF/NAN)', boost: 1 },
   { label: 'list<T>', type: 'type', detail: '0-indexed sequential list', boost: 2, apply: insertBracketed('list<', '>', '<') },
   { label: 'non-empty-list<T>', type: 'type', detail: 'Non-empty list', boost: 2, apply: insertBracketed('non-empty-list<', '>', '<') },
   { label: 'array<K, V>', type: 'type', detail: 'Typed key-value map', boost: 2, apply: insertBracketed('array<', '>', '<') },
@@ -960,6 +966,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       varCounts,
       varTypes: effectiveVarTypes,
     } = computeEffectiveVarTypes(project, currentLine, false, state.doc);
+    const scopeCtx = { file: activeFile, line: currentLine, activeBlock };
 
     if (zone === 'string') {
       const subKeyMatch = /\[(['"])([a-zA-Z0-9_-]*)$/.exec(lineBeforeCursor);
@@ -975,10 +982,13 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
             enclosingClass,
             activeBlock,
             effectiveVarTypes,
-            project
+            project,
+            0,
+            undefined,
+            scopeCtx
           );
           if (exprType) {
-            const expanded = expandTypeAliases(exprType, project);
+            const expanded = expandTypeAliases(exprType, project, 0, scopeCtx);
             const fields = extractShapeFields(expanded, 'array').filter((f) => !f.isNumericKey);
             if (fields.length > 0) {
               const options: Completion[] = fields.map((f) => ({
@@ -1113,6 +1123,175 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         };
       }
 
+      const importTypeLine = /^\s*\*?\s*@(?:phpstan-|psalm-)?import-type\s+([\s\S]*)$/.exec(
+        lineBeforeCursor
+      );
+      if (importTypeLine) {
+        const afterTag = importTypeLine[1];
+
+        const fromFnMatch = /\bfrom\s+function\s+([a-zA-Z0-9_\\]*)$/.exec(afterTag);
+        if (fromFnMatch) {
+          const fnWithAliases = new Set(
+            project.allTypeAliasesList
+              .filter((a) => a.scopeKind === 'function' && a.ownerFunction)
+              .map((a) => a.ownerFunction!.toLowerCase())
+          );
+          const options: Completion[] = [];
+          for (const fn of project.allFunctions.values()) {
+            if (fn.isBuiltin) continue;
+            const hasAlias = fnWithAliases.has(fn.fqcn.toLowerCase());
+            options.push({
+              label: fn.name,
+              type: 'function',
+              detail: hasAlias
+                ? `${fn.namespace || fn.sourceFile} (has type alias)`
+                : fn.namespace || fn.sourceFile,
+              boost: hasAlias ? 5 : 2,
+              apply: makeAutoImportApply(
+                localSymbols,
+                activeBlock,
+                'function',
+                fn.name,
+                fn.fqcn,
+                fn.namespace,
+                false
+              ),
+            });
+          }
+          return {
+            from: pos - fromFnMatch[1].length,
+            options: dedupeCompletions(options),
+            validFor: /^[a-zA-Z0-9_\\]*$/,
+          };
+        }
+
+        const fromMethodMatch =
+          /\bfrom\s+([a-zA-Z_\\][a-zA-Z0-9_\\]*)::([a-zA-Z0-9_]*)$/.exec(afterTag);
+        if (fromMethodMatch) {
+          const rawCls = fromMethodMatch[1];
+          const typedMethod = fromMethodMatch[2];
+          const lowerCls = rawCls.toLowerCase();
+          const cls =
+            lowerCls === 'self' || lowerCls === 'static'
+              ? enclosingClass
+              : lowerCls === 'parent' && enclosingClass?.parents[0]
+                ? resolveClassInfo(enclosingClass.parents[0], activeBlock, project)
+                : resolveClassInfo(rawCls, activeBlock, project);
+
+          if (cls) {
+            const methodsWithAliases = new Set(
+              project.allTypeAliasesList
+                .filter(
+                  (a) =>
+                    a.scopeKind === 'method' &&
+                    (a.ownerFqcn || '').toLowerCase() === cls.fqcn.toLowerCase() &&
+                    a.ownerMethod
+                )
+                .map((a) => a.ownerMethod!.toLowerCase())
+            );
+            const members = collectClassHierarchyMembers(cls, activeBlock, project, { enclosingClass });
+            const options: Completion[] = [];
+            for (const m of [...members.methods, ...members.staticMethods]) {
+              const hasAlias = methodsWithAliases.has(m.name.toLowerCase());
+              options.push({
+                label: m.name,
+                type: 'method',
+                detail: hasAlias ? `${cls.name} (has type alias)` : m.detail,
+                boost: hasAlias ? 5 : 2,
+              });
+            }
+            return {
+              from: pos - typedMethod.length,
+              options: dedupeCompletions(options, true),
+              validFor: /^[a-zA-Z0-9_]*$/,
+            };
+          }
+        }
+
+        const fromTargetMatch = /\bfrom\s+([a-zA-Z0-9_\\]*)$/.exec(afterTag);
+        if (fromTargetMatch) {
+          const classesWithAliases = new Set(
+            project.allTypeAliasesList
+              .filter((a) => (a.scopeKind === 'class' || a.scopeKind === 'method') && a.ownerFqcn)
+              .map((a) => a.ownerFqcn!.toLowerCase())
+          );
+          const options: Completion[] = [
+            { label: 'function', apply: 'function ', type: 'keyword', detail: 'Import from function', boost: 4 },
+          ];
+          if (enclosingClass) {
+            options.push({ label: 'self::', type: 'keyword', detail: enclosingClass.name, boost: 4 });
+            if (enclosingClass.parents.length > 0) {
+              options.push({ label: 'parent::', type: 'keyword', detail: enclosingClass.parents[0], boost: 3 });
+            }
+          }
+          for (const cls of project.allClassesByFqcn.values()) {
+            if (cls.isBuiltin) continue;
+            const hasAlias = classesWithAliases.has(cls.fqcn.toLowerCase());
+            options.push({
+              label: cls.name,
+              type: cls.kind === 'interface' ? 'interface' : 'class',
+              detail: hasAlias
+                ? `${cls.namespace || cls.sourceFile} (has type alias)`
+                : cls.namespace || cls.sourceFile,
+              boost: hasAlias ? 5 : 2,
+              apply: makeAutoImportApply(
+                localSymbols,
+                activeBlock,
+                'class',
+                cls.name,
+                cls.fqcn,
+                cls.namespace,
+                false
+              ),
+            });
+          }
+          return {
+            from: pos - fromTargetMatch[1].length,
+            options: dedupeCompletions(options),
+            validFor: /^[a-zA-Z0-9_\\]*$/,
+          };
+        }
+
+        const asMatch = /\bfrom\s+(?:function\s+)?[\\a-zA-Z0-9_:()]+\s+([a-zA-Z]*)$/.exec(afterTag);
+        if (asMatch) {
+          return {
+            from: pos - asMatch[1].length,
+            options: [{ label: 'as', apply: 'as ', type: 'keyword', detail: 'Rename imported alias', boost: 4 }],
+            validFor: /^[a-zA-Z]*$/,
+          };
+        }
+
+        const aliasNameMatch = /^([a-zA-Z0-9_]*)$/.exec(afterTag);
+        if (aliasNameMatch) {
+          const options: Completion[] = [];
+          for (const a of project.allTypeAliasesList) {
+            if (a.scopeKind === 'closure') continue;
+            const sourceLabel =
+              a.scopeKind === 'function' && a.ownerFunction
+                ? `from function ${a.ownerFunction.split('\\').pop()}`
+                : a.scopeKind === 'method' && a.ownerFqcn && a.ownerMethod
+                  ? `from ${a.ownerFqcn.split('\\').pop()}::${a.ownerMethod}`
+                  : a.ownerFqcn
+                    ? `from ${a.ownerFqcn.split('\\').pop()}`
+                    : a.sourceFile;
+            options.push({
+              label: a.name,
+              apply: `${a.name} ${sourceLabel}`,
+              type: 'type',
+              detail: sourceLabel,
+              boost: 4,
+            });
+          }
+          if (options.length > 0) {
+            return {
+              from: pos - aliasNameMatch[1].length,
+              options: dedupeCompletions(options),
+              validFor: /^[a-zA-Z0-9_]*$/,
+            };
+          }
+        }
+      }
+
       const docStaticMatch = context.matchBefore(/([a-zA-Z_\\][a-zA-Z0-9_\\]*)::([a-zA-Z0-9_*]*)/);
       if (docStaticMatch) {
         const sepIdx = docStaticMatch.text.lastIndexOf('::');
@@ -1172,11 +1351,42 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       if (typeMatch && (explicit || typeMatch.text.length >= 2)) {
         const options: Completion[] = [];
 
+        const curTypeAliasDecl = /@(?:phpstan-|psalm-)?type\s+([\s\S]+)$/.exec(lineBeforeCursor);
+        if (curTypeAliasDecl) {
+          const parsedCur = parseTypeAliasDecl(curTypeAliasDecl[1]);
+          if (parsedCur?.templateParams.length) {
+            for (const tp of parsedCur.templateParams) {
+              options.push({ label: tp, type: 'type', detail: 'alias template', boost: 5 });
+            }
+          }
+        }
+
         for (const t of localSymbols.templates) {
           options.push({ label: t, type: 'type', detail: 'template', boost: 4 });
         }
-        for (const alias of project.allTypeAliases.values()) {
-          options.push({ label: alias.name, type: 'type', detail: 'type alias', boost: 4 });
+
+        const visibleAliases = getVisibleTypeAliases(project, activeFile, currentLine);
+        for (const alias of visibleAliases.values()) {
+          const resolved = resolveTypeAliasDefinition(alias, project) || alias;
+          const tParams = resolved.templateParams || [];
+          const tDecls = resolved.templateDecls || [];
+          const preview = resolved.docType
+            ? resolved.docType.length > 34
+              ? `${resolved.docType.slice(0, 31)}...`
+              : resolved.docType
+            : 'type alias';
+
+          if (tParams.length > 0) {
+            options.push({
+              label: `${alias.name}<${tDecls.join(', ')}>`,
+              type: 'type',
+              detail: preview,
+              boost: 5,
+              apply: insertBracketed(`${alias.name}<`, '>', '<'),
+            });
+          } else {
+            options.push({ label: alias.name, type: 'type', detail: preview, boost: 5 });
+          }
         }
         for (const cls of project.allClassesByFqcn.values()) {
           if (cls.isBuiltin) continue;
@@ -1366,10 +1576,19 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       const chainExpr = extractArrowChainBeforePos(state.doc, arrowStartPos);
 
       const resolvedExpr = chainExpr
-        ? resolveExpressionType(chainExpr, enclosingClass, activeBlock, effectiveVarTypes, project)
+        ? resolveExpressionType(
+            chainExpr,
+            enclosingClass,
+            activeBlock,
+            effectiveVarTypes,
+            project,
+            0,
+            undefined,
+            scopeCtx
+          )
         : null;
 
-      const expandedExpr = resolvedExpr ? expandTypeAliases(resolvedExpr, project) : null;
+      const expandedExpr = resolvedExpr ? expandTypeAliases(resolvedExpr, project, 0, scopeCtx) : null;
       const targetBase = expandedExpr ? parseGenericTypeExpr(expandedExpr).base : null;
       const targetClass = targetBase ? resolveClassInfo(targetBase, activeBlock, project) : null;
 

@@ -23,6 +23,8 @@ import {
   findConstOrCaseInHierarchy,
   findMethodInHierarchy,
   findPropertyInHierarchy,
+  getVisibleTypeAliases,
+  resolveTypeAliasDefinition,
   resolveClassInfo,
   resolveExpressionType,
   type IndexedClass,
@@ -34,6 +36,7 @@ import {
   type IndexedTypeAlias,
   type MemberParam,
   type ProjectContextProvider,
+  type ProjectIndex,
 } from './php-symbol-index';
 import { getCursorZone } from './phpdoc-autocomplete';
 
@@ -207,7 +210,8 @@ function constToTarget(c: IndexedConstant): DefinitionTarget {
   };
 }
 
-function aliasToTarget(a: IndexedTypeAlias): DefinitionTarget {
+function aliasToTarget(a: IndexedTypeAlias, project: ProjectIndex): DefinitionTarget {
+  const resolved = a.isImport ? resolveTypeAliasDefinition(a, project) : null;
   return {
     file: a.sourceFile,
     line: a.line,
@@ -215,6 +219,7 @@ function aliasToTarget(a: IndexedTypeAlias): DefinitionTarget {
     name: a.name,
     signature: a.signature,
     docType: a.docType || undefined,
+    inferredType: resolved?.docType || undefined,
   };
 }
 
@@ -311,6 +316,7 @@ function resolveSymbolAtPos(
     true,
     view.state.doc
   );
+  const scopeCtx = { file: activeFile, line: line.number, activeBlock };
 
   const from = line.from + start;
   const to = line.from + end;
@@ -454,6 +460,13 @@ function resolveSymbolAtPos(
       return finalizeHit(enrichMemberTarget(methodToTarget(staticMethod), cls, new Map()));
     }
 
+    if (zone === 'docblock' && /\bfrom\s+/.test(beforeWord)) {
+      const instMethod = findMethodInHierarchy(cls, word, false, activeBlock, project);
+      if (instMethod) {
+        return finalizeHit(enrichMemberTarget(methodToTarget(instMethod), cls, new Map()));
+      }
+    }
+
     const constOrCase = findConstOrCaseInHierarchy(cls, word, activeBlock, project);
     if (constOrCase) {
       return finalizeHit(classConstToTarget(constOrCase));
@@ -472,10 +485,13 @@ function resolveSymbolAtPos(
       enclosingClass,
       activeBlock,
       varTypes,
-      project
+      project,
+      0,
+      undefined,
+      scopeCtx
     );
     if (!resolvedType) return null;
-    const expandedType = expandTypeAliases(resolvedType, project);
+    const expandedType = expandTypeAliases(resolvedType, project, 0, scopeCtx);
     const { base } = parseGenericTypeExpr(expandedType);
     const cls = resolveClassInfo(base, activeBlock, project);
     if (!cls) {
@@ -527,8 +543,36 @@ function resolveSymbolAtPos(
   const qualPrefixMatch = /([\\A-Za-z_][\\A-Za-z0-9_]*\\)$/.exec(beforeWord);
   const qualifiedWord = qualPrefixMatch ? `${qualPrefixMatch[1]}${word}` : word;
 
-  const alias = !qualPrefixMatch ? project.allTypeAliases.get(word) : undefined;
-  if (alias) return finalizeHit(aliasToTarget(alias));
+  if (zone === 'docblock') {
+    if (/\bfrom\s+function\s+(?:[\\A-Za-z0-9_]*\\)?$/.test(beforeWord)) {
+      const importedFn = activeBlock.functionImports.get(word);
+      const sameNsFn = activeBlock.name
+        ? project.allFunctions.get(`${activeBlock.name}\\${qualifiedWord}`.toLowerCase())
+        : undefined;
+      const fnHit =
+        (importedFn ? project.allFunctions.get(importedFn.toLowerCase()) : undefined) ||
+        project.allFunctions.get(qualifiedWord.replace(/^\\+/, '').toLowerCase()) ||
+        sameNsFn ||
+        project.allFunctionsByShort.get(word);
+      if (fnHit) return finalizeHit(fnToTarget(fnHit));
+    }
+
+    if (/@(?:phpstan-|psalm-)?import-type\s+$/.test(beforeWord)) {
+      const impHere = project.allTypeAliasesList.find(
+        (a) => a.sourceFile === activeFile && a.line === line.number && a.isImport && a.importedAlias === word
+      );
+      if (impHere) {
+        const origin = resolveTypeAliasDefinition(impHere, project);
+        if (origin) return finalizeHit(aliasToTarget(origin, project), true);
+      }
+    }
+  }
+
+  const visibleAliases = !qualPrefixMatch
+    ? getVisibleTypeAliases(project, activeFile, line.number)
+    : null;
+  const alias = visibleAliases?.get(word);
+  if (alias) return finalizeHit(aliasToTarget(alias, project), true);
 
   const cls = resolveClassInfo(qualifiedWord, activeBlock, project);
   if (cls) {
@@ -545,7 +589,10 @@ function resolveSymbolAtPos(
             enclosingClass,
             activeBlock,
             varTypes,
-            project
+            project,
+            0,
+            undefined,
+            scopeCtx
           );
           if (inferred && inferred.includes('<')) {
             target.inferredType = inferred;

@@ -237,8 +237,11 @@ export const SKIP_TYPE_BASES: ReadonlySet<string> = new Set([
   'true', 'false', 'callable', 'closure', 'self', 'static', 'parent',
   '$this', 'positive-int', 'negative-int', 'non-negative-int', 'non-positive-int',
   'non-zero-int', 'unsigned-int', 'non-empty-string', 'numeric-string', 'array-key',
-  'class-string', 'interface-string', 'trait-string', 'enum-string', 'key-of', 'value-of',
-  'numeric', 'number', 'scalar', 'truthy', 'falsy', 'falsey', 'resource',
+  'class-string', 'class-string-map', 'interface-string', 'trait-string', 'enum-string',
+  'key-of', 'value-of', 'new', 'int-mask', 'int-mask-of',
+  'positive-float', 'negative-float', 'non-negative-float', 'non-positive-float',
+  'non-zero-float', 'finite-float', 'numeric', 'number', 'scalar',
+  'truthy', 'falsy', 'falsey', 'resource',
   'open-resource', 'closed-resource', 'literal-string', 'lowercase-string',
   'uppercase-string', 'non-empty-lowercase-string', 'non-empty-uppercase-string',
   'truthy-string', 'callable-string', 'covariant', 'contravariant',
@@ -361,11 +364,49 @@ export function parseGenericTypeExpr(typeExpr: string): { base: string; args: st
 }
 
 export function substituteTemplates(typeExpr: string, subs: Map<string, string>): string {
-  if (subs.size === 0) return typeExpr;
-  return typeExpr.replace(
-    /(?<![A-Za-z0-9_\\])([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])/g,
-    (m) => subs.get(m) ?? m
-  );
+  if (subs.size === 0 || !typeExpr) return typeExpr;
+
+  let out = '';
+  let i = 0;
+  while (i < typeExpr.length) {
+    const ch = typeExpr[i];
+
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < typeExpr.length) {
+        out += typeExpr[i];
+        if (typeExpr[i] === '\\' && i + 1 < typeExpr.length) {
+          i++;
+          out += typeExpr[i];
+        } else if (typeExpr[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (/[A-Za-z_]/.test(ch)) {
+      const prev = i > 0 ? typeExpr[i - 1] : '';
+      let end = i + 1;
+      while (end < typeExpr.length && /[A-Za-z0-9_]/.test(typeExpr[end])) end++;
+      const word = typeExpr.slice(i, end);
+      const isQualifiedSeg = prev === '\\' || typeExpr[end] === '\\';
+      const isShapeKey = /^\s*\??\s*:(?!:)/.test(typeExpr.slice(end));
+
+      out += !isQualifiedSeg && !isShapeKey && subs.has(word) ? subs.get(word)! : word;
+      i = end;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out;
 }
 
 export function splitTopLevelOp(input: string, operator: string): string[] {
@@ -1026,4 +1067,115 @@ export function parseCallableTypeExpr(typeExpr: string): ParsedCallableType | nu
   }
 
   return { kind: head[1], params, returnType };
+}
+
+export interface ParsedTypeAliasDecl {
+  name: string;
+  templateParams: string[];
+  templateDecls: string[];
+  templateDefaults: Record<string, string>;
+  typeExpr: string;
+}
+
+export function parseTypeAliasDecl(body: string): ParsedTypeAliasDecl | null {
+  const trimmed = body.trim();
+  const nameMatch = /^([A-Za-z_][A-Za-z0-9_]*)([\s\S]*)$/.exec(trimmed);
+  if (!nameMatch) return null;
+
+  const name = nameMatch[1];
+  let rest = nameMatch[2].trimStart();
+  const templateParams: string[] = [];
+  const templateDecls: string[] = [];
+  const templateDefaults: Record<string, string> = {};
+
+  if (rest.startsWith('<')) {
+    const closeIdx = readBalancedGroup(rest, 0, '<', '>');
+    if (closeIdx !== -1) {
+      const inner = rest.slice(1, closeIdx).trim();
+      for (const part of splitTopLevelCommas(inner)) {
+        const cleanPart = part.trim();
+        const pm = /^([A-Za-z_][A-Za-z0-9_]*)(?:\s+of\s+([\s\S]+?))?(?:\s*=\s*([\s\S]+))?$/.exec(
+          cleanPart
+        );
+        if (pm) {
+          templateParams.push(pm[1]);
+          templateDecls.push(cleanPart);
+          if (pm[3] && pm[3].trim()) {
+            templateDefaults[pm[1]] = pm[3].trim();
+          }
+        }
+      }
+      rest = rest.slice(closeIdx + 1).trimStart();
+    }
+  }
+
+  if (rest.startsWith('=')) {
+    rest = rest.slice(1).trimStart();
+  }
+
+  const { typeExpr } = extractLeadingTypeExpr(rest);
+  return {
+    name,
+    templateParams,
+    templateDecls,
+    templateDefaults,
+    typeExpr,
+  };
+}
+
+export interface ParsedTypeAliasImport {
+  importedAlias: string;
+  localName: string;
+  fromKind: 'class' | 'function' | 'method';
+  fromTarget: string;
+  fromMethod?: string;
+}
+
+export function parseTypeAliasImport(body: string): ParsedTypeAliasImport | null {
+  const clean = body.replace(/\s+/g, ' ').trim();
+  const head = /^([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([\s\S]+)$/.exec(clean);
+  if (!head) return null;
+
+  const importedAlias = head[1];
+  const tail = head[2].trim();
+
+  const fnMatch =
+    /^function\s+(\\?[A-Za-z_][A-Za-z0-9_\\]*)(?:\s*\(\s*\))?(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?/.exec(
+      tail
+    );
+  if (fnMatch) {
+    return {
+      importedAlias,
+      localName: fnMatch[2] || importedAlias,
+      fromKind: 'function',
+      fromTarget: fnMatch[1],
+    };
+  }
+
+  const methodMatch =
+    /^(\\?[A-Za-z_][A-Za-z0-9_\\]*)::([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(\s*\))?(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?/.exec(
+      tail
+    );
+  if (methodMatch) {
+    return {
+      importedAlias,
+      localName: methodMatch[3] || importedAlias,
+      fromKind: 'method',
+      fromTarget: methodMatch[1],
+      fromMethod: methodMatch[2],
+    };
+  }
+
+  const clsMatch =
+    /^(\\?[A-Za-z_][A-Za-z0-9_\\]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?/.exec(tail);
+  if (clsMatch) {
+    return {
+      importedAlias,
+      localName: clsMatch[2] || importedAlias,
+      fromKind: 'class',
+      fromTarget: clsMatch[1],
+    };
+  }
+
+  return null;
 }

@@ -17,6 +17,8 @@ import {
   parseMagicMethodLine,
   parseMagicPropertyLine,
   parseParamListStrings,
+  parseTypeAliasDecl,
+  parseTypeAliasImport,
   readBalancedGroup,
   splitCallArgs,
   splitTopLevelChar,
@@ -102,6 +104,7 @@ export interface IndexedClass {
   staticProperties: Map<string, IndexedProperty>;
   constants: Map<string, IndexedClassConst>;
   cases: Map<string, IndexedClassConst>;
+  aliases?: IndexedTypeAlias[];
   isBuiltin?: boolean;
 }
 
@@ -136,8 +139,19 @@ export interface IndexedTypeAlias {
   line: number;
   signature: string;
   docType: string;
+  scopeKind?: 'class' | 'function' | 'method' | 'closure' | 'file';
+  scopeStartLine?: number;
+  scopeEndLine?: number;
   ownerFqcn?: string;
+  ownerMethod?: string;
+  ownerFunction?: string;
+  templateParams?: string[];
+  templateDecls?: string[];
+  templateDefaults?: Record<string, string>;
+  isImport?: boolean;
   importedFrom?: string;
+  importedFromKind?: 'class' | 'function' | 'method';
+  importedFromMethod?: string;
   importedAlias?: string;
 }
 
@@ -184,6 +198,7 @@ export interface VariableScope {
   events: InferenceEvent[];
   paramNames?: string[];
   closureStartCol?: number;
+  aliases?: IndexedTypeAlias[];
 }
 
 export interface FileSymbolIndex {
@@ -197,6 +212,7 @@ export interface FileSymbolIndex {
   constants: Map<string, IndexedConstant>;
   constantsByShort: Map<string, IndexedConstant>;
   typeAliases: Map<string, IndexedTypeAlias>;
+  typeAliasesList: IndexedTypeAlias[];
   scopes: VariableScope[];
   globalScope: VariableScope;
   templates: Set<string>;
@@ -292,8 +308,19 @@ export interface WasmSerializedTypeAlias {
   line: number;
   signature: string;
   docType: string;
+  scopeKind?: 'class' | 'function' | 'method' | 'closure' | 'file';
+  scopeStartLine?: number;
+  scopeEndLine?: number;
   ownerFqcn?: string | null;
+  ownerMethod?: string | null;
+  ownerFunction?: string | null;
+  templateParams?: string[];
+  templateDecls?: string[];
+  templateDefaults?: Record<string, string>;
+  isImport?: boolean;
   importedFrom?: string | null;
+  importedFromKind?: 'class' | 'function' | 'method' | null;
+  importedFromMethod?: string | null;
   importedAlias?: string | null;
 }
 
@@ -339,6 +366,7 @@ export interface ProjectIndex {
   allConstants: Map<string, IndexedConstant>;
   allConstantsByShort: Map<string, IndexedConstant>;
   allTypeAliases: Map<string, IndexedTypeAlias>;
+  allTypeAliasesList: IndexedTypeAlias[];
   activeWasmScopes: WasmActiveFileScope[] | null;
 }
 
@@ -413,30 +441,199 @@ function resolveNameInBlock(rawName: string, block: NamespaceBlock): string {
 function resolveTypeInBlock(
   rawType: string,
   block: NamespaceBlock,
-  templateNames: Set<string>
+  templateNames: Set<string>,
+  aliasNames?: Set<string>
 ): string {
-  const clean = stripNullable(rawType);
-  if (!clean) return rawType;
-  if (templateNames.has(clean)) return clean;
+  const trimmed = rawType.trim();
+  if (!trimmed) return rawType;
 
-  if (clean.endsWith('[]')) {
-    return `${resolveTypeInBlock(clean.slice(0, -2), block, templateNames)}[]`;
+  const unionParts = splitTopLevelChar(trimmed, '|');
+  if (unionParts.length > 1) {
+    return unionParts.map((p) => resolveTypeInBlock(p, block, templateNames, aliasNames)).join('|');
   }
 
-  const parsed = parseGenericTypeExpr(clean);
+  const interParts = splitTopLevelChar(trimmed, '&');
+  if (interParts.length > 1) {
+    return interParts.map((p) => resolveTypeInBlock(p, block, templateNames, aliasNames)).join('&');
+  }
+
+  if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+    return `(${resolveTypeInBlock(trimmed.slice(1, -1), block, templateNames, aliasNames)})`;
+  }
+
+  if (trimmed.startsWith('?')) {
+    return `?${resolveTypeInBlock(trimmed.slice(1), block, templateNames, aliasNames)}`;
+  }
+
+  if (
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    /^-?\d+(?:\.\d+)?$/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+
+  const shapeMatch = /^(array|non-empty-array|object|stdClass)\{([\s\S]+)\}$/.exec(trimmed);
+  if (shapeMatch) {
+    const fields = splitTopLevelCommas(shapeMatch[2]).map((f) => {
+      const fm = /^(['"]?[a-zA-Z0-9_-]+['"]?\??\s*:(?!:)\s*)([\s\S]+)$/.exec(f.trim());
+      if (!fm) return f.trim();
+      return `${fm[1]}${resolveTypeInBlock(fm[2], block, templateNames, aliasNames)}`;
+    });
+    return `${shapeMatch[1]}{${fields.join(', ')}}`;
+  }
+
+  if (trimmed.endsWith('[]')) {
+    return `${resolveTypeInBlock(trimmed.slice(0, -2), block, templateNames, aliasNames)}[]`;
+  }
+
+  if (templateNames.has(trimmed) || aliasNames?.has(trimmed)) {
+    return trimmed;
+  }
+
+  const parsed = parseGenericTypeExpr(trimmed);
   const lb = parsed.base.toLowerCase();
   const isSimpleIdent = /^[\\A-Za-z_][\\A-Za-z0-9_]*$/.test(parsed.base);
-  const resolvedBase =
-    !isSimpleIdent || SKIP_TYPE_BASES.has(lb)
-      ? parsed.base
-      : resolveNameInBlock(parsed.base, block);
+  const keepAsIs =
+    !isSimpleIdent ||
+    SKIP_TYPE_BASES.has(lb) ||
+    templateNames.has(parsed.base) ||
+    Boolean(aliasNames?.has(parsed.base));
+
+  const resolvedBase = keepAsIs ? parsed.base : resolveNameInBlock(parsed.base, block);
 
   if (parsed.args.length === 0) {
     return resolvedBase;
   }
 
-  const resolvedArgs = parsed.args.map((a) => resolveTypeInBlock(a, block, templateNames));
+  const resolvedArgs = parsed.args.map((a) =>
+    resolveTypeInBlock(a, block, templateNames, aliasNames)
+  );
   return `${resolvedBase}<${resolvedArgs.join(', ')}>`;
+}
+
+function extractDocblockAliases(
+  tags: ParsedDocblockTag[],
+  sourceFile: string,
+  activeNs: NamespaceBlock,
+  scopeMeta: {
+    scopeKind: IndexedTypeAlias['scopeKind'];
+    scopeStartLine: number;
+    scopeEndLine: number;
+    ownerFqcn?: string;
+    ownerParent?: string;
+    ownerMethod?: string;
+    ownerFunction?: string;
+  },
+  inheritedTemplates: Set<string>,
+  inheritedAliases: Set<string>
+): IndexedTypeAlias[] {
+  const results: IndexedTypeAlias[] = [];
+  const localNames = new Set<string>(inheritedAliases);
+  const parsedDecls: Array<{ line: number; decl: NonNullable<ReturnType<typeof parseTypeAliasDecl>> }> = [];
+  const parsedImports: Array<{ line: number; imp: NonNullable<ReturnType<typeof parseTypeAliasImport>> }> = [];
+
+  for (const pt of tags) {
+    if (/@(?:phpstan-|psalm-)?type$/.test(pt.tag)) {
+      const decl = parseTypeAliasDecl(pt.body);
+      if (decl) {
+        localNames.add(decl.name);
+        parsedDecls.push({ line: pt.line, decl });
+      }
+    } else if (/@(?:phpstan-|psalm-)?import-type$/.test(pt.tag)) {
+      const imp = parseTypeAliasImport(pt.body);
+      if (imp) {
+        localNames.add(imp.localName);
+        parsedImports.push({ line: pt.line, imp });
+      }
+    }
+  }
+
+  for (const { line, decl } of parsedDecls) {
+    const tmplSet = new Set<string>([...inheritedTemplates, ...decl.templateParams]);
+    const resolvedDoc = decl.typeExpr
+      ? resolveTypeInBlock(decl.typeExpr, activeNs, tmplSet, localNames)
+      : '';
+    const resolvedDefaults: Record<string, string> = {};
+    for (const [k, v] of Object.entries(decl.templateDefaults)) {
+      resolvedDefaults[k] = resolveTypeInBlock(v, activeNs, tmplSet, localNames);
+    }
+    const header =
+      decl.templateDecls.length > 0
+        ? `${decl.name}<${decl.templateDecls.join(', ')}>`
+        : decl.name;
+
+    results.push({
+      name: decl.name,
+      sourceFile,
+      line,
+      signature: decl.typeExpr ? `type ${header} = ${decl.typeExpr}` : `type ${header}`,
+      docType: resolvedDoc,
+      scopeKind: scopeMeta.scopeKind,
+      scopeStartLine: scopeMeta.scopeStartLine,
+      scopeEndLine: scopeMeta.scopeEndLine,
+      ownerFqcn: scopeMeta.ownerFqcn,
+      ownerMethod: scopeMeta.ownerMethod,
+      ownerFunction: scopeMeta.ownerFunction,
+      templateParams: decl.templateParams,
+      templateDecls: decl.templateDecls,
+      templateDefaults: resolvedDefaults,
+      isImport: false,
+    });
+  }
+
+  for (const { line, imp } of parsedImports) {
+    let resolvedFrom = imp.fromTarget;
+    const lowerTarget = imp.fromTarget.toLowerCase();
+
+    if (imp.fromKind === 'function') {
+      if (imp.fromTarget.startsWith('\\')) {
+        resolvedFrom = imp.fromTarget.replace(/^\\+/, '');
+      } else if (!imp.fromTarget.includes('\\')) {
+        const fnImp = activeNs.functionImports.get(imp.fromTarget);
+        resolvedFrom =
+          fnImp || (activeNs.name ? `${activeNs.name}\\${imp.fromTarget}` : imp.fromTarget);
+      } else {
+        resolvedFrom = resolveNameInBlock(imp.fromTarget, activeNs);
+      }
+    } else if ((lowerTarget === 'self' || lowerTarget === 'static') && scopeMeta.ownerFqcn) {
+      resolvedFrom = scopeMeta.ownerFqcn;
+    } else if (lowerTarget === 'parent' && scopeMeta.ownerParent) {
+      resolvedFrom = scopeMeta.ownerParent;
+    } else {
+      resolvedFrom = resolveNameInBlock(imp.fromTarget, activeNs);
+    }
+
+    const fromDisp =
+      imp.fromKind === 'function'
+        ? `function ${imp.fromTarget}`
+        : imp.fromKind === 'method'
+          ? `${imp.fromTarget}::${imp.fromMethod}`
+          : imp.fromTarget;
+
+    results.push({
+      name: imp.localName,
+      sourceFile,
+      line,
+      signature: `import-type ${imp.importedAlias} from ${fromDisp}${
+        imp.localName !== imp.importedAlias ? ` as ${imp.localName}` : ''
+      }`,
+      docType: '',
+      scopeKind: scopeMeta.scopeKind,
+      scopeStartLine: scopeMeta.scopeStartLine,
+      scopeEndLine: scopeMeta.scopeEndLine,
+      ownerFqcn: scopeMeta.ownerFqcn,
+      ownerMethod: scopeMeta.ownerMethod,
+      ownerFunction: scopeMeta.ownerFunction,
+      isImport: true,
+      importedFrom: resolvedFrom,
+      importedFromKind: imp.fromKind,
+      importedFromMethod: imp.fromMethod,
+      importedAlias: imp.importedAlias,
+    });
+  }
+
+  return results;
 }
 
 function extractHeritageTargets(tail: string, block: NamespaceBlock, out: string[]): void {
@@ -496,6 +693,7 @@ function cloneIndexedClass(cls: IndexedClass): IndexedClass {
     staticProperties: new Map(cls.staticProperties),
     constants: new Map(cls.constants),
     cases: new Map(cls.cases),
+    aliases: cls.aliases ? [...cls.aliases] : undefined,
   };
 }
 
@@ -785,6 +983,7 @@ interface PendingFnSignature {
   parenDepth: number;
   fnDocParams: Map<string, { type: string; prio: number }>;
   fnTmpls: Set<string>;
+  fnAliases: Set<string>;
   methodTmpls: string[];
   docRetType?: string;
   nativeRetType?: string;
@@ -858,7 +1057,7 @@ function parseParameterFragment(
     .trim();
 
   const nativeType = typePart
-    ? resolveTypeInBlock(typePart, activeNs, pendingSig.fnTmpls)
+    ? resolveTypeInBlock(typePart, activeNs, pendingSig.fnTmpls, pendingSig.fnAliases)
     : undefined;
   const docParamType = pendingSig.fnDocParams.get(paramName)?.type;
   const effectiveDoc = inlineVarType ?? docParamType;
@@ -1018,7 +1217,12 @@ function applyPostParenModifiers(
   if (!pendingSig.nativeRetType) {
     const nativeRet = /:\s*([?\\A-Za-z0-9_|&()]+)/.exec(afterCloseParen);
     if (nativeRet) {
-      pendingSig.nativeRetType = resolveTypeInBlock(nativeRet[1], activeNs, pendingSig.fnTmpls);
+      pendingSig.nativeRetType = resolveTypeInBlock(
+        nativeRet[1],
+        activeNs,
+        pendingSig.fnTmpls,
+        pendingSig.fnAliases
+      );
       const effectiveRet = pendingSig.docRetType ?? pendingSig.nativeRetType;
       if (pendingSig.registeredMethod) {
         if (!pendingSig.registeredMethod.returnType) {
@@ -1226,6 +1430,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
     constants: new Map(),
     constantsByShort: new Map(),
     typeAliases: new Map(),
+    typeAliasesList: [],
     scopes: [globalScope],
     globalScope,
     templates: new Set(),
@@ -1244,50 +1449,45 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
   let pendingDocblockLines: Array<{ line: number; text: string }> = [];
   let inDocblock = false;
 
+  const registerAliases = (aliases: IndexedTypeAlias[]) => {
+    for (const a of aliases) {
+      symbols.typeAliasesList.push(a);
+      const existing = symbols.typeAliases.get(a.name);
+      if (!existing || (existing.isImport && !a.isImport)) {
+        symbols.typeAliases.set(a.name, a);
+      }
+    }
+  };
+
+  const collectActiveAliasNames = (
+    cls: IndexedClass | null,
+    extra?: IndexedTypeAlias[]
+  ): Set<string> => {
+    const names = new Set<string>();
+    if (cls?.aliases) for (const a of cls.aliases) names.add(a.name);
+    for (const s of scopeStack) {
+      if (s.aliases) for (const a of s.aliases) names.add(a.name);
+    }
+    if (extra) for (const a of extra) names.add(a.name);
+    return names;
+  };
+
   const processDocblockMeta = (parsedTags: ParsedDocblockTag[]) => {
     const current = scopeStack[scopeStack.length - 1];
     for (const pt of parsedTags) {
       if (/@(?:phpstan-|psalm-)?template(?:-covariant|-contravariant)?$/.test(pt.tag)) {
         const tm = /^([A-Z][a-zA-Z0-9_]*)/.exec(pt.body);
         if (tm) symbols.templates.add(tm[1]);
-      } else if (/@(?:phpstan-|psalm-)?type$/.test(pt.tag)) {
-        const am = /^([A-Za-z_][A-Za-z0-9_]*)\s*=?\s*([\s\S]*)$/.exec(pt.body);
-        if (am) {
-          const aliasName = am[1];
-          const { typeExpr } = extractLeadingTypeExpr(am[2]);
-          symbols.typeAliases.set(aliasName, {
-            name: aliasName,
-            sourceFile,
-            line: pt.line,
-            signature: typeExpr ? `type ${aliasName} = ${typeExpr}` : `type ${aliasName}`,
-            docType: typeExpr,
-          });
-        }
-      } else if (/@(?:phpstan-|psalm-)?import-type$/.test(pt.tag)) {
-        const im =
-          /^([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([\\A-Za-z_][\\A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?/.exec(
-            pt.body
-          );
-        if (im) {
-          const importedAlias = im[1];
-          const importedFrom = resolveNameInBlock(im[2], activeNs);
-          const localName = im[3] || importedAlias;
-          if (!symbols.typeAliases.has(localName)) {
-            symbols.typeAliases.set(localName, {
-              name: localName,
-              sourceFile,
-              line: pt.line,
-              signature: `import-type ${importedAlias} from ${im[2]}${im[3] ? ` as ${im[3]}` : ''}`,
-              docType: '',
-              importedFrom,
-              importedAlias,
-            });
-          }
-        }
       } else if (/@(?:phpstan-|psalm-)?var$/.test(pt.tag) && !pendingSig) {
         const parsedVarDoc = extractInlineVarType(pt.fullText);
         if (parsedVarDoc && parsedVarDoc.varName) {
-          const resolved = resolveTypeInBlock(parsedVarDoc.typeExpr, activeNs, new Set());
+          const activeAliasNames = collectActiveAliasNames(activeClass);
+          const resolved = resolveTypeInBlock(
+            parsedVarDoc.typeExpr,
+            activeNs,
+            new Set(),
+            activeAliasNames
+          );
           current.varTypes.set(parsedVarDoc.varName, resolved);
           if (!current.varDeclLines.has(parsedVarDoc.varName)) {
             current.varDeclLines.set(parsedVarDoc.varName, pt.line);
@@ -1432,7 +1632,8 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
                 paramInlineVarType = resolveTypeInBlock(
                   parsed.typeExpr,
                   activeNs,
-                  pendingSig.fnTmpls
+                  pendingSig.fnTmpls,
+                  pendingSig.fnAliases
                 );
                 break;
               }
@@ -1487,6 +1688,9 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
           const ch = codeText[i];
           if (ch === ';' && pendingSig) {
             pendingSig.scope.endLine = lineNum;
+            if (pendingSig.scope.aliases) {
+              for (const a of pendingSig.scope.aliases) a.scopeEndLine = lineNum;
+            }
             pendingSig = null;
             break;
           } else if (ch === '{') {
@@ -1502,7 +1706,11 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
               scopeStack.length > 1 &&
               braceDepth <= scopeStack[scopeStack.length - 1].enterBraceDepth
             ) {
-              scopeStack.pop()!.endLine = lineNum;
+              const closed = scopeStack.pop()!;
+              closed.endLine = lineNum;
+              if (closed.aliases) {
+                for (const a of closed.aliases) a.scopeEndLine = lineNum;
+              }
             }
           }
         }
@@ -1531,6 +1739,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       extractHeritageTargets(tail, activeNs, parents);
 
       const classDocTags = parseDocblockTags(pendingDocblockLines);
+      const classDocStartLine = pendingDocblockLines[0]?.line ?? lineNum;
       const templateParams: string[] = [];
       const templateDecls: string[] = [];
       for (const pt of classDocTags) {
@@ -1548,6 +1757,23 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       const fqcn = currentNamespace ? `${currentNamespace}\\${name}` : name;
       const cleanSig = trimmed.replace(/\s*\{.*$/, '').trim();
       const heritageMatch = /\b(?:extends|implements)\b[\s\S]*/.exec(cleanSig);
+
+      const classAliases = extractDocblockAliases(
+        classDocTags,
+        sourceFile,
+        activeNs,
+        {
+          scopeKind: 'class',
+          scopeStartLine: classDocStartLine,
+          scopeEndLine: lines.length,
+          ownerFqcn: fqcn,
+          ownerParent: parents[0],
+        },
+        clsTmplSet,
+        new Set()
+      );
+      registerAliases(classAliases);
+      const clsAliasSet = new Set(classAliases.map((a) => a.name));
 
       pendingClass = {
         name,
@@ -1572,6 +1798,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         staticProperties: new Map(),
         constants: new Map(),
         cases: new Map(),
+        aliases: classAliases,
       };
       symbols.classes.set(name, pendingClass);
       symbols.classesByFqcn.set(fqcn.toLowerCase(), pendingClass);
@@ -1579,7 +1806,12 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       for (const pt of classDocTags) {
         const magicProp = parseMagicPropertyLine(pt.fullText);
         if (magicProp) {
-          const resolvedPropType = resolveTypeInBlock(magicProp.type, activeNs, clsTmplSet);
+          const resolvedPropType = resolveTypeInBlock(
+            magicProp.type,
+            activeNs,
+            clsTmplSet,
+            clsAliasSet
+          );
           const accessTag =
             magicProp.access === 'property' ? 'property' : `property-${magicProp.access}`;
           pendingClass.properties.set(magicProp.name, {
@@ -1597,10 +1829,15 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
 
         const magicMethod = parseMagicMethodLine(pt.fullText);
         if (magicMethod) {
-          const resolvedRet = resolveTypeInBlock(magicMethod.returnType, activeNs, clsTmplSet);
+          const resolvedRet = resolveTypeInBlock(
+            magicMethod.returnType,
+            activeNs,
+            clsTmplSet,
+            clsAliasSet
+          );
           const parsedMagicParams = parseParamListStrings(magicMethod.params).map((p) => ({
             name: p.name,
-            type: p.type ? resolveTypeInBlock(p.type, activeNs, clsTmplSet) : null,
+            type: p.type ? resolveTypeInBlock(p.type, activeNs, clsTmplSet, clsAliasSet) : null,
           }));
           const info: IndexedMethod = {
             name: magicMethod.name,
@@ -1624,6 +1861,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
 
     // 4. Consume pending docblock for member or variable assignment
     let memberDocTags: ParsedDocblockTag[] = [];
+    let memberDocStartLine = lineNum;
     if (
       !classDeclMatch &&
       trimmed !== '' &&
@@ -1631,13 +1869,19 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       pendingDocblockLines.length > 0
     ) {
       memberDocTags = parseDocblockTags(pendingDocblockLines);
+      memberDocStartLine = pendingDocblockLines[0]?.line ?? lineNum;
       const assignMatch = /^\s*(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=/.exec(codeText);
       if (assignMatch) {
         for (const pt of memberDocTags) {
           if (/@(?:phpstan-|psalm-)?var$/.test(pt.tag)) {
             const unnamedVar = extractInlineVarType(pt.fullText);
             if (unnamedVar) {
-              const resolved = resolveTypeInBlock(unnamedVar.typeExpr, activeNs, new Set());
+              const resolved = resolveTypeInBlock(
+                unnamedVar.typeExpr,
+                activeNs,
+                new Set(),
+                collectActiveAliasNames(activeClass)
+              );
               currentScope.varTypes.set(assignMatch[1], resolved);
               if (!currentScope.varDeclLines.has(assignMatch[1])) {
                 currentScope.varDeclLines.set(assignMatch[1], lineNum);
@@ -1679,14 +1923,45 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         }
       }
 
+      const inheritedAliasNames = collectActiveAliasNames(activeClass);
+      const fnFqcnForAlias =
+        !activeClass && fnName
+          ? activeNs.name
+            ? `${activeNs.name}\\${fnName}`
+            : fnName
+          : undefined;
+      const fnAliasesList = extractDocblockAliases(
+        memberDocTags,
+        sourceFile,
+        activeNs,
+        {
+          scopeKind: activeClass && fnName ? 'method' : isClosure ? 'closure' : 'function',
+          scopeStartLine: memberDocStartLine,
+          scopeEndLine: lines.length,
+          ownerFqcn: activeClass?.fqcn,
+          ownerParent: activeClass?.parents[0],
+          ownerMethod: activeClass && fnName ? fnName : undefined,
+          ownerFunction: fnFqcnForAlias,
+        },
+        fnTmpls,
+        inheritedAliasNames
+      );
+      registerAliases(fnAliasesList);
+      const fnAliasSet = collectActiveAliasNames(activeClass, fnAliasesList);
+
       for (const pt of memberDocTags) {
         if (/@(?:phpstan-|psalm-)?return$/.test(pt.tag)) {
           const { typeExpr } = extractLeadingTypeExpr(pt.body);
-          if (typeExpr) docRetType = resolveTypeInBlock(typeExpr, activeNs, fnTmpls);
+          if (typeExpr) docRetType = resolveTypeInBlock(typeExpr, activeNs, fnTmpls, fnAliasSet);
         } else if (/@(?:phpstan-|psalm-)?param$/.test(pt.tag)) {
           const pParsed = extractParamDocTag(pt.fullText);
           if (pParsed) {
-            const resolvedP = resolveTypeInBlock(pParsed.typeExpr, activeNs, fnTmpls);
+            const resolvedP = resolveTypeInBlock(
+              pParsed.typeExpr,
+              activeNs,
+              fnTmpls,
+              fnAliasSet
+            );
             const cur = fnDocParams.get(pParsed.paramName);
             if (!cur || pParsed.prio >= cur.prio) {
               fnDocParams.set(pParsed.paramName, { type: resolvedP, prio: pParsed.prio });
@@ -1705,6 +1980,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       const rawClosureMatch = isClosure ? /\bfunction\s*\(/.exec(text) : null;
       fnScope.closureStartCol = rawClosureMatch ? rawClosureMatch.index : undefined;
       fnScope.paramNames = [];
+      fnScope.aliases = fnAliasesList;
       symbols.scopes.push(fnScope);
 
       let assignedVarName: string | undefined;
@@ -1742,6 +2018,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         parenDepth: 0,
         fnDocParams,
         fnTmpls,
+        fnAliases: fnAliasSet,
         methodTmpls,
         docRetType,
         params: [],
@@ -1804,12 +2081,13 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
 
     if (classForMembers && !fnOpenMatch) {
       const clsTmplSet = new Set(classForMembers.templateParams);
+      const clsAliasSet = collectActiveAliasNames(classForMembers);
       let docPropType: string | undefined;
       for (const pt of memberDocTags) {
         if (/@(?:phpstan-|psalm-)?var$/.test(pt.tag)) {
           const parsed = extractInlineVarType(pt.fullText);
           if (parsed) {
-            docPropType = resolveTypeInBlock(parsed.typeExpr, activeNs, clsTmplSet);
+            docPropType = resolveTypeInBlock(parsed.typeExpr, activeNs, clsTmplSet, clsAliasSet);
             break;
           }
         }
@@ -1830,7 +2108,9 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
           modifiersPart,
           Boolean(classForMembers.isReadonly)
         );
-        const natPropType = pm[1] ? resolveTypeInBlock(pm[1], activeNs, clsTmplSet) : undefined;
+        const natPropType = pm[1]
+          ? resolveTypeInBlock(pm[1], activeNs, clsTmplSet, clsAliasSet)
+          : undefined;
         const rawType = docPropType ?? natPropType;
         const propInfo: IndexedProperty = {
           name: propName,
@@ -1913,6 +2193,25 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       const arrowScope = createScope('arrow', lineNum, lineNum, braceDepth, targetVarScope);
       arrowScope.closureStartCol = rawArrowMatch ? rawArrowMatch.index : arrowMatch.index;
       arrowScope.paramNames = [];
+      if (!fnOpenMatch && memberDocTags.length > 0) {
+        const arrowAliases = extractDocblockAliases(
+          memberDocTags,
+          sourceFile,
+          activeNs,
+          {
+            scopeKind: 'closure',
+            scopeStartLine: memberDocStartLine,
+            scopeEndLine: lineNum,
+            ownerFqcn: activeClass?.fqcn,
+            ownerParent: activeClass?.parents[0],
+          },
+          new Set(activeClass ? activeClass.templateParams : []),
+          collectActiveAliasNames(activeClass)
+        );
+        arrowScope.aliases = arrowAliases;
+        registerAliases(arrowAliases);
+      }
+      const arrowAliasSet = collectActiveAliasNames(activeClass, arrowScope.aliases);
       symbols.scopes.push(arrowScope);
 
       const arrowParams: MemberParam[] = [];
@@ -1928,7 +2227,9 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         arrowScope.varDeclLines.set(v, lineNum);
 
         const typePart = cleanedFrag.slice(0, vm.index).replace(/&\s*$/, '').replace(/\.\.\.\s*$/, '').trim();
-        const resolvedPType = typePart ? resolveTypeInBlock(typePart, activeNs, new Set()) : null;
+        const resolvedPType = typePart
+          ? resolveTypeInBlock(typePart, activeNs, new Set(), arrowAliasSet)
+          : null;
         if (resolvedPType) arrowScope.varTypes.set(v, resolvedPType);
         arrowParams.push({ name: pName, type: resolvedPType });
       }
@@ -1945,7 +2246,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
           targetVarScope.varDeclLines.set(lhsVar, lineNum);
         }
         const explicitRet = arrowAssign[2]
-          ? resolveTypeInBlock(arrowAssign[2], activeNs, new Set())
+          ? resolveTypeInBlock(arrowAssign[2], activeNs, new Set(), arrowAliasSet)
           : undefined;
         const paramTypesStr = arrowParams
           .map((p) => (p.type ? `${p.type} $${p.name}` : `mixed $${p.name}`))
@@ -2084,6 +2385,9 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
 
       if (ch === ';' && pendingSig && pendingSig.paramsDone) {
         pendingSig.scope.endLine = lineNum;
+        if (pendingSig.scope.aliases) {
+          for (const a of pendingSig.scope.aliases) a.scopeEndLine = lineNum;
+        }
         pendingSig = null;
       } else if (ch === '{') {
         if (pendingBracketNs) {
@@ -2112,10 +2416,16 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         ) {
           const closed = scopeStack.pop()!;
           closed.endLine = lineNum;
+          if (closed.aliases) {
+            for (const a of closed.aliases) a.scopeEndLine = lineNum;
+          }
         }
 
         if (activeClass && braceDepth <= activeClass.enterBraceDepth) {
           activeClass.endLine = lineNum;
+          if (activeClass.aliases) {
+            for (const a of activeClass.aliases) a.scopeEndLine = lineNum;
+          }
           activeClass = null;
         }
 
@@ -2199,6 +2509,20 @@ export function buildProjectIndex(doc: Text, ctx?: ProjectContextProvider): Proj
   const allConstants = new Map<string, IndexedConstant>(local.constants);
   const allConstantsByShort = new Map<string, IndexedConstant>(local.constantsByShort);
   const allTypeAliases = new Map<string, IndexedTypeAlias>(local.typeAliases);
+  const allTypeAliasesList: IndexedTypeAlias[] = [];
+  const seenAliasKeys = new Set<string>();
+
+  const addAliasEntry = (entry: IndexedTypeAlias) => {
+    const key = `${entry.sourceFile}:${entry.line}:${entry.name}:${entry.isImport ? 1 : 0}`;
+    if (seenAliasKeys.has(key)) return;
+    seenAliasKeys.add(key);
+    allTypeAliasesList.push(entry);
+    const existing = allTypeAliases.get(entry.name);
+    if (!existing || (existing.isImport && !entry.isImport) || !existing.docType) {
+      allTypeAliases.set(entry.name, entry);
+    }
+  };
+  for (const a of local.typeAliasesList) addAliasEntry(a);
 
   const wasmClassesByFile = new Map<string, IndexedClass[]>();
   const wasmFunctionsByFile = new Map<string, IndexedFunction[]>();
@@ -2298,13 +2622,23 @@ export function buildProjectIndex(doc: Text, ctx?: ProjectContextProvider): Proj
         line: rawA.line,
         signature: rawA.signature,
         docType: rawA.docType,
+        scopeKind: rawA.scopeKind,
+        scopeStartLine: rawA.scopeStartLine,
+        scopeEndLine: rawA.scopeEndLine,
         ownerFqcn: rawA.ownerFqcn || undefined,
+        ownerMethod: rawA.ownerMethod || undefined,
+        ownerFunction: rawA.ownerFunction || undefined,
+        templateParams: rawA.templateParams,
+        templateDecls: rawA.templateDecls,
+        templateDefaults: rawA.templateDefaults,
+        isImport: rawA.isImport,
+        importedFrom: rawA.importedFrom || undefined,
+        importedFromKind: rawA.importedFromKind || undefined,
+        importedFromMethod: rawA.importedFromMethod || undefined,
+        importedAlias: rawA.importedAlias || undefined,
       };
       if (rawA.file === activeFile) {
-        const existing = allTypeAliases.get(rawA.name);
-        if (!existing || !existing.docType) {
-          allTypeAliases.set(rawA.name, entry);
-        }
+        addAliasEntry(entry);
       } else {
         const list = wasmAliasesByFile.get(rawA.file) || [];
         list.push(entry);
@@ -2347,7 +2681,7 @@ export function buildProjectIndex(doc: Text, ctx?: ProjectContextProvider): Proj
           if (!allConstantsByShort.has(c.name)) allConstantsByShort.set(c.name, c);
         }
         for (const alias of wasmAliasesByFile.get(fileName) || []) {
-          if (!allTypeAliases.has(alias.name)) allTypeAliases.set(alias.name, alias);
+          addAliasEntry(alias);
         }
       } else {
         const { index: sib } = getSiblingSymbols(fileName, content);
@@ -2366,16 +2700,16 @@ export function buildProjectIndex(doc: Text, ctx?: ProjectContextProvider): Proj
           if (!allConstants.has(cKey)) allConstants.set(cKey, entry);
           if (!allConstantsByShort.has(entry.name)) allConstantsByShort.set(entry.name, entry);
         }
-        for (const [aliasName, alias] of sib.typeAliases) {
-          if (!allTypeAliases.has(aliasName)) allTypeAliases.set(aliasName, alias);
+        for (const alias of sib.typeAliasesList) {
+          addAliasEntry(alias);
         }
       }
     }
 
     for (const { fileName, content } of stubEntries) {
       const { index: stubSym } = getSiblingSymbols(fileName, content);
-      for (const [aliasName, alias] of stubSym.typeAliases) {
-        if (!allTypeAliases.has(aliasName)) allTypeAliases.set(aliasName, alias);
+      for (const alias of stubSym.typeAliasesList) {
+        addAliasEntry(alias);
       }
       for (const [fqcnKey, stubCls] of stubSym.classesByFqcn) {
         const target = allClassesByFqcn.get(fqcnKey);
@@ -2409,6 +2743,7 @@ export function buildProjectIndex(doc: Text, ctx?: ProjectContextProvider): Proj
     allConstants,
     allConstantsByShort,
     allTypeAliases,
+    allTypeAliasesList,
     activeWasmScopes: wasmMatchesActive && wasm?.activeFileScopes ? wasm.activeFileScopes : null,
   };
 }
@@ -3213,7 +3548,8 @@ export function inferTemplatesFromArgList(
   varTypes: Map<string, string>,
   project: ProjectIndex,
   depth = 0,
-  existingSubs?: Map<string, string>
+  existingSubs?: Map<string, string>,
+  scopeCtx?: AliasScopeContext
 ): Map<string, string> {
   const bindings = new Map<string, string>();
   if (!argsText.trim() || methodParams.length === 0 || templateParams.length === 0 || depth > 8) {
@@ -3251,7 +3587,8 @@ export function inferTemplatesFromArgList(
       varTypes,
       project,
       depth + 1,
-      contextualExpected
+      contextualExpected,
+      scopeCtx
     );
     if (!actualType) continue;
 
@@ -3268,7 +3605,8 @@ export function resolveExpressionType(
   varTypes: Map<string, string>,
   project: ProjectIndex,
   depth = 0,
-  expectedType?: string
+  expectedType?: string,
+  scopeCtx?: AliasScopeContext
 ): string | null {
   if (depth > 10) return null;
   const normalized = rawExpr.trim().replace(/\s*(\??->)\s*/g, '$1');
@@ -3283,7 +3621,9 @@ export function resolveExpressionType(
       activeBlock,
       varTypes,
       project,
-      depth + 1
+      depth + 1,
+      undefined,
+      scopeCtx
     );
     for (let s = 1; s < pipeStages.length; s++) {
       pipedType = resolvePipeStage(
@@ -3303,7 +3643,7 @@ export function resolveExpressionType(
   const coalesceBranches = splitTopLevelOp(normalized, '??');
   if (coalesceBranches.length > 1) {
     for (const branch of coalesceBranches) {
-      const bt = resolveExpressionType(branch, enclosingClass, activeBlock, varTypes, project, depth + 1);
+      const bt = resolveExpressionType(branch, enclosingClass, activeBlock, varTypes, project, depth + 1, undefined, scopeCtx);
       if (bt && bt !== 'null' && bt !== 'mixed') return stripNullable(bt);
     }
     return null;
@@ -3312,9 +3652,9 @@ export function resolveExpressionType(
   // 3. Simple ternary: `$cond ? $a : $b` or `$a ?: $b`
   const elvisParts = splitTopLevelOp(normalized, '?:');
   if (elvisParts.length === 2) {
-    const left = resolveExpressionType(elvisParts[0], enclosingClass, activeBlock, varTypes, project, depth + 1);
+    const left = resolveExpressionType(elvisParts[0], enclosingClass, activeBlock, varTypes, project, depth + 1, undefined, scopeCtx);
     if (left && left !== 'null' && left !== 'bool') return stripNullable(left);
-    return resolveExpressionType(elvisParts[1], enclosingClass, activeBlock, varTypes, project, depth + 1);
+    return resolveExpressionType(elvisParts[1], enclosingClass, activeBlock, varTypes, project, depth + 1, undefined, scopeCtx);
   }
 
   let currentType: string | null = null;
@@ -3330,7 +3670,9 @@ export function resolveExpressionType(
       activeBlock,
       varTypes,
       project,
-      depth + 1
+      depth + 1,
+      undefined,
+      scopeCtx
     );
     pos = closeParen + 1;
   } else if (
@@ -3351,7 +3693,7 @@ export function resolveExpressionType(
     const closeIdx = readBalancedGroup(normalized, openIdx, '(', ')');
     if (closeIdx === -1) return null;
     const expectedCallable = expectedType
-      ? parseCallableTypeExpr(expandTypeAliases(expectedType, project))
+      ? parseCallableTypeExpr(expandTypeAliases(expectedType, project, 0, scopeCtx))
       : null;
 
     const childVars = new Map(varTypes);
@@ -3381,7 +3723,9 @@ export function resolveExpressionType(
         activeBlock,
         childVars,
         project,
-        depth + 1
+        depth + 1,
+        undefined,
+        scopeCtx
       );
     }
     return `Closure(${paramStrs.join(', ')}): ${retType || 'mixed'}`;
@@ -3390,7 +3734,7 @@ export function resolveExpressionType(
     const closeIdx = readBalancedGroup(normalized, openIdx, '(', ')');
     if (closeIdx === -1) return null;
     const expectedCallable = expectedType
-      ? parseCallableTypeExpr(expandTypeAliases(expectedType, project))
+      ? parseCallableTypeExpr(expandTypeAliases(expectedType, project, 0, scopeCtx))
       : null;
 
     const paramStrs: string[] = [];
@@ -3425,7 +3769,9 @@ export function resolveExpressionType(
         activeBlock,
         varTypes,
         project,
-        depth + 1
+        depth + 1,
+        undefined,
+        scopeCtx
       );
     }
     pos = closeIdx + 1;
@@ -3436,7 +3782,9 @@ export function resolveExpressionType(
       activeBlock,
       varTypes,
       project,
-      depth + 1
+      depth + 1,
+      undefined,
+      scopeCtx
     );
   } else if (/^new\s+([\\A-Za-z_][\\A-Za-z0-9_]*)/.test(normalized)) {
     const nm = /^new\s+([\\A-Za-z_][\\A-Za-z0-9_]*)/.exec(normalized)!;
@@ -3471,7 +3819,9 @@ export function resolveExpressionType(
           activeBlock,
           varTypes,
           project,
-          depth + 1
+          depth + 1,
+          undefined,
+          scopeCtx
         );
         currentType = buildSpecializedType(cls.fqcn, cls.templateParams, bindings) || cls.fqcn;
       } else {
@@ -3502,7 +3852,9 @@ export function resolveExpressionType(
         activeBlock,
         varTypes,
         project,
-        depth + 1
+        depth + 1,
+        undefined,
+        scopeCtx
       );
       if (valType) {
         if (!types.includes(valType)) types.push(valType);
@@ -3584,7 +3936,9 @@ export function resolveExpressionType(
               activeBlock,
               varTypes,
               project,
-              depth + 1
+              depth + 1,
+              undefined,
+              scopeCtx
             );
             retType = substituteTemplates(retType, bindings);
           }
@@ -3625,7 +3979,9 @@ export function resolveExpressionType(
             activeBlock,
             varTypes,
             project,
-            depth + 1
+            depth + 1,
+            undefined,
+            scopeCtx
           );
           retType = substituteTemplates(retType, bindings);
         }
@@ -3656,7 +4012,7 @@ export function resolveExpressionType(
       const closeBracket = readBalancedGroup(normalized, pos, '[', ']');
       if (closeBracket === -1) break;
       const keyExpr = normalized.slice(pos + 1, closeBracket);
-      const expanded = expandTypeAliases(currentType, project);
+      const expanded = expandTypeAliases(currentType, project, 0, scopeCtx);
       currentType = unwrapArrayElementType(expanded, keyExpr);
       pos = closeBracket + 1;
       continue;
@@ -3668,7 +4024,7 @@ export function resolveExpressionType(
       const callArgsInner = normalized.slice(pos + 1, closeParen);
       pos = closeParen + 1;
 
-      const expanded = expandTypeAliases(currentType, project);
+      const expanded = expandTypeAliases(currentType, project, 0, scopeCtx);
       const callableSig = parseCallableTypeExpr(expanded);
       if (callableSig?.returnType) {
         currentType = callableSig.returnType;
@@ -3694,7 +4050,8 @@ export function resolveExpressionType(
               varTypes,
               project,
               depth + 1,
-              subs
+              subs,
+              scopeCtx
             );
             for (const [k, v] of mBindings) subs.set(k, v);
           }
@@ -3729,7 +4086,7 @@ export function resolveExpressionType(
         pos = closeParen + 1;
       }
 
-      const expandedCurrent = expandTypeAliases(currentType, project);
+      const expandedCurrent = expandTypeAliases(currentType, project, 0, scopeCtx);
       const { base, args } = parseGenericTypeExpr(expandedCurrent);
       const cls = resolveClassInfo(base, activeBlock, project);
 
@@ -3778,7 +4135,8 @@ export function resolveExpressionType(
               varTypes,
               project,
               depth + 1,
-              subs
+              subs,
+              scopeCtx
             );
             for (const [k, v] of mBindings) subs.set(k, v);
           }
@@ -3831,6 +4189,7 @@ export function computeEffectiveVarTypes(
   const activeScope = findActiveScope(project.local, lineNumber);
   const { variables, varCounts, varTypes, varDeclLines } = collectScopeVariables(activeScope);
   const events = collectScopeInferenceEvents(activeScope);
+  const scopeCtx: AliasScopeContext = { file: project.activeFile, line: lineNumber, activeBlock };
 
   const effective = new Map<string, string>(varTypes);
 
@@ -3889,7 +4248,10 @@ export function computeEffectiveVarTypes(
           enclosingClass,
           activeBlock,
           childVars,
-          project
+          project,
+          0,
+          undefined,
+          scopeCtx
         );
       }
       effective.set(ev.varName, `Closure(${paramTypesStr}): ${retType || 'mixed'}`);
@@ -3902,7 +4264,10 @@ export function computeEffectiveVarTypes(
         enclosingClass,
         activeBlock,
         effective,
-        project
+        project,
+        0,
+        undefined,
+        scopeCtx
       );
       if (!inferred) continue;
 
@@ -3922,10 +4287,13 @@ export function computeEffectiveVarTypes(
         enclosingClass,
         activeBlock,
         effective,
-        project
+        project,
+        0,
+        undefined,
+        scopeCtx
       );
       if (sourceType) {
-        const expandedSource = expandTypeAliases(sourceType, project);
+        const expandedSource = expandTypeAliases(sourceType, project, 0, scopeCtx);
         for (const t of ev.destructureTargets) {
           const elemType = unwrapArrayElementType(expandedSource, t.keyExpr);
           if (elemType) effective.set(t.varName, elemType);
@@ -3941,7 +4309,10 @@ export function computeEffectiveVarTypes(
         enclosingClass,
         activeBlock,
         effective,
-        project
+        project,
+        0,
+        undefined,
+        scopeCtx
       );
       if (valType) {
         effective.set(
@@ -3958,10 +4329,13 @@ export function computeEffectiveVarTypes(
         enclosingClass,
         activeBlock,
         effective,
-        project
+        project,
+        0,
+        undefined,
+        scopeCtx
       );
       if (sourceType) {
-        const expandedSource = expandTypeAliases(sourceType, project);
+        const expandedSource = expandTypeAliases(sourceType, project, 0, scopeCtx);
         const elemType = unwrapArrayElementType(expandedSource);
         if (elemType) effective.set(ev.varName, elemType);
         if (ev.keyVarName) {
@@ -3988,7 +4362,10 @@ export function computeEffectiveVarTypes(
         enclosingClass,
         activeBlock,
         effective,
-        project
+        project,
+        0,
+        undefined,
+        scopeCtx
       );
       const spec = buildSpecializedType(cls.fqcn, cls.templateParams, bindings);
       if (spec) {
@@ -4018,7 +4395,7 @@ export function computeEffectiveVarTypes(
       );
       if (outerCall?.activeParamType) {
         const expectedCallable = parseCallableTypeExpr(
-          expandTypeAliases(outerCall.activeParamType, project)
+          expandTypeAliases(outerCall.activeParamType, project, 0, scopeCtx)
         );
         if (expectedCallable) {
           for (let i = 0; i < activeScope.paramNames.length; i++) {
@@ -4045,18 +4422,158 @@ export function computeEffectiveVarTypes(
   };
 }
 
+export interface AliasScopeContext {
+  file: string;
+  line: number;
+  activeBlock?: NamespaceBlock;
+}
+
+export function getVisibleTypeAliases(
+  project: ProjectIndex,
+  file: string,
+  lineNumber: number
+): Map<string, IndexedTypeAlias> {
+  const candidates = project.allTypeAliasesList.filter((a) => {
+    if (a.sourceFile !== file) return false;
+    const start = a.scopeStartLine ?? a.line;
+    const end = a.scopeEndLine ?? start;
+    return lineNumber >= start && lineNumber <= end;
+  });
+
+  candidates.sort((a, b) => {
+    const spanA = (a.scopeEndLine ?? a.line) - (a.scopeStartLine ?? a.line);
+    const spanB = (b.scopeEndLine ?? b.line) - (b.scopeStartLine ?? b.line);
+    if (spanB !== spanA) return spanB - spanA;
+    if (Boolean(a.isImport) !== Boolean(b.isImport)) {
+      return a.isImport ? -1 : 1;
+    }
+    return a.line - b.line;
+  });
+
+  const visible = new Map<string, IndexedTypeAlias>();
+  for (const alias of candidates) {
+    visible.set(alias.name, alias);
+  }
+  return visible;
+}
+
+export function resolveTypeAliasDefinition(
+  alias: IndexedTypeAlias,
+  project: ProjectIndex,
+  visited = new Set<string>()
+): IndexedTypeAlias | null {
+  const key = `${alias.sourceFile}:${alias.line}:${alias.name}`;
+  if (visited.has(key)) return null;
+  visited.add(key);
+
+  if (!alias.isImport) {
+    return alias;
+  }
+
+  const targetAliasName = alias.importedAlias || alias.name;
+  const targetFromLower = (alias.importedFrom || '').replace(/^\\+/, '').toLowerCase();
+  const targetMethodLower = (alias.importedFromMethod || '').toLowerCase();
+  if (!targetFromLower) return null;
+
+  const findInList = (
+    predicate: (candidate: IndexedTypeAlias) => boolean
+  ): IndexedTypeAlias | null => {
+    const matches = project.allTypeAliasesList.filter(predicate);
+    matches.sort((a, b) => (a.isImport ? 1 : 0) - (b.isImport ? 1 : 0));
+    for (const m of matches) {
+      const resolved = resolveTypeAliasDefinition(m, project, new Set(visited));
+      if (resolved) return resolved;
+    }
+    return null;
+  };
+
+  if (alias.importedFromKind === 'function') {
+    const targetShort = targetFromLower.split('\\').pop() || targetFromLower;
+    return findInList((c) => {
+      if (c.name !== targetAliasName || c.scopeKind !== 'function') return false;
+      const fnLower = (c.ownerFunction || '').toLowerCase();
+      return fnLower === targetFromLower || fnLower === targetShort;
+    });
+  }
+
+  if (alias.importedFromKind === 'method') {
+    const queue: string[] = [targetFromLower];
+    const seenCls = new Set<string>();
+    while (queue.length > 0) {
+      const curLower = queue.shift()!;
+      if (seenCls.has(curLower)) continue;
+      seenCls.add(curLower);
+
+      const hit = findInList(
+        (c) =>
+          c.name === targetAliasName &&
+          c.scopeKind === 'method' &&
+          (c.ownerFqcn || '').toLowerCase() === curLower &&
+          (c.ownerMethod || '').toLowerCase() === targetMethodLower
+      );
+      if (hit) return hit;
+
+      const cls = project.allClassesByFqcn.get(curLower);
+      if (cls) {
+        for (const p of [...cls.parents, ...cls.traits]) {
+          queue.push(p.replace(/^\\+/, '').toLowerCase());
+        }
+      }
+    }
+    return null;
+  }
+
+  const queue: string[] = [targetFromLower];
+  const seenCls = new Set<string>();
+  while (queue.length > 0) {
+    const curLower = queue.shift()!;
+    if (seenCls.has(curLower)) continue;
+    seenCls.add(curLower);
+
+    const hit = findInList(
+      (c) =>
+        c.name === targetAliasName &&
+        c.scopeKind === 'class' &&
+        (c.ownerFqcn || '').toLowerCase() === curLower
+    );
+    if (hit) return hit;
+
+    const cls = project.allClassesByFqcn.get(curLower);
+    if (cls) {
+      for (const p of [...cls.parents, ...cls.traits]) {
+        queue.push(p.replace(/^\\+/, '').toLowerCase());
+      }
+    }
+  }
+
+  return null;
+}
+
 export function expandTypeAliases(
   typeExpr: string,
   project: ProjectIndex,
-  depth = 0
+  depth = 0,
+  scopeCtx?: AliasScopeContext,
+  visited = new Set<string>()
 ): string {
-  if (!typeExpr || depth > 8) return typeExpr;
+  if (!typeExpr || depth > 10) return typeExpr;
   const trimmed = typeExpr.trim();
   if (!trimmed) return trimmed;
 
+  const offsetMatch = /^([\s\S]+?)\[(['"]?[a-zA-Z0-9_-]+['"]?)\]$/.exec(trimmed);
+  if (offsetMatch) {
+    const baseExpanded = expandTypeAliases(offsetMatch[1], project, depth + 1, scopeCtx, visited);
+    const elem = unwrapArrayElementType(baseExpanded, offsetMatch[2]);
+    if (elem) {
+      return expandTypeAliases(elem, project, depth + 1, scopeCtx, visited);
+    }
+  }
+
   const intersectParts = splitTopLevelChar(trimmed, '&');
   if (intersectParts.length > 1) {
-    const expandedParts = intersectParts.map((p) => expandTypeAliases(p, project, depth + 1));
+    const expandedParts = intersectParts.map((p) =>
+      expandTypeAliases(p, project, depth + 1, scopeCtx, visited)
+    );
     const mergedArray = mergeShapeTypes(expandedParts, 'array');
     if (mergedArray) return mergedArray;
     const mergedObj = mergeShapeTypes(expandedParts, 'object');
@@ -4066,32 +4583,21 @@ export function expandTypeAliases(
 
   const unionParts = splitTopLevelChar(trimmed, '|');
   if (unionParts.length > 1) {
-    return unionParts.map((p) => expandTypeAliases(p, project, depth + 1)).join(' | ');
+    return unionParts
+      .map((p) => expandTypeAliases(p, project, depth + 1, scopeCtx, visited))
+      .join(' | ');
   }
 
   if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
-    const inner = expandTypeAliases(trimmed.slice(1, -1), project, depth + 1);
-    return inner;
+    return expandTypeAliases(trimmed.slice(1, -1), project, depth + 1, scopeCtx, visited);
   }
 
   if (trimmed.startsWith('?')) {
-    return `?${expandTypeAliases(trimmed.slice(1), project, depth + 1)}`;
+    return `?${expandTypeAliases(trimmed.slice(1), project, depth + 1, scopeCtx, visited)}`;
   }
 
   if (trimmed.endsWith('[]')) {
-    return `${expandTypeAliases(trimmed.slice(0, -2), project, depth + 1)}[]`;
-  }
-
-  const cleanIdent = trimmed.replace(/^\\+/, '');
-  const shortIdent = cleanIdent.split('\\').pop() || cleanIdent;
-  const alias = project.allTypeAliases.get(shortIdent);
-  if (alias) {
-    if (alias.docType) {
-      return expandTypeAliases(alias.docType, project, depth + 1);
-    }
-    if (alias.importedAlias && alias.importedAlias !== shortIdent) {
-      return expandTypeAliases(alias.importedAlias, project, depth + 1);
-    }
+    return `${expandTypeAliases(trimmed.slice(0, -2), project, depth + 1, scopeCtx, visited)}[]`;
   }
 
   const shapeMatch = /^(array|non-empty-array|object|stdClass)\{([\s\S]+)\}$/.exec(trimmed);
@@ -4099,17 +4605,81 @@ export function expandTypeAliases(
     const fields = splitTopLevelCommas(shapeMatch[2]).map((f) => {
       const fm = /^(['"]?[a-zA-Z0-9_-]+['"]?\??\s*:(?!:)\s*)([\s\S]+)$/.exec(f.trim());
       if (!fm) return f.trim();
-      return `${fm[1]}${expandTypeAliases(fm[2], project, depth + 1)}`;
+      return `${fm[1]}${expandTypeAliases(fm[2], project, depth + 1, scopeCtx, visited)}`;
     });
     return `${shapeMatch[1]}{${fields.join(', ')}}`;
   }
 
+  const lookupAlias = (identName: string): IndexedTypeAlias | undefined => {
+    if (scopeCtx) {
+      const visible = getVisibleTypeAliases(project, scopeCtx.file, scopeCtx.line);
+      const scopedHit = visible.get(identName);
+      if (scopedHit) return scopedHit;
+    }
+    return project.allTypeAliases.get(identName);
+  };
+
   const ltIdx = trimmed.indexOf('<');
   if (ltIdx !== -1 && trimmed.endsWith('>')) {
     const base = trimmed.slice(0, ltIdx).trim();
+    const shortBase = base.replace(/^\\+/, '').split('\\').pop() || base;
     const args = splitTopLevelCommas(trimmed.slice(ltIdx + 1, -1));
-    const expandedArgs = args.map((a) => expandTypeAliases(a, project, depth + 1));
+    const expandedArgs = args.map((a) =>
+      expandTypeAliases(a, project, depth + 1, scopeCtx, visited)
+    );
+
+    const aliasEntry = lookupAlias(shortBase);
+    if (aliasEntry) {
+      const resolved = resolveTypeAliasDefinition(aliasEntry, project);
+      if (resolved && resolved.docType) {
+        const visitKey = `${resolved.sourceFile}:${resolved.line}:${resolved.name}`;
+        if (visited.has(visitKey)) {
+          return `${shortBase}<${expandedArgs.join(', ')}>`;
+        }
+        const nextVisited = new Set(visited);
+        nextVisited.add(visitKey);
+
+        const subs = new Map<string, string>();
+        const tParams = resolved.templateParams || [];
+        const tDefaults = resolved.templateDefaults || {};
+        for (let i = 0; i < tParams.length; i++) {
+          const pName = tParams[i];
+          if (i < expandedArgs.length) {
+            subs.set(pName, expandedArgs[i]);
+          } else if (tDefaults[pName]) {
+            subs.set(pName, substituteTemplates(tDefaults[pName], subs));
+          }
+        }
+
+        const substituted = substituteTemplates(resolved.docType, subs);
+        const ownerScope: AliasScopeContext = {
+          file: resolved.sourceFile,
+          line: resolved.line,
+        };
+        return expandTypeAliases(substituted, project, depth + 1, ownerScope, nextVisited);
+      }
+    }
+
     return `${base}<${expandedArgs.join(', ')}>`;
+  }
+
+  const cleanIdent = trimmed.replace(/^\\+/, '');
+  const shortIdent = cleanIdent.split('\\').pop() || cleanIdent;
+  const aliasEntry = lookupAlias(shortIdent);
+  if (aliasEntry) {
+    const resolved = resolveTypeAliasDefinition(aliasEntry, project);
+    if (resolved && resolved.docType) {
+      const visitKey = `${resolved.sourceFile}:${resolved.line}:${resolved.name}`;
+      if (visited.has(visitKey)) return shortIdent;
+      const nextVisited = new Set(visited);
+      nextVisited.add(visitKey);
+
+      const ownerScope: AliasScopeContext = {
+        file: resolved.sourceFile,
+        line: resolved.line,
+      };
+      return expandTypeAliases(resolved.docType, project, depth + 1, ownerScope, nextVisited);
+    }
   }
 
   return trimmed;
@@ -4274,6 +4844,9 @@ export function findEnclosingCallContext(
   let params: MemberParam[] | null = null;
   let calleeTemplates: string[] | undefined;
   const subs = new Map<string, string>();
+  const callLine = doc.lineAt(pos).number;
+  const scopeCtx: AliasScopeContext = { file: project.activeFile, line: callLine, activeBlock };
+  let targetScopeCtx: AliasScopeContext = scopeCtx;
 
   const methodTail = /(\??->)\s*([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(beforeParen);
   if (methodTail) {
@@ -4286,7 +4859,10 @@ export function findEnclosingCallContext(
         enclosingClass,
         activeBlock,
         varTypes,
-        project
+        project,
+        0,
+        undefined,
+        scopeCtx
       );
       if (recvType) {
         const { base, args } = parseGenericTypeExpr(recvType);
@@ -4299,6 +4875,7 @@ export function findEnclosingCallContext(
           if (m?.params) {
             params = m.params;
             calleeTemplates = m.templateParams;
+            targetScopeCtx = { file: m.file, line: m.line };
           }
         }
       }
@@ -4328,6 +4905,7 @@ export function findEnclosingCallContext(
         if (sm?.params) {
           params = sm.params;
           calleeTemplates = sm.templateParams;
+          targetScopeCtx = { file: sm.file, line: sm.line };
         }
       }
     }
@@ -4346,6 +4924,7 @@ export function findEnclosingCallContext(
         if (ctor?.params) {
           params = ctor.params;
           calleeTemplates = cls.templateParams;
+          targetScopeCtx = { file: ctor.file, line: ctor.line };
         }
       }
     }
@@ -4358,6 +4937,7 @@ export function findEnclosingCallContext(
       if (fn?.params) {
         params = fn.params;
         calleeTemplates = fn.templateParams;
+        targetScopeCtx = { file: fn.sourceFile, line: fn.line };
       }
     }
   }
@@ -4370,10 +4950,13 @@ export function findEnclosingCallContext(
         enclosingClass,
         activeBlock,
         varTypes,
-        project
+        project,
+        0,
+        undefined,
+        scopeCtx
       );
       if (exprType) {
-        const expanded = expandTypeAliases(exprType, project);
+        const expanded = expandTypeAliases(exprType, project, 0, scopeCtx);
         const cSig = parseCallableTypeExpr(expanded);
         if (cSig && cSig.params.length > 0) {
           params = cSig.params.map((cp, idx) => ({
@@ -4397,7 +4980,8 @@ export function findEnclosingCallContext(
       varTypes,
       project,
       0,
-      subs
+      subs,
+      scopeCtx
     );
     for (const [k, v] of siblingBindings) {
       if (!subs.has(k)) subs.set(k, v);
@@ -4406,7 +4990,7 @@ export function findEnclosingCallContext(
 
   const resolvedParams = params.map((p) => ({
     name: p.name,
-    type: p.type ? expandTypeAliases(substituteTemplates(p.type, subs), project) : null,
+    type: p.type ? expandTypeAliases(substituteTemplates(p.type, subs), project, 0, targetScopeCtx) : null,
   }));
 
   const curNamed = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:(?!:)/.exec(currentArgFragment);
@@ -4551,8 +5135,9 @@ export function findEnclosingArrayLiteralContext(
 
   if (!expectedType) return null;
 
+  const arrLine = doc.lineAt(quoteStartPos).number;
   return {
-    expectedType: expandTypeAliases(expectedType, project),
+    expectedType: expandTypeAliases(expectedType, project, 0, { file: project.activeFile, line: arrLine, activeBlock }),
     usedKeys,
     isValuePosition,
     valueKeyName,
