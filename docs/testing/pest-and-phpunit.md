@@ -49,7 +49,7 @@ TYPEPHP_ON_VIOLATION=report TYPEPHP_REPORT_FILE=var/typephp-report.json ./vendor
 1. **Zero Test Interruptions:** Your entire test suite executes to 100% completion. No test fails due to a `TypeError` exception.
 2. **Comprehensive Report Generation:** Every unique type contract violation across all tests is deduplicated in memory and written to `var/typephp-report.json`.
 3. **Terminal Review:** Run `vendor/bin/typephp report` to view a clean, color-coded summary table of all violations grouped by file directly in your terminal.
-4. **Batch Remediation:** Review the report and address all violations in one pass—either by fixing stale DocBlocks, adding `@typephp-ignore` annotations, or blacklisting legacy paths in `typephp.php`.
+4. **Batch Remediation:** Review the report and address all violations in one pass, either by fixing stale DocBlocks, adding `@typephp-ignore` annotations, or blacklisting legacy paths in `typephp.php`.
 
 ::: tip Dedicated Violation Reporting Guide
 For complete details on JSON report schemas, violation categories (`kind`), and warning modes (`'warn'`), see the dedicated [Violation Reporting & Auditing](/docs/testing/violation-reporting) guide.

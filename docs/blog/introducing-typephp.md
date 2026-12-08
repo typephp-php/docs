@@ -193,7 +193,7 @@ Exception handlers (**Laravel Ignition, Symfony ErrorHandler, Whoops**) and test
 
 ## Real-World Enterprise Battle-Testing
 
-TypePHP was recently tested on **Shopware 6** (one of the largest enterprise Symfony-based e-commerce platforms in the world), where it immediately surfaced real-world "DocBlock Lies" in legacy methods—such as database migration queues promising `list<string>` while SQL timestamps physically produced `int (1536232600)`.
+TypePHP was recently tested on **Shopware 6** (one of the largest enterprise Symfony-based e-commerce platforms in the world), where it immediately surfaced real-world "DocBlock Lies" in legacy methods, such as database migration queues promising `list<string>` while SQL timestamps physicaly produced `int (1536232600)`.
 
 Catching these discrepancies at runtime ensures that API schemas, database writes, and OpenAPI documentation stay 100% honest and bug-free.
 

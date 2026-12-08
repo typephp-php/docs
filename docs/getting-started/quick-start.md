@@ -96,7 +96,7 @@ To learn more about how `StaticTypeEvaluator`, `ArrayLiteralEvaluator`, and `Sca
 Because TypePHP integrates directly with Composer's autoloader (`vendor/autoload.php`), you don't always need to run code through the custom CLI binary.
 
 ### Frameworks, Consoles & Test Runners
-If your application executes through a standard entry point—such as a web framework's **`public/index.php`**, Laravel's **`artisan`** console, or test runners like **`pest`** and **`phpunit`**—TypePHP boots automatically out of the box.
+If your application executes through a standard entry point (such as a web framework's **`public/index.php`**, Laravel's **`artisan`** console, or test runners like **`pest`** and **`phpunit`**), TypePHP boots automatically out of the box.
 
 In this mode, TypePHP transparently intercepts, transforms, and enforces types on any PHP file matching the `include` paths defined in your `typephp.php` configuration file.
 

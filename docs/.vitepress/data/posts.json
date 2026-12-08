@@ -1,5 +1,14 @@
 [
   {
+    "title": "4 Months of TypePHP & v0.15.0: Generic & Scoped Type Aliases, Callable Imports, and 13.5x Faster Generics",
+    "url": "/blog/celebrating-v0.15.0-generic-type-aliases-and-13x-faster-generics",
+    "date": "December 8, 2026",
+    "readTime": "10 min read",
+    "badge": "Release",
+    "badgeClass": "badge-announcement",
+    "excerpt": "Exactly 4 months and 12 pages of releases since v0.1.0! How I wired PHPStan 2.4 and phpstan/phpdoc-parser 2.5.0/2.6.0's generic, recursive, and function/method-scoped type aliases into TypePHP's runtime engine, while slashing 6,928 generic collection tests down to 15.8s (5.21s in parallel, 13.5x faster)."
+  },
+  {
     "title": "Abandoning DRY on the Hot Path: Significantly Cutting Millions of Function Calls",
     "url": "/blog/abandoning-dry-on-the-hot-path",
     "date": "November 27, 2026",

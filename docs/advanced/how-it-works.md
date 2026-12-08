@@ -138,7 +138,7 @@ flowchart TD
 
 ## 4. Callee-Side Parameter Boundaries (`FunctionContractInjector`)
 
-Unlike return expressions and local variable assignments—which can be folded within their declaring file, **parameter contracts (`@param`) are enforced strictly on the callee side (inside the function/method body)**.
+Unlike return expressions and local variable assignments (which can be folded within their declaring file), **parameter contracts (`@param`) are enforced strictly on the callee side (inside the function/method body)**.
 
 ### Why Callee-Side Parameter Checking? (The Self-Defending Fortress)
 

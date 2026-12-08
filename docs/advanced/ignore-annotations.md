@@ -220,7 +220,7 @@ Notice that this snippet is configured with a shallow inspection window of **`ig
 3. Because the ignore tag sits 9 frames above the failure, an `ignore_trace_depth` of 5 **cannot reach it**, so TypePHP catches and throws the error!
 
 ::: tip Two Ways to Solve the Challenge:
-* **Option A (In-Place Edit):** Click **Edit** below. On line 38, change `recurseFrames(8)` to `recurseFrames(3)`. Click **Run** — the failure now occurs within the 5-frame search window and passes cleanly!
+* **Option A (In-Place Edit):** Click **Edit** below. On line 38, change `recurseFrames(8)` to `recurseFrames(3)`. Click **Run**, and the failure now occurs within the 5-frame search window and passes cleanly!
 * **Option B (Engine Config):** Click the **[⚙️ Config]** button in the snippet toolbar, find **Ignore Trace Depth**, and increase it from 5 to 10. Click **Run** again!
 :::
 

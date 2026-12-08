@@ -15,7 +15,7 @@ This page addresses common questions, debugging techniques, and edge cases you m
 
 Although two open-source projects in the PHP ecosystem share the name **TypePHP**, they are completely independent projects with different goals and architectures:
 
-| | **TypePHP (`typephp/typephp` — this project)** | **Swoole TypePHP (`swoole/typephp`)** |
+| | **TypePHP (`typephp/typephp`, this project)** | **Swoole TypePHP (`swoole/typephp`)** |
 | :--- | :--- | :--- |
 | **What it is** | Pure-PHP 8.1+ runtime type checker and reified generics library | Ahead-of-Time (AOT) compiler translating a PHP subset to C++ native binaries |
 | **Installation** | Standard Composer package (`composer require --dev typephp/typephp`) | Composer package (`swoole/typephp`) or release archive + C++17 toolchain (GCC/Clang, CMake, GMP, MPFR, PHP 8.4/8.5 embed & PHPX) |

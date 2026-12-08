@@ -73,10 +73,10 @@ In typical web frameworks (**Laravel**, **Symfony**, **Shopware**) where databas
 
 Tested against `noctud/collection` (**6,928 tests, 12,510 assertions**, `'array_validation' => 'hybrid'`), which is a worst-case, zero-I/O, pure-CPU benchmark packed with `@template` inference, variance rules, `WeakMap` reified generics, conditional return types, fluent `self<T>` chains, iterables, and closures:
 
-| Mode | Native PHP (`TYPEPHP_DISABLE=true`) | Early TypePHP | TypePHP Now | Wall-Time Speedup | Overhead Eliminated |
+| Mode | Native PHP (`TYPEPHP_DISABLE=true`) | `<= v0.14.0` | `>= v0.15.0` | Wall-Time Speedup | Overhead Eliminated |
 | --- | --- | --- | --- | --- | --- |
-| **Sequential (`phpunit`)** | `00:06.554` (`82 MB`) | `02:19.481` (`112 MB`) | `00:25.618` (`130 MB`) | **5.44× faster** | **−85.7%** (`132.9s` → `19.1s`) |
-| **Parallel (`paratest -p4`)** | `00:02.001` (`62 MB`) | `01:10.483` (`62 MB`) | `00:08.613` (`62 MB`) | **8.18× faster** | **−90.3%** (`68.5s` → `6.6s`) |
+| **Sequential (`phpunit`)** | `00:06.554` (`82 MB`) | `02:19.481` (`112 MB`) | `00:15.841` (`138 MB`) | **8.81× faster** | **−93.0%** (`132.9s` → `9.3s`) |
+| **Parallel (`paratest -p4`)** | `00:02.001` (`62 MB`) | `01:10.483` (`62 MB`) | `00:05.206` (`62 MB`) | **13.54× faster** | **−95.3%** (`68.5s` → `3.2s`) |
 
 ---
 
