@@ -162,7 +162,7 @@ try {
 
 ## Function & Method Scoped Type Aliases
 
-In addition to class-level declarations, you can declare `@phpstan-type` / `@psalm-type` and `@phpstan-import-type` / `@psalm-import-type` directly above **standalone functions**, **class methods**, and **closures** (matching PHPStan 2.3+ and Psalm):
+In addition to class-level declarations, you can declare `@phpstan-type` / `@psalm-type` and `@phpstan-import-type` / `@psalm-import-type` directly above **standalone functions**, **class methods**, and **closures**.
 
 * **Full Body Visibility:** A function or method alias is active across its own PHPDoc (`@param`, `@return`, `@param-out`, `@self-out`, `@template` bounds and defaults) as well as inside its body on inline `@var` annotations, nested closures or arrow functions, and anonymous classes.
 * **Shadowing Precedence:** An alias declared or imported on a method shadows a class-level alias of the same name for that method and its body, while sibling methods continue using the class-level alias. Nested closures and anonymous classes inherit enclosing function or method aliases and can shadow them with their own `@phpstan-type` declarations.
