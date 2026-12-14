@@ -139,6 +139,7 @@ const PHPDOC_TAG_COMPLETIONS: Completion[] = [
   { label: '@template', apply: '@template ', type: 'keyword', detail: 'Generic parameter', boost: 3 },
   { label: '@template-covariant', apply: '@template-covariant ', type: 'keyword', detail: 'Covariant generic', boost: 2 },
   { label: '@template-contravariant', apply: '@template-contravariant ', type: 'keyword', detail: 'Contravariant generic', boost: 2 },
+  { label: '@template-bind', apply: insertBracketed('@template-bind <', '>', '<'), type: 'keyword', detail: 'Explicit call-site generic bind', boost: 2 },
   { label: '@extends', apply: '@extends ', type: 'keyword', detail: 'Extend generic class', boost: 2 },
   { label: '@template-extends', apply: '@template-extends ', type: 'keyword', detail: 'Extend generic class', boost: 2 },
   { label: '@phpstan-extends', apply: '@phpstan-extends ', type: 'keyword', detail: 'PHPStan generic extends', boost: 1 },
@@ -186,12 +187,14 @@ const PHPDOC_TAG_COMPLETIONS: Completion[] = [
   { label: '@phpstan-template', apply: '@phpstan-template ', type: 'keyword', detail: 'Priority 1 template', boost: 0 },
   { label: '@phpstan-template-covariant', apply: '@phpstan-template-covariant ', type: 'keyword', detail: 'Priority 1 covariant', boost: 0 },
   { label: '@phpstan-template-contravariant', apply: '@phpstan-template-contravariant ', type: 'keyword', detail: 'Priority 1 contravariant', boost: 0 },
+  { label: '@phpstan-template-bind', apply: insertBracketed('@phpstan-template-bind <', '>', '<'), type: 'keyword', detail: 'Priority 1 call-site bind', boost: 0 },
   { label: '@psalm-param', apply: '@psalm-param ', type: 'keyword', detail: 'Priority 2 param', boost: 0 },
   { label: '@psalm-return', apply: '@psalm-return ', type: 'keyword', detail: 'Priority 2 return', boost: 0 },
   { label: '@psalm-var', apply: '@psalm-var ', type: 'keyword', detail: 'Priority 2 var', boost: 0 },
   { label: '@psalm-template', apply: '@psalm-template ', type: 'keyword', detail: 'Priority 2 template', boost: 0 },
   { label: '@psalm-template-covariant', apply: '@psalm-template-covariant ', type: 'keyword', detail: 'Priority 2 covariant', boost: 0 },
   { label: '@psalm-template-contravariant', apply: '@psalm-template-contravariant ', type: 'keyword', detail: 'Priority 2 contravariant', boost: 0 },
+  { label: '@psalm-template-bind', apply: insertBracketed('@psalm-template-bind <', '>', '<'), type: 'keyword', detail: 'Priority 2 call-site bind', boost: 0 },
   { label: '@throws', apply: '@throws ', type: 'keyword', detail: 'Thrown exception', boost: 0 },
 ];
 
@@ -752,6 +755,50 @@ export function getCursorZone(doc: Text, pos: number): CursorZone {
   }
 
   return state;
+}
+
+function isInsideTemplateBind(doc: Text, pos: number): boolean {
+  const curLine = doc.lineAt(pos).number;
+  const startLine = Math.max(1, curLine - 20);
+  const startPos = doc.line(startLine).from;
+  const slice = doc.sliceString(startPos, pos);
+
+  const lastDocStart = slice.lastIndexOf('/**');
+  if (lastDocStart === -1) return false;
+  const docSlice = slice.slice(lastDocStart);
+  if (docSlice.includes('*/')) return false;
+
+  const tagRegex = /@(?:phpstan-|psalm-)?template-bind\b/g;
+  let lastTagEnd = -1;
+  let m: RegExpExecArray | null;
+  while ((m = tagRegex.exec(docSlice)) !== null) {
+    lastTagEnd = m.index + m[0].length;
+  }
+  if (lastTagEnd === -1) return false;
+
+  const afterTag = docSlice.slice(lastTagEnd);
+  let depth = 0;
+  let sawOpen = false;
+  let quote: string | null = null;
+
+  for (let i = 0; i < afterTag.length; i++) {
+    const ch = afterTag[i];
+    const prev = i > 0 ? afterTag[i - 1] : '';
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '<') {
+      depth++;
+      sawOpen = true;
+    } else if (ch === '>' && prev !== '-' && prev !== '=') {
+      if (depth > 0) depth--;
+    }
+  }
+
+  return sawOpen && depth > 0;
 }
 
 function dedupeCompletions(items: Completion[], byNameOnly = false): Completion[] {
@@ -1348,9 +1395,32 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         }
       }
 
-      const typeMatch = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_-]*/);
-      if (typeMatch && (explicit || typeMatch.text.length >= 2)) {
+      const inTemplateBind = isInsideTemplateBind(state.doc, pos);
+      const isLeadingDocStar = /^\s*\*$/.test(lineBeforeCursor);
+      const typeMatch = context.matchBefore(
+        inTemplateBind && !isLeadingDocStar
+          ? /(?:\*|[a-zA-Z_][a-zA-Z0-9_-]*)/
+          : /[a-zA-Z_][a-zA-Z0-9_-]*/
+      );
+      const allowBindEmptyTrigger =
+        inTemplateBind &&
+        !typeMatch &&
+        (explicit || /[<,|&(]\s*$/.test(lineBeforeCursor));
+
+      if (
+        (typeMatch && (explicit || typeMatch.text.length >= (inTemplateBind ? 1 : 2))) ||
+        allowBindEmptyTrigger
+      ) {
         const options: Completion[] = [];
+
+        if (inTemplateBind) {
+          options.push({
+            label: '*',
+            type: 'keyword',
+            detail: 'Infer this template slot',
+            boost: 5,
+          });
+        }
 
         const curTypeAliasDecl = /@(?:phpstan-|psalm-)?type\s+([\s\S]+)$/.exec(lineBeforeCursor);
         if (curTypeAliasDecl) {
@@ -1452,9 +1522,26 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         options.push(...PHPDOC_TYPE_COMPLETIONS, ...BUILTIN_CLASSES);
 
         return {
-          from: typeMatch.from,
+          from: typeMatch ? typeMatch.from : pos,
           options: dedupeCompletions(options),
-          validFor: /^[a-zA-Z0-9_-]*$/,
+          validFor: inTemplateBind ? /^(?:\*|[a-zA-Z0-9_-]*)$/ : /^[a-zA-Z0-9_-]*$/,
+          update(current, from, to, ctx) {
+            if (getCursorZone(ctx.state.doc, ctx.pos) !== 'docblock') {
+              return null;
+            }
+            if (inTemplateBind && !isInsideTemplateBind(ctx.state.doc, ctx.pos)) {
+              return null;
+            }
+            const text = ctx.state.sliceDoc(from, to);
+            const sepMatch = /^[^|&,<>(\s]*[|&,<(]\s*(\*|[a-zA-Z0-9_-]*)$/.exec(text);
+            if (!sepMatch) return null;
+            const nextToken = sepMatch[1];
+            return {
+              ...current,
+              from: ctx.pos - nextToken.length,
+              to: ctx.pos,
+            };
+          },
         };
       }
 
@@ -1883,6 +1970,7 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
   return autocompletion({
     override: [phpdocCompletionSource],
     activateOnTyping: true,
+    activateOnTypingDelay: 25,
     maxRenderedOptions: 25,
     icons: true,
   });

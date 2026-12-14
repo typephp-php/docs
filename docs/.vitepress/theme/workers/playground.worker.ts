@@ -742,14 +742,14 @@ function createDocParser(): array {
         $constParser = new \\PHPStan\\PhpDocParser\\Parser\\ConstExprParser($cfg);
         $typeParser = new \\PHPStan\\PhpDocParser\\Parser\\TypeParser($cfg, $constParser);
         $docParser = new \\PHPStan\\PhpDocParser\\Parser\\PhpDocParser($cfg, $typeParser, $constParser);
-        return [$lexer, $docParser];
+        return [$lexer, $docParser, $typeParser];
     }
     $attrs = ['lines' => true, 'indexes' => true];
     $lexer = new \\PHPStan\\PhpDocParser\\Lexer\\Lexer();
     $constParser = new \\PHPStan\\PhpDocParser\\Parser\\ConstExprParser(true, true, $attrs);
     $typeParser = new \\PHPStan\\PhpDocParser\\Parser\\TypeParser($constParser, true, $attrs);
     $docParser = new \\PHPStan\\PhpDocParser\\Parser\\PhpDocParser($typeParser, $constParser, true, true, $attrs);
-    return [$lexer, $docParser];
+    return [$lexer, $docParser, $typeParser];
 }
 
 function createPhpParser() {
@@ -2319,6 +2319,59 @@ function collectDocTypeRefs($node, array &$out, array $scopedTemplates = []): vo
     }
 }
 
+function collectTemplateBindRefs(string $rawBody, $docLexer, $docTypeParser, array &$refs): void {
+    $trimmed = ltrim($rawBody);
+    if ($trimmed === '' || $trimmed[0] !== '<') {
+        return;
+    }
+
+    $depth = 0;
+    $closeIdx = -1;
+    $quote = null;
+    $len = strlen($trimmed);
+    for ($i = 0; $i < $len; $i++) {
+        $ch = $trimmed[$i];
+        $prev = $i > 0 ? $trimmed[$i - 1] : '';
+        if ($quote !== null) {
+            if ($ch === '\\\\') $i++;
+            elseif ($ch === $quote) $quote = null;
+            continue;
+        }
+        if ($ch === "'" || $ch === '"') $quote = $ch;
+        elseif ($ch === '<') $depth++;
+        elseif ($ch === '>' && $prev !== '-' && $prev !== '=') {
+            $depth--;
+            if ($depth === 0) {
+                $closeIdx = $i;
+                break;
+            }
+        }
+    }
+
+    if ($closeIdx === -1) {
+        return;
+    }
+
+    $inner = trim(substr($trimmed, 1, $closeIdx - 1));
+    if ($inner === '') {
+        return;
+    }
+
+    foreach (splitTopSep($inner, ',') as $slot) {
+        $slot = trim($slot);
+        if ($slot === '' || $slot === '*') {
+            continue;
+        }
+        try {
+            $tokens = new \\PHPStan\\PhpDocParser\\Parser\\TokenIterator($docLexer->tokenize($slot));
+            $typeNode = $docTypeParser->parse($tokens);
+            collectDocTypeRefs($typeNode, $refs);
+        } catch (\\Throwable $e) {
+            // Fail open: ignore non-standard or incomplete PHPDoc syntax
+        }
+    }
+}
+
 function collectAssignLhsVars($node, array &$writeIds, array &$varNames): void {
     if ($node === null) return;
     if ($node instanceof \\PhpParser\\Node\\Expr\\Variable && is_string($node->name)) {
@@ -3579,7 +3632,7 @@ $totalUtf16 = utf8ToUtf16Len($source);
 $isStubFile = str_ends_with($activeFile, '.stub') || str_ends_with($activeFile, '.stub.php');
 $diagnostics = [];
 
-[$docLexer, $phpDocParser] = createDocParser();
+[$docLexer, $phpDocParser, $docTypeParser] = createDocParser();
 $parser = createPhpParser();
 
 $workspaceClasses = [];
@@ -5117,6 +5170,7 @@ $checkedTags = [
     '@template' => true, '@phpstan-template' => true, '@psalm-template' => true,
     '@template-covariant' => true, '@phpstan-template-covariant' => true, '@psalm-template-covariant' => true,
     '@template-contravariant' => true, '@phpstan-template-contravariant' => true, '@psalm-template-contravariant' => true,
+    '@template-bind' => true, '@phpstan-template-bind' => true, '@psalm-template-bind' => true,
     '@extends' => true, '@template-extends' => true, '@phpstan-extends' => true, '@psalm-extends' => true,
     '@implements' => true, '@template-implements' => true, '@phpstan-implements' => true, '@psalm-implements' => true,
     '@use' => true, '@template-use' => true, '@phpstan-use' => true, '@psalm-use' => true,
@@ -5416,6 +5470,15 @@ try {
             $refs = [];
             $v = $tag->value;
             if (
+                $tag->name === '@template-bind' ||
+                $tag->name === '@phpstan-template-bind' ||
+                $tag->name === '@psalm-template-bind'
+            ) {
+                $rawBindBody = $v instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\GenericTagValueNode
+                    ? $v->value
+                    : trim(substr(extractRawTagSlice($docLines, $relIdx, $endRelIdx), strlen($tag->name)));
+                collectTemplateBindRefs($rawBindBody, $docLexer, $docTypeParser, $refs);
+            } elseif (
                 $v instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ParamTagValueNode ||
                 $v instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ParamOutTagValueNode ||
                 $v instanceof \\PHPStan\\PhpDocParser\\Ast\\PhpDoc\\ReturnTagValueNode ||

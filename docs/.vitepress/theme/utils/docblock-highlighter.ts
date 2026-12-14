@@ -20,7 +20,7 @@ const CONTAINERS_SET = new Set([
 
 const TYPE_WORDS_REGEX = /\b(stdClass|key-of|value-of|int-mask-of|int-mask|int|string|bool|boolean|float|double|positive-int|negative-int|non-positive-int|non-negative-int|non-zero-int|unsigned-int|positive-float|negative-float|non-positive-float|non-negative-float|non-zero-float|finite-float|non-empty-string|numeric-string|lowercase-string|uppercase-string|non-empty-lowercase-string|non-empty-uppercase-string|class-string-map|class-string|interface-string|trait-string|enum-string|callable-string|literal-string|truthy-string|array-key|array|list|non-empty-array|non-empty-list|object|new|static-closure|static-Closure|pure-closure|pure-Closure|pure-callable|callable|closure|iterable|resource|null|true|false|mixed|void|never|self|static|[A-Z][a-zA-Z0-9_]*)\b/g;
 
-const TAG_REGEX = /(@(?:typephp-[a-zA-Z0-9_-]+|(?:phpstan-|psalm-)?(?:param(?:-out)?|return|var|template(?:-covariant|-contravariant)?|self-out|this-out|property(?:-read|-write)?|method|type|import-type|throws)|(?:phpstan-|psalm-|template-)?(?:extends|implements|use))(?![a-zA-Z0-9_-]))/;
+const TAG_REGEX = /(@(?:typephp-[a-zA-Z0-9_-]+|(?:phpstan-|psalm-)?(?:param(?:-out)?|return|var|template(?:-covariant|-contravariant|-bind)?|self-out|this-out|property(?:-read|-write)?|method|type|import-type|throws)|(?:phpstan-|psalm-|template-)?(?:extends|implements|use))(?![a-zA-Z0-9_-]))/;
 
 interface Token {
   from: number;
@@ -65,6 +65,40 @@ function findOuterVariable(text: string): { index: number; name: string } | null
     }
   }
   return null;
+}
+
+function findAngleCloseEnd(text: string, startDepth: number): { endIdx: number; endDepth: number } {
+  let depth = startDepth;
+  let quote: string | null = null;
+  let sawOpen = startDepth > 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const prev = i > 0 ? text[i - 1] : '';
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '<') {
+      depth++;
+      sawOpen = true;
+    } else if (ch === '>' && prev !== '-' && prev !== '=') {
+      if (depth > 0) {
+        depth--;
+        if (sawOpen && depth === 0) {
+          return { endIdx: i + 1, endDepth: 0 };
+        }
+      }
+    }
+  }
+
+  return { endIdx: text.length, endDepth: depth };
 }
 
 function tokenizeTypeZone(offset: number, text: string, tokens: Token[]): void {
@@ -116,6 +150,11 @@ function tokenizeTypeZone(offset: number, text: string, tokens: Token[]): void {
       }
     } else if (ch === '|' || ch === '&') {
       addToken(tokens, pos, pos + 1, 'tok-phpdoc-operator');
+    } else if (ch === '*') {
+      const next = text[i + 1] || '';
+      if (prev !== '/' && next !== '/') {
+        addToken(tokens, pos, pos + 1, 'tok-phpdoc-operator');
+      }
     } else if (ch === '.' && text.slice(i, i + 3) === '...') {
       addToken(tokens, pos, pos + 3, 'tok-phpdoc-operator');
       i += 2;
@@ -209,11 +248,97 @@ interface DocblockState {
   braceDepth: number;
   angleDepth: number;
   parenDepth: number;
+  inTemplateBind?: boolean;
+}
+
+interface TagSegment {
+  start: number;
+  end: number;
+  isTag: boolean;
+}
+
+function updateDocblockDepths(text: string, state: DocblockState): void {
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const prev = i > 0 ? text[i - 1] : '';
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '{') state.braceDepth++;
+    else if (ch === '}') state.braceDepth = Math.max(0, state.braceDepth - 1);
+    else if (ch === '<') state.angleDepth++;
+    else if (ch === '>' && prev !== '-' && prev !== '=') {
+      state.angleDepth = Math.max(0, state.angleDepth - 1);
+    } else if (ch === '(') state.parenDepth++;
+    else if (ch === ')') state.parenDepth = Math.max(0, state.parenDepth - 1);
+  }
+}
+
+function splitTopLevelTagSegments(text: string, state: DocblockState): TagSegment[] {
+  const tagStarts: number[] = [];
+  let angle = state.angleDepth;
+  let brace = state.braceDepth;
+  let paren = state.parenDepth;
+  let quote: string | null = null;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const prev = i > 0 ? text[i - 1] : '';
+
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === '<') angle++;
+    else if (ch === '>' && prev !== '-' && prev !== '=') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (
+      ch === '@' &&
+      angle === 0 &&
+      brace === 0 &&
+      paren === 0 &&
+      (i === 0 || /\s|\*/.test(prev))
+    ) {
+      const match = TAG_REGEX.exec(text.slice(i));
+      if (match && match.index === 0) {
+        tagStarts.push(i);
+        i += match[0].length - 1;
+      }
+    }
+  }
+
+  if (tagStarts.length === 0) {
+    return [{ start: 0, end: text.length, isTag: false }];
+  }
+
+  const segments: TagSegment[] = [];
+  if (tagStarts[0] > 0) {
+    segments.push({ start: 0, end: tagStarts[0], isTag: false });
+  }
+  for (let k = 0; k < tagStarts.length; k++) {
+    const start = tagStarts[k];
+    const end = k + 1 < tagStarts.length ? tagStarts[k + 1] : text.length;
+    segments.push({ start, end, isTag: true });
+  }
+  return segments;
 }
 
 function highlightDocblock(
   comment: string,
-  state: DocblockState = { braceDepth: 0, angleDepth: 0, parenDepth: 0 }
+  state: DocblockState = { braceDepth: 0, angleDepth: 0, parenDepth: 0, inTemplateBind: false }
 ): string {
   const lines = comment.split('\n');
 
@@ -225,81 +350,96 @@ function highlightDocblock(
     }
 
     const tokens: Token[] = [];
-    const tagMatch = TAG_REGEX.exec(line);
-    const isContinuationLine = /^\s*\*?\s*[|&]/.test(line);
+    const closeCommentIdx = line.indexOf('*/');
+    const lineLimit = closeCommentIdx !== -1 ? closeCommentIdx : line.length;
+    const activeLine = line.slice(0, lineLimit);
+    const segments = splitTopLevelTagSegments(activeLine, state);
 
-    let typeZoneFrom = -1;
-    let typeZoneTo = line.length;
+    for (const seg of segments) {
+      const segText = activeLine.slice(seg.start, seg.end);
+      let typeZoneFrom = -1;
+      let typeZoneTo = seg.end;
 
-    if (tagMatch) {
-      addToken(tokens, tagMatch.index, tagMatch.index + tagMatch[0].length, 'tok-phpdoc-tag');
-      const afterTagOffset = tagMatch.index + tagMatch[0].length;
-      const afterTagText = line.slice(afterTagOffset);
-      const tagName = tagMatch[0].replace(/^@(typephp-|phpstan-|psalm-)?/, '');
+      if (seg.isTag) {
+        const tagMatch = TAG_REGEX.exec(segText);
+        if (!tagMatch) continue;
 
-      if (tagName === 'method') {
-        processMethodDocblock(line, afterTagOffset, afterTagText, tokens);
-      } else if (tagName.includes('param') || tagName === 'var' || tagName.includes('property')) {
-        const outerVar = findOuterVariable(afterTagText);
-        if (outerVar) {
-          const varFrom = afterTagOffset + outerVar.index;
-          const varTo = varFrom + outerVar.name.length;
-          addToken(tokens, varFrom, varTo, 'tok-phpdoc-var');
+        const tagAbsStart = seg.start + tagMatch.index;
+        const tagAbsEnd = tagAbsStart + tagMatch[0].length;
+        addToken(tokens, tagAbsStart, tagAbsEnd, 'tok-phpdoc-tag');
 
-          if (outerVar.index >= 3 && afterTagText.slice(outerVar.index - 3, outerVar.index) === '...') {
-            addToken(tokens, varFrom - 3, varFrom, 'tok-phpdoc-operator');
-            typeZoneFrom = afterTagOffset;
-            typeZoneTo = varFrom - 3;
-          } else if (outerVar.index === 0 || /^\s*$/.test(afterTagText.slice(0, outerVar.index))) {
-            typeZoneFrom = varTo;
-            typeZoneTo = line.length;
+        const afterTagText = segText.slice(tagMatch.index + tagMatch[0].length);
+        const tagName = tagMatch[0].replace(/^@(typephp-|phpstan-|psalm-)?/, '');
+        state.inTemplateBind = false;
+
+        if (tagName === 'template-bind') {
+          const { endIdx, endDepth } = findAngleCloseEnd(afterTagText, 0);
+          typeZoneFrom = tagAbsEnd;
+          typeZoneTo = tagAbsEnd + endIdx;
+          state.inTemplateBind = endDepth > 0;
+        } else if (tagName === 'method') {
+          processMethodDocblock(line, tagAbsEnd, afterTagText, tokens);
+          updateDocblockDepths(afterTagText, state);
+          continue;
+        } else if (tagName.includes('param') || tagName === 'var' || tagName.includes('property')) {
+          const outerVar = findOuterVariable(afterTagText);
+          if (outerVar) {
+            const varFrom = tagAbsEnd + outerVar.index;
+            const varTo = varFrom + outerVar.name.length;
+            addToken(tokens, varFrom, varTo, 'tok-phpdoc-var');
+
+            if (outerVar.index >= 3 && afterTagText.slice(outerVar.index - 3, outerVar.index) === '...') {
+              addToken(tokens, varFrom - 3, varFrom, 'tok-phpdoc-operator');
+              typeZoneFrom = tagAbsEnd;
+              typeZoneTo = varFrom - 3;
+            } else if (outerVar.index === 0 || /^\s*$/.test(afterTagText.slice(0, outerVar.index))) {
+              typeZoneFrom = varTo;
+              typeZoneTo = seg.end;
+            } else {
+              typeZoneFrom = tagAbsEnd;
+              typeZoneTo = varFrom;
+            }
           } else {
-            typeZoneFrom = afterTagOffset;
-            typeZoneTo = varFrom;
+            typeZoneFrom = tagAbsEnd;
+            typeZoneTo = seg.end;
           }
         } else {
-          typeZoneFrom = afterTagOffset;
-          typeZoneTo = line.length;
+          typeZoneFrom = tagAbsEnd;
+          typeZoneTo = seg.end;
         }
-      } else {
-        typeZoneFrom = afterTagOffset;
-        typeZoneTo = line.length;
-      }
-    } else if (
-      isContinuationLine ||
-      state.braceDepth > 0 ||
-      state.angleDepth > 0 ||
-      state.parenDepth > 0
-    ) {
-      const prefixMatch = /^(\s*\*?\s*)/.exec(line);
-      typeZoneFrom = prefixMatch ? prefixMatch[0].length : 0;
-      typeZoneTo = line.length;
+      } else if (state.inTemplateBind && state.angleDepth > 0) {
+        const prefixMatch = /^(\s*\*?\s*)/.exec(segText);
+        const prefixLen = prefixMatch ? prefixMatch[0].length : 0;
+        typeZoneFrom = seg.start + prefixLen;
+        const { endIdx, endDepth } = findAngleCloseEnd(segText.slice(prefixLen), state.angleDepth);
+        typeZoneTo = typeZoneFrom + endIdx;
+        state.inTemplateBind = endDepth > 0;
+      } else if (
+        /^\s*\*?\s*[|&]/.test(segText) ||
+        state.braceDepth > 0 ||
+        state.angleDepth > 0 ||
+        state.parenDepth > 0
+      ) {
+        const prefixMatch = /^(\s*\*?\s*)/.exec(segText);
+        typeZoneFrom = seg.start + (prefixMatch ? prefixMatch[0].length : 0);
+        typeZoneTo = seg.end;
 
-      const varMatch = /(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\s*$/.exec(line);
-      if (varMatch) {
-        if (varMatch[1] === '$this') {
-          addToken(tokens, varMatch.index, varMatch.index + 5, 'tok-php-this');
-        } else {
-          addToken(tokens, varMatch.index, varMatch.index + varMatch[1].length, 'tok-phpdoc-var');
+        const varMatch = /(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\s*$/.exec(segText);
+        if (varMatch) {
+          const varAbsStart = seg.start + varMatch.index;
+          if (varMatch[1] === '$this') {
+            addToken(tokens, varAbsStart, varAbsStart + 5, 'tok-php-this');
+          } else {
+            addToken(tokens, varAbsStart, varAbsStart + varMatch[1].length, 'tok-phpdoc-var');
+          }
+          typeZoneTo = varAbsStart;
         }
-        typeZoneTo = varMatch.index;
       }
-    }
 
-    if (typeZoneFrom !== -1 && typeZoneTo > typeZoneFrom) {
-      const typeText = line.slice(typeZoneFrom, typeZoneTo);
-      tokenizeTypeZone(typeZoneFrom, typeText, tokens);
-
-      for (let i = 0; i < typeText.length; i++) {
-        const ch = typeText[i];
-        const prev = i > 0 ? typeText[i - 1] : '';
-        if (ch === '{') state.braceDepth++;
-        else if (ch === '}') state.braceDepth = Math.max(0, state.braceDepth - 1);
-        else if (ch === '<') state.angleDepth++;
-        else if (ch === '>' && prev !== '-' && prev !== '=') {
-          state.angleDepth = Math.max(0, state.angleDepth - 1);
-        } else if (ch === '(') state.parenDepth++;
-        else if (ch === ')') state.parenDepth = Math.max(0, state.parenDepth - 1);
+      if (typeZoneFrom !== -1 && typeZoneTo > typeZoneFrom) {
+        const typeText = line.slice(typeZoneFrom, typeZoneTo);
+        tokenizeTypeZone(typeZoneFrom, typeText, tokens);
+        updateDocblockDepths(typeText, state);
       }
     }
 
@@ -497,7 +637,7 @@ export function enhanceDocblocksInDocument(): void {
     codeEl.setAttribute('data-phpdoc-enhanced', 'true');
 
     const lines = codeEl.querySelectorAll('.line');
-    const state: DocblockState = { braceDepth: 0, angleDepth: 0, parenDepth: 0 };
+    const state: DocblockState = { braceDepth: 0, angleDepth: 0, parenDepth: 0, inTemplateBind: false };
     let inDocblock = false;
 
     lines.forEach((line) => {
@@ -513,13 +653,46 @@ export function enhanceDocblocksInDocument(): void {
         if (highlighted !== text) {
           line.innerHTML = highlighted;
         }
+      } else if (text.includes('/**') && text.includes('*/')) {
+        const children = Array.from(line.children);
+        for (let i = 0; i < children.length; i++) {
+          const spanText = children[i].textContent || '';
+          const spanTrimmed = spanText.trim();
+          if (!spanTrimmed.startsWith('/**') || spanTrimmed === '/**/') continue;
+
+          if (spanTrimmed.endsWith('*/')) {
+            const highlighted = highlightDocblock(spanText);
+            if (highlighted !== spanText) {
+              children[i].innerHTML = highlighted;
+            }
+          } else {
+            let combined = spanText;
+            let endIdx = -1;
+            for (let j = i + 1; j < children.length; j++) {
+              const nextText = children[j].textContent || '';
+              combined += nextText;
+              if (nextText.includes('*/')) {
+                endIdx = j;
+                break;
+              }
+            }
+            if (endIdx !== -1) {
+              children[i].innerHTML = highlightDocblock(combined);
+              for (let j = i + 1; j <= endIdx; j++) {
+                children[j].remove();
+              }
+              i = endIdx;
+            }
+          }
+        }
       }
 
-      if (trimmed.includes('*/')) {
+      if (inDocblock && trimmed.includes('*/')) {
         inDocblock = false;
         state.braceDepth = 0;
         state.angleDepth = 0;
         state.parenDepth = 0;
+        state.inTemplateBind = false;
       }
     });
   });
