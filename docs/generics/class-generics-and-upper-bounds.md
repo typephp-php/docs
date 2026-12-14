@@ -341,6 +341,10 @@ $users->add(new Product());
 
 ### Excluded Classes (Boundary Enforcement)
 
+::: tip Native PHP Built-In Classes (`ArrayObject`, `SplStack`, `WeakMap`)
+Want full `\WeakMap` reification and method enforcement on PHP's built-in C classes (and their `@extends` subclasses) with zero C extensions? See [Reifying Built-In PHP Classes & Functions](/docs/generics/native-php-reification).
+:::
+
 Most third-party generic containers (like Laravel's `Illuminate\Support\Collection` or Doctrine's `ArrayCollection`) live in `vendor/**`, which is excluded by default for maximum framework performance.
 
 When a generic class is excluded, TypePHP **does not intercept its internal methods or constructors**. Instead, it tracks the object's generic "badge" in memory and strictly enforces the contract **at the application boundary** when the container crosses into an included function or service method:
