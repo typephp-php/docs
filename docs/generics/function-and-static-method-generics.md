@@ -745,3 +745,9 @@ indexAnimals([
 ```
 
 </TypePHPSnippet>
+
+::: tip Overriding Inference with `@template-bind <...>`
+Need to bind a function or static method's generic templates **explicitly** instead of relying on first-argument inference—for example, to widen variadic calls (`<int|string>`), enforce scalar refinements (`<positive-int>`), lock bounded templates against widening, or type zero-argument factories (`emptyBox()`)?
+
+See [Explicit Call-Site Generic Binding (`@template-bind`)](/docs/generics/explicit-template-binding).
+:::
