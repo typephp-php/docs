@@ -39,7 +39,7 @@ const CONTAINERS_SET = new Set([
 
 const TYPE_WORDS_REGEX = /\b(stdClass|key-of|value-of|int-mask-of|int-mask|int|string|bool|boolean|float|double|positive-int|negative-int|non-positive-int|non-negative-int|non-zero-int|unsigned-int|positive-float|negative-float|non-positive-float|non-negative-float|non-zero-float|finite-float|non-empty-string|numeric-string|lowercase-string|uppercase-string|non-empty-lowercase-string|non-empty-uppercase-string|class-string-map|class-string|interface-string|trait-string|enum-string|callable-string|literal-string|truthy-string|array-key|array|list|non-empty-array|non-empty-list|object|new|static-closure|static-Closure|pure-closure|pure-Closure|pure-callable|callable|closure|iterable|resource|null|true|false|mixed|void|never|self|static|[A-Z][a-zA-Z0-9_]*)\b/g;
 
-const TAG_REGEX = /@(typephp-[a-zA-Z0-9_-]+|(?:phpstan-|psalm-)?(?:param(?:-out)?|return|var|template(?:-covariant|-contravariant)?|self-out|this-out|property(?:-read|-write)?|method|type|import-type|throws)|(?:phpstan-|psalm-|template-)?(?:extends|implements|use))(?![a-zA-Z0-9_-])/;
+const TAG_REGEX = /@(typephp-[a-zA-Z0-9_-]+|(?:phpstan-|psalm-)?(?:param(?:-out)?|return|var|template(?:-covariant|-contravariant|-bind)?|self-out|this-out|property(?:-read|-write)?|method|type|import-type|throws)|(?:phpstan-|psalm-|template-)?(?:extends|implements|use))(?![a-zA-Z0-9_-])/;
 
 const PHP_KEYWORDS = new Set([
   'if', 'elseif', 'else', 'while', 'for', 'foreach', 'as', 'switch', 'case', 'break',
@@ -119,6 +119,40 @@ function findOuterVariable(text: string): { index: number; name: string } | null
   return null;
 }
 
+function findAngleCloseEnd(text: string, startDepth: number): { endIdx: number; endDepth: number } {
+  let depth = startDepth;
+  let quote: string | null = null;
+  let sawOpen = startDepth > 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const prev = i > 0 ? text[i - 1] : '';
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '<') {
+      depth++;
+      sawOpen = true;
+    } else if (ch === '>' && prev !== '-' && prev !== '=') {
+      if (depth > 0) {
+        depth--;
+        if (sawOpen && depth === 0) {
+          return { endIdx: i + 1, endDepth: 0 };
+        }
+      }
+    }
+  }
+
+  return { endIdx: text.length, endDepth: depth };
+}
+
 function tokenizeTypeZone(startOffset: number, typeText: string, lineTokens: LineToken[]) {
   const strRegex = /(['"])(?:\\.|[^\\])*?\1/g;
   let sm: RegExpExecArray | null;
@@ -183,6 +217,11 @@ function tokenizeTypeZone(startOffset: number, typeText: string, lineTokens: Lin
       }
     } else if (ch === '|' || ch === '&') {
       lineTokens.push({ from: pos, to: pos + 1, deco: operatorDeco });
+    } else if (ch === '*') {
+      const next = typeText[i + 1] || '';
+      if (prev !== '/' && next !== '/') {
+        lineTokens.push({ from: pos, to: pos + 1, deco: operatorDeco });
+      }
     } else if (ch === '.' && typeText.slice(i, i + 3) === '...') {
       lineTokens.push({ from: pos, to: pos + 3, deco: operatorDeco });
       i += 2;
@@ -515,66 +554,191 @@ function tokenizePhpCode(lineFrom: number, text: string, lineTokens: LineToken[]
   }
 }
 
-function processDocblockLine(lineFrom: number, text: string, lineTokens: LineToken[], state: { bracketDepth: number }) {
-  const tagMatch = TAG_REGEX.exec(text);
+interface DocblockHighlightState {
+  angleDepth: number;
+  braceDepth: number;
+  parenDepth: number;
+  inTemplateBind: boolean;
+}
 
-  if (tagMatch) {
-    const tagIndex = tagMatch.index;
-    const tagLen = tagMatch[0].length;
-    const tagFrom = lineFrom + tagIndex;
-    const tagTo = tagFrom + tagLen;
-    const tagName = tagMatch[1].replace(/^(typephp-|phpstan-|psalm-)/, '');
+interface TagSegment {
+  start: number;
+  end: number;
+  isTag: boolean;
+}
 
-    lineTokens.push({ from: tagFrom, to: tagTo, deco: tagDeco });
-
-    const afterTagOffset = tagIndex + tagLen;
-    const afterTagText = text.slice(afterTagOffset);
-
-    if (tagName === 'method') {
-      processMethodDocblock(lineFrom + afterTagOffset, afterTagText, lineTokens);
-    } else if (tagName.includes('param') || tagName === 'var' || tagName.includes('property')) {
-      const outerVar = findOuterVariable(afterTagText);
-      if (outerVar) {
-        const varFrom = lineFrom + afterTagOffset + outerVar.index;
-        const varTo = varFrom + outerVar.name.length;
-        lineTokens.push({ from: varFrom, to: varTo, deco: varDeco });
-
-        if (outerVar.index >= 3 && afterTagText.slice(outerVar.index - 3, outerVar.index) === '...') {
-          lineTokens.push({ from: varFrom - 3, to: varFrom, deco: operatorDeco });
-          tokenizeTypeZone(lineFrom + afterTagOffset, afterTagText.slice(0, outerVar.index - 3), lineTokens);
-        } else if (outerVar.index === 0 || /^\s*$/.test(afterTagText.slice(0, outerVar.index))) {
-          tokenizeTypeZone(varTo, afterTagText.slice(outerVar.index + outerVar.name.length), lineTokens);
-        } else {
-          tokenizeTypeZone(lineFrom + afterTagOffset, afterTagText.slice(0, outerVar.index), lineTokens);
-        }
-      } else {
-        tokenizeTypeZone(lineFrom + afterTagOffset, afterTagText, lineTokens);
-      }
-    } else if (
-      tagName === 'template' ||
-      tagName === 'template-covariant' ||
-      tagName === 'template-contravariant'
-    ) {
-      const tmplMatch = /^\s+([a-zA-Z0-9_]+)(.*)$/.exec(afterTagText);
-      if (tmplMatch) {
-        const nameFrom = lineFrom + afterTagOffset + (tmplMatch[0].length - tmplMatch[1].length - tmplMatch[2].length);
-        const nameTo = nameFrom + tmplMatch[1].length;
-        lineTokens.push({ from: nameFrom, to: nameTo, deco: genericTypeDeco });
-
-        if (tmplMatch[2]) {
-          tokenizeTypeZone(lineFrom + afterTagOffset + (tmplMatch[0].length - tmplMatch[2].length), tmplMatch[2], lineTokens);
-        }
-      }
-    } else {
-      tokenizeTypeZone(lineFrom + afterTagOffset, afterTagText, lineTokens);
+function updateTypeDepths(text: string, state: DocblockHighlightState) {
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const prev = i > 0 ? text[i - 1] : '';
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
     }
-  } else if (state.bracketDepth > 0) {
-    tokenizeTypeZone(lineFrom, text, lineTokens);
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '{') state.braceDepth++;
+    else if (ch === '}') state.braceDepth = Math.max(0, state.braceDepth - 1);
+    else if (ch === '<') state.angleDepth++;
+    else if (ch === '>' && prev !== '-' && prev !== '=') {
+      state.angleDepth = Math.max(0, state.angleDepth - 1);
+    } else if (ch === '(') state.parenDepth++;
+    else if (ch === ')') state.parenDepth = Math.max(0, state.parenDepth - 1);
+  }
+}
+
+function splitTopLevelTagSegments(text: string, state: DocblockHighlightState): TagSegment[] {
+  const tagStarts: number[] = [];
+  let angle = state.angleDepth;
+  let brace = state.braceDepth;
+  let paren = state.parenDepth;
+  let quote: string | null = null;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const prev = i > 0 ? text[i - 1] : '';
+
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === '<') angle++;
+    else if (ch === '>' && prev !== '-' && prev !== '=') angle = Math.max(0, angle - 1);
+    else if (ch === '{') brace++;
+    else if (ch === '}') brace = Math.max(0, brace - 1);
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (
+      ch === '@' &&
+      angle === 0 &&
+      brace === 0 &&
+      paren === 0 &&
+      (i === 0 || /\s|\*/.test(prev))
+    ) {
+      const match = TAG_REGEX.exec(text.slice(i));
+      if (match && match.index === 0) {
+        tagStarts.push(i);
+        i += match[0].length - 1;
+      }
+    }
   }
 
-  for (const ch of text) {
-    if (ch === '{' || ch === '<') state.bracketDepth++;
-    if (ch === '}' || ch === '>') state.bracketDepth = Math.max(0, state.bracketDepth - 1);
+  if (tagStarts.length === 0) {
+    return [{ start: 0, end: text.length, isTag: false }];
+  }
+
+  const segments: TagSegment[] = [];
+  if (tagStarts[0] > 0) {
+    segments.push({ start: 0, end: tagStarts[0], isTag: false });
+  }
+  for (let k = 0; k < tagStarts.length; k++) {
+    const start = tagStarts[k];
+    const end = k + 1 < tagStarts.length ? tagStarts[k + 1] : text.length;
+    segments.push({ start, end, isTag: true });
+  }
+  return segments;
+}
+
+function processDocblockLine(
+  lineFrom: number,
+  text: string,
+  lineTokens: LineToken[],
+  state: DocblockHighlightState
+) {
+  const segments = splitTopLevelTagSegments(text, state);
+
+  for (const seg of segments) {
+    const segText = text.slice(seg.start, seg.end);
+    const segFrom = lineFrom + seg.start;
+
+    if (seg.isTag) {
+      const tagMatch = TAG_REGEX.exec(segText);
+      if (!tagMatch) continue;
+
+      const tagIndex = tagMatch.index;
+      const tagLen = tagMatch[0].length;
+      const tagFrom = segFrom + tagIndex;
+      const tagTo = tagFrom + tagLen;
+      const tagName = tagMatch[1].replace(/^(typephp-|phpstan-|psalm-)/, '');
+
+      lineTokens.push({ from: tagFrom, to: tagTo, deco: tagDeco });
+      state.inTemplateBind = false;
+
+      const afterTagOffset = tagIndex + tagLen;
+      const afterTagText = segText.slice(afterTagOffset);
+
+      if (tagName === 'template-bind') {
+        const { endIdx, endDepth } = findAngleCloseEnd(afterTagText, 0);
+        const typeSlice = afterTagText.slice(0, endIdx);
+        tokenizeTypeZone(segFrom + afterTagOffset, typeSlice, lineTokens);
+        updateTypeDepths(typeSlice, state);
+        state.inTemplateBind = endDepth > 0;
+        continue;
+      }
+
+      if (tagName === 'method') {
+        processMethodDocblock(segFrom + afterTagOffset, afterTagText, lineTokens);
+      } else if (tagName.includes('param') || tagName === 'var' || tagName.includes('property')) {
+        const outerVar = findOuterVariable(afterTagText);
+        if (outerVar) {
+          const varFrom = segFrom + afterTagOffset + outerVar.index;
+          const varTo = varFrom + outerVar.name.length;
+          lineTokens.push({ from: varFrom, to: varTo, deco: varDeco });
+
+          if (outerVar.index >= 3 && afterTagText.slice(outerVar.index - 3, outerVar.index) === '...') {
+            lineTokens.push({ from: varFrom - 3, to: varFrom, deco: operatorDeco });
+            tokenizeTypeZone(segFrom + afterTagOffset, afterTagText.slice(0, outerVar.index - 3), lineTokens);
+          } else if (outerVar.index === 0 || /^\s*$/.test(afterTagText.slice(0, outerVar.index))) {
+            tokenizeTypeZone(varTo, afterTagText.slice(outerVar.index + outerVar.name.length), lineTokens);
+          } else {
+            tokenizeTypeZone(segFrom + afterTagOffset, afterTagText.slice(0, outerVar.index), lineTokens);
+          }
+        } else {
+          tokenizeTypeZone(segFrom + afterTagOffset, afterTagText, lineTokens);
+        }
+      } else if (
+        tagName === 'template' ||
+        tagName === 'template-covariant' ||
+        tagName === 'template-contravariant'
+      ) {
+        const tmplMatch = /^\s+([a-zA-Z0-9_]+)(.*)$/.exec(afterTagText);
+        if (tmplMatch) {
+          const nameFrom = segFrom + afterTagOffset + (tmplMatch[0].length - tmplMatch[1].length - tmplMatch[2].length);
+          const nameTo = nameFrom + tmplMatch[1].length;
+          lineTokens.push({ from: nameFrom, to: nameTo, deco: genericTypeDeco });
+
+          if (tmplMatch[2]) {
+            tokenizeTypeZone(segFrom + afterTagOffset + (tmplMatch[0].length - tmplMatch[2].length), tmplMatch[2], lineTokens);
+          }
+        }
+      } else {
+        tokenizeTypeZone(segFrom + afterTagOffset, afterTagText, lineTokens);
+      }
+
+      updateTypeDepths(afterTagText, state);
+    } else if (state.inTemplateBind && state.angleDepth > 0) {
+      const prefixMatch = /^(\s*\*?\s*)/.exec(segText);
+      const prefixLen = prefixMatch ? prefixMatch[0].length : 0;
+      const content = segText.slice(prefixLen);
+      const { endIdx, endDepth } = findAngleCloseEnd(content, state.angleDepth);
+      const typeSlice = content.slice(0, endIdx);
+      tokenizeTypeZone(segFrom + prefixLen, typeSlice, lineTokens);
+      updateTypeDepths(typeSlice, state);
+      state.inTemplateBind = endDepth > 0;
+    } else if (state.angleDepth > 0 || state.braceDepth > 0 || state.parenDepth > 0) {
+      const prefixMatch = /^(\s*\*?\s*)/.exec(segText);
+      const prefixLen = prefixMatch ? prefixMatch[0].length : 0;
+      const content = segText.slice(prefixLen);
+      tokenizeTypeZone(segFrom + prefixLen, content, lineTokens);
+      updateTypeDepths(content, state);
+    }
   }
 }
 
@@ -582,32 +746,131 @@ function buildDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const doc = view.state.doc;
   let inDocblock = false;
-  const state = { bracketDepth: 0 };
+  let inBlockComment = false;
+  const state: DocblockHighlightState = {
+    angleDepth: 0,
+    braceDepth: 0,
+    parenDepth: 0,
+    inTemplateBind: false,
+  };
+  const resetDocState = () => {
+    state.angleDepth = 0;
+    state.braceDepth = 0;
+    state.parenDepth = 0;
+    state.inTemplateBind = false;
+  };
 
-  for (let i = 1; i <= doc.lines; i++) {
-    const line = doc.line(i);
+  for (let lineNum = 1; lineNum <= doc.lines; lineNum++) {
+    const line = doc.line(lineNum);
     const text = line.text;
-    const trimmed = text.trim();
     const lineTokens: LineToken[] = [];
+    const maskedChars = text.split('');
+    let i = 0;
 
-    if (trimmed.startsWith('/**')) {
-      inDocblock = true;
+    while (i < text.length) {
+      if (inDocblock) {
+        const closeIdx = text.indexOf('*/', i);
+        if (closeIdx === -1) {
+          processDocblockLine(line.from + i, text.slice(i), lineTokens, state);
+          for (let k = i; k < text.length; k++) maskedChars[k] = ' ';
+          i = text.length;
+        } else {
+          if (closeIdx > i) {
+            processDocblockLine(line.from + i, text.slice(i, closeIdx), lineTokens, state);
+          }
+          for (let k = i; k < closeIdx + 2; k++) maskedChars[k] = ' ';
+          inDocblock = false;
+          resetDocState();
+          i = closeIdx + 2;
+        }
+        continue;
+      }
+
+      if (inBlockComment) {
+        const closeIdx = text.indexOf('*/', i);
+        if (closeIdx === -1) {
+          for (let k = i; k < text.length; k++) maskedChars[k] = ' ';
+          i = text.length;
+        } else {
+          for (let k = i; k < closeIdx + 2; k++) maskedChars[k] = ' ';
+          inBlockComment = false;
+          i = closeIdx + 2;
+        }
+        continue;
+      }
+
+      const ch = text[i];
+      const next = text[i + 1];
+
+      // Skip string literals so '/** ... */' is not treated as a docblock
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        i++;
+        while (i < text.length) {
+          if (text[i] === '\\') {
+            i += 2;
+            continue;
+          }
+          if (text[i] === quote) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+
+      // Skip single-line comments
+      if ((ch === '/' && next === '/') || (ch === '#' && next !== '[')) {
+        break;
+      }
+
+      // Block comment or DocBlock start
+      if (ch === '/' && next === '*') {
+        const isDocblock = text[i + 2] === '*' && text[i + 3] !== '/';
+        if (isDocblock) {
+          const contentStart = i + 3;
+          const closeIdx = text.indexOf('*/', contentStart);
+          if (closeIdx === -1) {
+            if (contentStart < text.length) {
+              processDocblockLine(line.from + contentStart, text.slice(contentStart), lineTokens, state);
+            }
+            for (let k = i; k < text.length; k++) maskedChars[k] = ' ';
+            inDocblock = true;
+            i = text.length;
+          } else {
+            if (closeIdx > contentStart) {
+              processDocblockLine(line.from + contentStart, text.slice(contentStart, closeIdx), lineTokens, state);
+            }
+            for (let k = i; k < closeIdx + 2; k++) maskedChars[k] = ' ';
+            resetDocState();
+            i = closeIdx + 2;
+          }
+        } else {
+          const closeIdx = text.indexOf('*/', i + 2);
+          if (closeIdx === -1) {
+            for (let k = i; k < text.length; k++) maskedChars[k] = ' ';
+            inBlockComment = true;
+            i = text.length;
+          } else {
+            for (let k = i; k < closeIdx + 2; k++) maskedChars[k] = ' ';
+            i = closeIdx + 2;
+          }
+        }
+        continue;
+      }
+
+      i++;
     }
 
-    if (inDocblock || trimmed.startsWith('*') || text.includes('@')) {
-      processDocblockLine(line.from, text, lineTokens, state);
-    } else {
-      tokenizePhpCode(line.from, text, lineTokens);
-    }
-
-    if (trimmed.includes('*/')) {
-      inDocblock = false;
-      state.bracketDepth = 0;
+    const maskedCode = maskedChars.join('');
+    if (maskedCode.trim().length > 0) {
+      tokenizePhpCode(line.from, maskedCode, lineTokens);
     }
 
     lineTokens.sort((a, b) => a.from - b.from || a.to - b.to);
 
-    let lastTo = 0;
+    let lastTo = line.from;
     for (const token of lineTokens) {
       if (token.from >= lastTo && token.to > token.from) {
         builder.add(token.from, token.to, token.deco);

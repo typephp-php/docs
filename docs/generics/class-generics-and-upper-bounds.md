@@ -105,6 +105,96 @@ $users = new Collection();
 
 Both forms behave identically at runtime. Omitting the variable name keeps your code clean and ensures your DocBlocks never get out of sync when renaming variables during refactoring.
 
+### Expression-Level Prebinding Without Variable Assignment
+
+You do not need to assign a generic instantiation to a local variable just to bind its type parameters. Placing an **unnamed** `/** @var Generic<T> */` annotation directly before `new` prebinds the instance in any expression position—including standalone statements, fluent chains (PHP 8.4+ `new Box()->...`), function arguments, array literals, `return` statements, and arrow functions:
+
+```php:line-numbers
+// Standalone expression & fluent chain
+/** @var Box<int> */
+new Box();
+
+/** @var Box<positive-int> */
+new Box()->add(42);
+
+// Directly inside arguments, array literals, returns, and arrow functions
+processUsers(/** @var Collection<User> */ new Collection());
+
+$buckets = [
+    /** @var Box<string> */
+    new Box()->add('alpha'),
+    /** @var Box<int> */
+    new Box()->add(10),
+];
+
+$factory = fn () => /** @var Box<User> */ new Box();
+```
+
+TypePHP attaches the generic bindings to the object **before its constructor executes**, so both constructor validation and any chained method calls immediately enforce the bound contract:
+
+<TypePHPSnippet title="Expression-Level Generic Prebinding (new Box())" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+use TypePHP\TypePHP;
+
+/**
+ * @template T
+ */
+class Box
+{
+    /** @var list<T> */
+    public array $items = [];
+
+    /** @param T $item */
+    public function add(mixed $item): self
+    {
+        $this->items[] = $item;
+
+        return $this;
+    }
+}
+
+/** @param Box<positive-int> $box */
+function acceptPositiveBox(Box $box): void
+{
+    echo "✓ Accepted Box<" . TypePHP::getGenericType($box) . "> with " . count($box->items) . " item(s)\n";
+}
+
+// 1. Standalone chained instantiation (no temporary variable needed)
+/** @var Box<positive-int> */
+new Box()->add(42);
+echo "✓ Standalone chained new Box()->add(42) passed\n";
+
+// 2. Inline inside function arguments & array literals
+acceptPositiveBox(
+    /** @var Box<positive-int> */
+    new Box()->add(10)
+);
+
+$boxes = [
+    /** @var Box<string> */
+    new Box()->add('hello'),
+    /** @var Box<int> */
+    new Box()->add(99),
+];
+echo "✓ Array literal types: Box<" . TypePHP::getGenericType($boxes[0]) . ">, Box<" . TypePHP::getGenericType($boxes[1]) . ">\n\n";
+
+// 3. Invalid chained write on an unassigned new Box() is caught immediately
+echo "Attempting to push 0 into unassigned Box<positive-int>...\n";
+/** @var Box<positive-int> */
+new Box()->add(0);
+```
+
+</TypePHPSnippet>
+
+::: tip Need Call-Site Binding on Functions or Factory Methods?
+`/** @var Box<int> */ new Box()` prebinds **`new` instantiations**. To explicitly specify generic arguments when calling **standalone functions, static factories, instance methods, or generic closures** (like `mutableListOf()` or `$box->map(...)`), see [Explicit Call-Site Generic Binding (`@template-bind`)](/docs/generics/explicit-template-binding).
+:::
+
 ---
 
 ## The Reified Introspection API
@@ -250,6 +340,10 @@ $users->add(new Product());
 ```
 
 ### Excluded Classes (Boundary Enforcement)
+
+::: tip Native PHP Built-In Classes (`ArrayObject`, `SplStack`, `WeakMap`)
+Want full `\WeakMap` reification and method enforcement on PHP's built-in C classes (and their `@extends` subclasses) with zero C extensions? See [Reifying Built-In PHP Classes & Functions](/docs/generics/native-php-reification).
+:::
 
 Most third-party generic containers (like Laravel's `Illuminate\Support\Collection` or Doctrine's `ArrayCollection`) live in `vendor/**`, which is excluded by default for maximum framework performance.
 

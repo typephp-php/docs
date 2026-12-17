@@ -520,6 +520,8 @@ export default withMermaid(
           items: [
             { text: 'Class Generics & Upper Bounds', link: '/docs/generics/class-generics-and-upper-bounds' },
             { text: 'Function & Static Method Generics', link: '/docs/generics/function-and-static-method-generics' },
+            { text: 'Explicit Template Binding (@template-bind)', link: '/docs/generics/explicit-template-binding' },
+            { text: 'Native PHP Reification (Stubs)', link: '/docs/generics/native-php-reification' },
             { text: 'Generic Variance', link: '/docs/generics/generic-variance' },
             { text: 'Mutable Generics & Typestates (@self-out)', link: '/docs/generics/mutable-generics-and-typestates' },
             { text: 'Inheritance, Interfaces & Traits', link: '/docs/generics/inheritance-interfaces-and-traits' },

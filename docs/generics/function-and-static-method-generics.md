@@ -437,6 +437,10 @@ TypePHP adheres to **First-Argument Binding Precedence**:
 
 ## Bidirectional Inference & Higher-Order Transformers (`array_map`)
 
+::: tip Enforcing Native PHP `array_map()`, `usort()`, and `array_push()`
+You don't need custom wrapper functions to get bidirectional inference on PHP's built-in functions just add a `.stub` file and TypePHP enforces native `array_map()`, `array_filter()`, `usort()`, and `array_push()` directly at every call site. See [Reifying Built-In PHP Classes & Functions](/docs/generics/native-php-reification).
+:::
+
 TypePHP features a **Bidirectional Generic Inference Engine** that infers and solves template parameters from multiple inputs simultaneously:
 
 - **Forward Direction ($callback \rightarrow \$array$):** TypePHP inspects the callback parameter typehint (`fn (string $str)`) to infer template `V = string`, and then enforces that every element in `$array` (`array<K, V>`) must be a string.
@@ -745,3 +749,9 @@ indexAnimals([
 ```
 
 </TypePHPSnippet>
+
+::: tip Overriding Inference with `@template-bind <...>`
+Need to bind a function or static method's generic templates **explicitly** instead of relying on first-argument inference for example, to widen variadic calls (`<int|string>`), enforce scalar refinements (`<positive-int>`), lock bounded templates against widening, or type zero-argument factories (`emptyBox()`)?
+
+See [Explicit Call-Site Generic Binding (`@template-bind`)](/docs/generics/explicit-template-binding).
+:::

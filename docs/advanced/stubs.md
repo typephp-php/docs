@@ -1,6 +1,6 @@
 ---
-title: "Stub Files (Third-Party Vendor Overrides)"
-description: "Override or fix inaccurate PHPDoc contracts and generic variance in third-party Composer packages using .stub files without editing vendor/."
+title: "Stub Files (Vendor & Native PHP Overrides)"
+description: "Override PHPDoc contracts and generic variance in third-party Composer packages and reify built-in PHP classes & functions (ArrayObject, SplStack, array_map, usort) using .stub files."
 ---
 
 <script setup>
@@ -229,7 +229,9 @@ class DynamicClient
 
 # Stub Files (Third-Party DocBlock Overrides)
 
-TypePHP provides a **Stub System** (mirroring PHPStan and Psalm stub files) that allows you to override, fix, or augment the DocBlocks of third-party vendor packages and legacy code **without modifying a single file in `vendor/`**.
+TypePHP provides a **Stub System** (mirroring PHPStan and Psalm stub files) that allows you to:
+* Override, fix, or augment the DocBlocks of third-party vendor packages **without modifying a single file in `vendor/`**.
+* **Reify generics and enforce type contracts on native PHP C classes and functions** (`ArrayObject`, `SplStack`, `SplFixedArray`, `WeakMap`, `array_map`, `usort`, `array_push`) with **zero C extensions and zero FFI**.
 
 ---
 
@@ -410,4 +412,42 @@ If a third-party class lacks property `@var` annotations or exposes dynamic meth
   title="Stub Override: Property @var & Magic @method"
   :files="magicStubFiles"
 />
+
+---
+
+## Reifying Native PHP Functions & Classes via Stubs
+
+Stub files are not limited to userland Composer packages and you can also declare `.stub` contracts for **PHP's built-in C classes and functions**:
+
+```php:line-numbers
+// stubs/builtins.stub
+/**
+ * @template T
+ */
+class SplStack
+{
+    /** @param T $value */
+    public function push(mixed $value): void {}
+
+    /** @return T */
+    public function pop(): mixed {}
+}
+
+/**
+ * @template T
+ * @param list<T> &$array
+ * @param callable(T, T): int $callback
+ * @return true
+ */
+function usort(array &$array, callable $callback): bool {}
+```
+
+Because built-in PHP classes and functions are compiled in C and have no PHP files for `StreamWrapper` to instrument, TypePHP automatically detects `Reflection::isInternal()` on stubbed symbols and wraps matching call sites in your application (preserving `\WeakMap` reification, by-reference mutations, `@extends` userland subclasses, `@template-bind`, and exact line numbers).
+
+* **Native C / Extension Symbols (`isInternal() === true`):** Enforced automatically via call-site wrapping, with zero overhead on unstubbed built-ins.
+* **Userland Symbols (`isInternal() === false`):** Enforced via definition-site instrumentation when the target file is matched by `include` in `typephp.php` (even if the function or class is in the global namespace).
+
+::: tip Full Native Reification Guide & Live Playgrounds
+See [Reifying Built-In PHP Classes & Functions](/docs/generics/native-php-reification) for interactive examples of `ArrayObject`, `ArrayIterator`, `SplFixedArray`, `WeakMap`, userland `@extends` subclasses, `array_map`, `usort`, and `array_push`.
+:::
 
