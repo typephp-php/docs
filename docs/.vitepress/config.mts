@@ -516,6 +516,18 @@ export default withMermaid(
     },
 
     vite: {
+      resolve: {
+        alias: [
+          {
+            find: /^.*[\\/]VPNavBarMenu\.vue$/,
+            replacement: path.resolve(configDir, 'theme/components/DynamicNavBarMenu.vue'),
+          },
+          {
+            find: /^.*[\\/]VPNavScreenMenu\.vue$/,
+            replacement: path.resolve(configDir, 'theme/components/DynamicNavScreenMenu.vue'),
+          },
+        ],
+      },
       assetsInclude: [/\.dat$/, /\.wasm$/, /\.so$/],
       worker: {
         format: 'es',
@@ -561,7 +573,8 @@ export default withMermaid(
         { text: 'Generics', link: '/docs/generics/class-generics-and-upper-bounds' },
         { text: 'Blog', link: '/blog/' },
       ],
-      sidebar: [
+      sidebar: {
+        '/docs/': [
         {
           text: 'Getting Started',
           items: [
@@ -643,7 +656,59 @@ export default withMermaid(
             { text: 'Blog & Announcements', link: '/blog/' },
           ],
         },
-      ],
+        ],
+
+        '/lang/docs/': [
+          {
+            text: 'TypePHP Lang (.tphp)',
+            items: [
+              { text: '← Lang Overview', link: '/lang/' },
+            ],
+          },
+          {
+            text: 'Getting Started',
+            items: [
+              { text: 'Installation & Requirements', link: '/lang/docs/getting-started/installation' },
+              { text: 'Quick Start', link: '/lang/docs/getting-started/quick-start' },
+              { text: 'Configuration', link: '/lang/docs/getting-started/configuration' },
+            ],
+          },
+          {
+            text: 'Language Syntax',
+            items: [
+              { text: 'Generics, Bounds & Variance', link: '/lang/docs/syntax/generics-and-variance' },
+              { text: 'Functions & Arrow Callables', link: '/lang/docs/syntax/functions-and-callables' },
+              { text: 'Multi-Line Short Closures', link: '/lang/docs/syntax/multi-line-short-closures' },
+              { text: 'Properties, Hooks & Constants', link: '/lang/docs/syntax/properties-hooks-and-constants' },
+              { text: 'Type Aliases & Imports', link: '/lang/docs/syntax/type-aliases-and-imports' },
+              { text: 'Typestates & Out Parameters', link: '/lang/docs/syntax/typestates-and-out-params' },
+              { text: 'Expressions, Locals & Pipes', link: '/lang/docs/syntax/expressions-locals-and-pipes' },
+              { text: 'Type Lowering & Forbidden Rules', link: '/lang/docs/syntax/type-lowering-and-rules' },
+            ],
+          },
+          {
+            text: 'Integration & Toolchain',
+            items: [
+              { text: 'Composer Autoloading & Testing', link: '/lang/docs/toolchain/autoloading-and-testing' },
+              { text: 'CLI Commands, Builds & Hooks', link: '/lang/docs/toolchain/cli-and-builds' },
+              { text: 'Formatter (tphp fmt)', link: '/lang/docs/toolchain/formatter' },
+              { text: 'Extensions (lang.paths)', link: '/lang/docs/toolchain/extensions' },
+            ],
+          },
+          {
+            text: 'IDE & Language Server',
+            items: [
+              { text: 'LSP Proxy & Editor Setup', link: '/lang/docs/ide/lsp-and-editors' },
+            ],
+          },
+          {
+            text: 'Reference',
+            items: [
+              { text: 'Architecture, Source Maps & Roadmap', link: '/lang/docs/reference/architecture-and-sourcemaps' },
+            ],
+          },
+        ],
+      },
       socialLinks: [],
       search: {
         provider: 'local',

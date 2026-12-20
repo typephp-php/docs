@@ -19,11 +19,11 @@
             <span class="tp-gradient-text">Compiled to Strict Runtime Safety.</span>
           </h1>
           <p class="tp-hero-lead">
-            Write concise generics, upper bounds, shapes, arrow callables, scoped type aliases,
-            typestates, and <code>out</code> parameters in <code>.tphp</code> files.
-            <code>typephp/lang</code> transpiles them to standard PHP 8.2+ with exact 1-to-1 line
-            numbers—powered by <code>typephp/typephp</code> at runtime and a built-in LSP proxy
-            in your editor.
+            Write concise generics, upper bounds, shapes, arrow callables, multi-line
+            auto-capturing closures, scoped type aliases, typestates, and <code>out</code>
+            parameters in <code>.tphp</code> files. <code>typephp/lang</code> transpiles them to
+            standard PHP 8.2+ with exact 1-to-1 line numbers.. powered by
+            <code>typephp/typephp</code> at runtime and a built-in LSP proxy in your editor.
           </p>
           <div class="tp-hero-actions">
             <a href="#quick-start" class="tp-btn tp-btn-primary">
@@ -48,7 +48,7 @@
             >
               <svg v-if="!copiedInstall" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="9" y="9" width="13" height="13" rx="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
               </svg>
               <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#10b981" stroke-width="2.5">
                 <polyline points="20 6 9 17 4 12" />
@@ -120,7 +120,8 @@
             <h3 class="tp-first-title">Built Directly on \PhpToken</h3>
             <p class="tp-first-desc">
               Patches only <code>.tphp</code> syntax using non-overlapping byte offsets via
-              <code>PatchSet</code>, injects <code>declare(strict_types=1);</code>, splits
+              <code>PatchSet</code>, injects <code>declare(strict_types=1);</code>, lowers
+              multi-line <code>fn (...) { ... }</code> closures with auto-capture, splits
               <code>&gt;&gt;</code> virtually for nested generics, and leaves untouched PHP
               byte-for-byte intact.
             </p>
@@ -129,8 +130,8 @@
             <span class="tp-first-index">02 · Runtime-First Semantics</span>
             <h3 class="tp-first-title">No Erased-Type Lies</h3>
             <p class="tp-first-desc">
-              Every generic, shape, arrow callable, alias, <code>out</code> param, and
-              <code>mutates</code> clause compiles into lowered PHP 8.2+ hints plus PHPDoc tags
+              Every generic, shape, arrow callable, short closure, alias, <code>out</code> param,
+              and <code>mutates</code> clause compiles into lowered PHP 8.2+ hints plus PHPDoc tags
               that <code>typephp/typephp</code> enforces live via <code>\WeakMap</code> reification.
             </p>
           </article>
@@ -177,7 +178,7 @@
 
         <div class="tp-demo-panel">
           <div class="tp-demo-meta">
-            <p class="tp-demo-desc">{{ activeDemo.description }}</p>
+            <p class="tp-demo-desc" v-html="formatInlineCode(activeDemo.description)"></p>
             <a :href="activeDemo.docLink" class="tp-demo-link">
               Runtime behavior docs →
             </a>
@@ -211,8 +212,10 @@
             <h3 class="tp-bento-title">Structural-Only Rules &amp; Variance Safety</h3>
             <p class="tp-bento-desc">
               <code>HierarchySymbolScanner</code> resolves multi-level parent, interface, and
-              trait signatures without regexes—erasing contravariant parameters and invariant
+              trait signatures without regexes, erasing contravariant parameters and invariant
               properties to <code>mixed</code> (or stripping native hints on untyped overrides).
+              <code>ClosureCaptureScanner</code> lowers multi-line <code>fn (...) { ... }</code>
+              bodies into by-value <code>use (...)</code> lists, while
               <code>NativeTypeLowerer</code> emits valid PHP 8.2 DNF unions and flags unknown
               hyphenated typos like <code>class-strin</code> with Levenshtein suggestions.
             </p>
@@ -356,9 +359,10 @@
           <h2 class="tp-section-title">Zero-config Language Server for .tphp files.</h2>
           <p class="tp-section-sub">
             <code>tphp lsp</code> runs a regex-free stdio proxy over <code>phpantom_lsp</code>
-            with an isolated shadow workspace, multi-line <code>lspMode</code> docblocks, and
-            bidirectional UTF-16 <code>SourceMap</code> relocations—auto-downloading the backend
-            once per machine (opt out with <code>TPHP_NO_AUTO_DOWNLOAD=1</code>).
+            with an isolated shadow workspace, multi-line <code>lspMode</code> docblocks,
+            outer-variable completion inside <code>fn (...) { ... }</code>, and bidirectional
+            UTF-16 <code>SourceMap</code> relocations.. auto-downloading the backend once per
+            machine (opt out with <code>TPHP_NO_AUTO_DOWNLOAD=1</code>).
           </p>
         </div>
 
@@ -406,7 +410,7 @@
               Red errors for <code>.tphp</code> / PHP syntax and structural call issues
               (missing/unknown named args). Yellow warnings for
               <code>GenericArityChecker</code>, <code>UnusedTemplateChecker</code>, and
-              undefined symbols—suppressing in-scope alias false positives.
+              undefined symbols, suppressing in-scope alias false positives.
             </p>
             <span class="tl-lint-pills">
               <code>non_generic_type_arguments</code>
@@ -504,6 +508,18 @@ function copyText(text: string, target: 'install' | 'config') {
   });
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatInlineCode(text: string): string {
+  return escapeHtml(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
 const heroSnippet = `<?php
 
 use TypePHP\\TypePHP;
@@ -585,13 +601,46 @@ echo "✓ Covariant shelter: " . ($anyShelter->resident?->name ?? 'empty') . "\\
 echo "Attempting to pass Cat into Comparable<RankedDog>...\\n";
 $a->compareTo(new Cat('Mittens'));`,
   },
+ {
+    id: 'closures',
+    badge: 'Closures',
+    label: 'Multi-Line Short Closures',
+    filename: 'Closures.tphp',
+    description:
+      'Multi-line `fn (...) { ... }` closures auto-capture outer variables by value, bubble captures through nested closures, and lower straight to `function (...) use (...) { ... }` with zero `use (...)` boilerplate.',
+    docLink: '/docs/supported-types/callables-and-closures',
+    code: `<?php
+
+$prefix = 'ORDER';
+$taxRate = 0.12;
+
+$buildReceipt = fn (positive-int $id, positive-int $cents): array<string, mixed> {
+    $withTax = fn (positive-int $amount): float {
+        return round(($amount / 100) * (1 + $taxRate), 2);
+    };
+
+    $label = "{$prefix}-{$id}";
+
+    return [
+        'id' => $id,
+        'label' => $label,
+        'total' => $withTax($cents),
+    ];
+};
+
+$receipt = $buildReceipt(42, 2500);
+echo "✓ {$receipt['label']} total: \\\${$receipt['total']}\\n\\n";
+
+echo "Passing -10 cents to trigger positive-int check...\\n";
+$buildReceipt(42, -10);`,
+  },
   {
     id: 'callables',
     badge: 'Callables',
     label: 'Arrows, Generic FCC & Pipes',
     filename: 'Pipelines.tphp',
     description:
-      'Arrow callables use TypeScript precedence and emit fully qualified \\Closure. Generic first-class callables work on PHP 8.2–8.4 and PHP 8.5 |> pipelines.',
+      'Arrow callables use TypeScript precedence and emit fully qualified `\\Closure`. Generic first-class callables work on PHP 8.2 to 8.4 and PHP 8.5 `|>` pipelines.',
     docLink: '/docs/supported-types/callables-and-closures',
     code: `<?php
 
@@ -667,7 +716,7 @@ requireAuth($session);`,
     label: 'Scoped & File-Level Aliases',
     filename: 'Aliases.tphp',
     description:
-      'Declaration aliases hoist to their enclosing header; file-level aliases hoist on demand (check Compiled — `Unused` is omitted) and expand inline on bare top-level statements.',
+      'Declaration aliases hoist to their enclosing header; file-level aliases hoist on demand (check Compiled.. `Unused` is omitted) and expand inline on bare top-level statements.',
     docLink: '/docs/supported-types/type-aliases',
     code: `<?php
 
@@ -876,6 +925,7 @@ const cliCommands = [
 .tp-section-sub code,
 .tp-first-desc code,
 .tp-bento-desc code,
+.tp-demo-desc :deep(code),
 .tp-footer-tagline code {
   font-family: var(--vp-font-family-mono);
   font-size: 0.88em;
@@ -1290,6 +1340,7 @@ const cliCommands = [
 .tp-demo-desc {
   margin: 0;
   font-size: 14px;
+  line-height: 1.55;
   color: var(--vp-c-text-2);
   max-width: 740px;
 }
@@ -1665,6 +1716,8 @@ const cliCommands = [
 }
 @media (max-width: 480px) {
   .tp-eyebrow {
+    flex-wrap: nowrap;
+    white-space: nowrap;
     font-size: 10.5px;
     gap: 5px;
     padding: 4px 10px;

@@ -1,0 +1,149 @@
+---
+title: "Quick Start"
+description: "Write and run your first .tphp file with generics, arrow callables, automatic strict_types, and exact 1:1 line numbers."
+---
+
+# Quick Start
+
+Once `typephp/lang` is installed, you can start writing `.tphp` files right next to your existing `.php` files.
+
+## 1. Initialize Configuration
+
+Generate a `typephp.php` configuration file (or append the `'lang'` section to an existing one):
+
+```bash
+tphp config:init
+# or:
+vendor/bin/tphp init
+```
+
+If `typephp.php` already exists and returns an array literal, `tphp config:init` appends only the `'lang'` block and leaves your existing TypePHP runtime options untouched.
+
+## 2. Write Your First `.tphp` File
+
+Create `Collection.tphp` anywhere under your configured paths (for example, `src/`):
+
+<TypePHPSnippet title="Collection.tphp" lang="tphp" default-view="source">
+
+```tphp:line-numbers
+<?php
+
+use TypePHP\TypePHP;
+
+class User
+{
+    public function __construct(public string $name) {}
+}
+
+class Product
+{
+    public function __construct(public string $sku) {}
+}
+
+class Collection<T>
+{
+    public list<T> $items = [];
+
+    public function add(T $item): void
+    {
+        $this->items[] = $item;
+    }
+}
+
+Collection<User> $users = new Collection();
+$users->add(new User('Alice'));
+echo "✓ Added: {$users->items[0]->name}\n";
+echo "✓ Reified type: " . TypePHP::getGenericType($users) . "\n\n";
+
+echo "Attempting to add Product into Collection<User>...\n";
+$users->add(new Product('SKU-100'));
+```
+
+</TypePHPSnippet>
+
+Try switching views in the snippet above:
+* **Source:** Concise `.tphp` syntax with zero DocBlock repetition.
+* **Compiled:** Phase 1 output showing valid PHP 8.2+ type hints and same-line PHPDocs on the exact same line numbers.
+* **Transformed (AST):** Phase 2 output showing the `typephp/typephp` runtime guards injected after transpilation.
+* **Run:** Executes live in PHP 8.5 WebAssembly and throws `TypeError` pointing to the exact failing line.
+
+## 3. Run from the CLI
+
+Execute any standalone `.tphp` script via JIT with `tphp run` (or directly with `tphp <script.tphp>`):
+
+```bash
+tphp run Collection.tphp
+# shorthand:
+tphp Collection.tphp
+```
+
+`tphp run` enables `zend.exception_ignore_args=0`, maps uncaught `TypeError` and `TranspileError` stack traces back to the exact `.tphp` file and line number, and filters out internal `TypePHP\Internal\`, `TypePHP\Lang\Internal\`, `TypePHP\Exception\`, and wrapper-closure frames.
+
+## Inspecting Phase 1 Output: Arrow Callables & Refinements
+
+The snippet below defaults to the **Compiled** view so you can see how `.tphp` lowers arrow callables (`(T) => R`) into fully qualified `\Closure(T): R` with native PHP hints:
+
+<TypePHPSnippet title="ArrowCallables.tphp" lang="tphp" default-view="compiled">
+
+```tphp:line-numbers
+<?php
+
+function mapValues<T, R>(list<T> $items, (T) => R $transform): list<R>
+{
+    $out = [];
+    foreach ($items as $item) {
+        $out[] = $transform($item);
+    }
+
+    return $out;
+}
+
+$labels = mapValues([1, 2, 3], static fn (int $n): string => "item_{$n}");
+echo "✓ Labels: " . implode(', ', $labels) . "\n\n";
+
+echo "Passing a negative int to a positive-int callback...\n";
+mapValues([1, -2], fn (positive-int $n): string => "item_{$n}");
+```
+
+</TypePHPSnippet>
+
+Switch back to **Source** to compare side by side, or click **Run** to trigger the `positive-int` check on `-2`.
+
+## Automatic `declare(strict_types=1);` (`StrictTypesEnforcer`)
+
+All `.tphp` files are strictly typed by default. You do not need to write `declare(strict_types=1);` manually at the top of every file:
+
+* **Missing declaration:** Injected inline right after the opening tag on line 1 (`<?php declare(strict_types=1);`), preserving LF/CRLF endings and exact line numbers. Supports uppercase `<?PHP` and short `<?` tags (when `short_open_tag=1`).
+* **Leading UTF-8 BOM (`\xEF\xBB\xBF`):** Automatically stripped on pure PHP and CLI shebang `.tphp` files so `declare(strict_types=1);` stays valid. BOM-prefixed HTML templates and short echo tags (`<?=`) are left untouched.
+* **CLI shebangs (`#!/usr/bin/env php`):** Preserved intact; `declare(strict_types=1);` is inserted on the opening `<?php` line beneath the shebang.
+* **Mixed HTML templates / short echo (`<?=`):** Auto-injection is skipped whenever non-shebang HTML precedes `<?php`.
+* **Forbidden declarations:** `declare(strict_types=0);` or invalid values like `declare(strict_types=2);` or `declare(strict_types='1');` raise a `TranspileError` (collected as a diagnostic in tolerant LSP mode).
+
+## `.tphp` vs. DocBlock-Only `.php`
+
+Because Phase 1 outputs ordinary PHP 8.2+ plus standard PHPDocs, both styles share the exact same runtime behavior:
+
+| Task | DocBlock-Only `.php` | `.tphp` |
+| :--- | :--- | :--- |
+| **Generic class** | `/** @template T */ class Box` | `class Box<T>` |
+| **Typed property** | `/** @var list<T> */ public array $items = [];` | `public list<T> $items = [];` |
+| **Arrow callable** | `/** @param \Closure(T): R $fn */ \Closure $fn` | `(T) => R $fn` |
+| **Multi-line short closure** | `function (...) use ($a, $b) { ... }` | `fn (...) { ... }` |
+| **Typestate** | `/** @self-out self<'auth'> */` | `mutates <'auth'>` |
+| **Out parameter** | `/** @param-out positive-int $id */ mixed &$id` | `out positive-int &$id` |
+| **Runtime engine** | `typephp/typephp` | `typephp/typephp` *(identical)* |
+
+## Common Next Commands
+
+```bash
+tphp fmt --check src/          # Verify PSR-12 + .tphp formatting in CI
+tphp build --out=dist          # AOT-compile .tphp -> .php into dist/
+tphp lsp                       # Launch the stdio phpantom_lsp proxy
+tphp cache:rebuild             # Rebuild TypePHP's JIT transform cache
+```
+
+## Where to Go Next
+
+* Configure paths, exclusions, output directories, and hooks in [Configuration](/lang/docs/getting-started/configuration).
+* Explore [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance), [Functions & Arrow Callables](/lang/docs/syntax/functions-and-callables), and [Multi-Line Short Closures](/lang/docs/syntax/multi-line-short-closures).
+* Set up VS Code or PhpStorm in [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors).
