@@ -76,7 +76,7 @@ $a = new ChampionDog('Buddy', 95);
 $b = new RankedDog('Rex', 80);
 echo "✓ compareTo(): " . $a->compareTo($b) . "\n";
 
-Shelter<Dog> $dogShelter = new Shelter(new Dog('Luna'));
+$dogShelter = new Shelter<Dog>(new Dog('Luna'));
 Shelter<Animal> $anyShelter = $dogShelter;
 echo "✓ Covariant shelter: " . ($anyShelter->resident?->name ?? 'empty') . "\n\n";
 

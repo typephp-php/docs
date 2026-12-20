@@ -120,7 +120,7 @@ class Bag<T>
     }
 }
 
-Bag<Dog> $bag = new Bag();
+$bag = new Bag<Dog>();
 echo "Initial: " . TypePHP::getGenericType($bag) . "\n";
 
 $bag->push(new Cat());

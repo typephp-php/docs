@@ -9,7 +9,7 @@
             <span class="tp-eyebrow-dot violet"></span>
             <span>PHP 8.2+</span>
             <span class="tp-eyebrow-sep">·</span>
-            <span>.tphp → PHP</span>
+            <span>No Dev Build Step</span>
             <span class="tp-eyebrow-sep">·</span>
             <span>1:1 Line Numbers</span>
           </div>
@@ -21,9 +21,11 @@
           <p class="tp-hero-lead">
             Write concise generics, upper bounds, shapes, arrow callables, multi-line
             auto-capturing closures, scoped type aliases, typestates, and <code>out</code>
-            parameters in <code>.tphp</code> files. <code>typephp/lang</code> transpiles them to
-            standard PHP 8.2+ with exact 1-to-1 line numbers.. powered by
-            <code>typephp/typephp</code> at runtime and a built-in LSP proxy in your editor.
+            parameters in <code>.tphp</code> files. <strong>No mandatory build step or watcher
+            during development..</strong> edit or add a file and run it immediately via
+            just-in-time transpilation to standard PHP 8.2+ with exact 1-to-1 line numbers,
+            powered by <code>typephp/typephp</code> at runtime and a built-in LSP proxy in your
+            editor.
           </p>
           <div class="tp-hero-actions">
             <a href="/lang/docs/getting-started/installation" class="tp-btn tp-btn-primary">
@@ -90,7 +92,7 @@
           </div>
           <div class="tp-metric-cell">
             <span class="tp-metric-value">0</span>
-            <span class="tp-metric-label">regexes in HierarchyScanner &amp; LSP proxy</span>
+            <span class="tp-metric-label">build steps or watchers needed in dev (JIT)</span>
           </div>
           <div class="tp-metric-cell">
             <span class="tp-metric-value">Built-in</span>
@@ -109,9 +111,11 @@
             Ergonomic syntax without giving up pure PHP or runtime truth.
           </h2>
           <p class="tp-section-sub">
-            <code>typephp/lang</code> runs as a two-phase pipeline: structural byte-offset
-            transpilation first, followed by <code>typephp/typephp</code> runtime enforcement.
-            Disable runtime checking in production and valid native PHP 8.2+ types still run.
+            <code>typephp/lang</code> runs Just-In-Time through PHP's stream wrapper, so there is
+            no mandatory build step or file watcher while coding. Edit, rename, or add a
+            <code>.tphp</code> file and immediately refresh your browser or re-run Pest. When
+            you're ready to deploy, AOT <code>tphp build</code> is completely optional, and
+            disabling runtime checks still leaves valid native PHP 8.2+ types running.
           </p>
         </div>
         <div class="tp-first-grid">
@@ -201,8 +205,9 @@
           <span class="tp-kicker">Architecture</span>
           <h2 class="tp-section-title">Designed to fit seamlessly into real PHP projects.</h2>
           <p class="tp-section-sub">
-            Zero lock-in: mix <code>.php</code> and <code>.tphp</code> freely in the same
-            Composer package, compile ahead of time for deployment, or run straight via JIT.
+            Zero lock-in and zero build fatigue: mix <code>.php</code> and <code>.tphp</code>
+            freely in the same Composer package, run straight via JIT as you edit or add files,
+            and opt into AOT builds only when deploying.
           </p>
         </div>
 
@@ -257,13 +262,13 @@
           </article>
 
           <article class="tp-bento-card tp-bento-narrow">
-            <div class="tp-bento-tag">AOT Builds</div>
+            <div class="tp-bento-tag">Optional AOT Builds</div>
             <h3 class="tp-bento-title">Build Hooks &amp; Extensions</h3>
             <p class="tp-bento-desc">
-              Compile incrementally to side-by-side <code>.php</code> or isolated
-              <code>out_dir</code> (e.g. <code>dist</code>). Registered
-              <code>ExtensionInterface</code> packages can whitelist <code>lang.paths</code>
-              safely without touching your exclusions or hooks.
+              Skip building completely during development.. when deploying, optionally compile
+              incrementally to side-by-side <code>.php</code> or isolated <code>out_dir</code>
+              (e.g. <code>dist</code>). Registered <code>ExtensionInterface</code> packages can
+              whitelist <code>lang.paths</code> safely without touching your exclusions or hooks.
             </p>
             <div class="tp-code-chip">
               <code>'out_dir' =&gt; 'dist'</code>
@@ -433,8 +438,9 @@
         <div class="tp-cta-box">
           <h2 class="tp-cta-title">Write less DocBlock boilerplate. Keep runtime safety.</h2>
           <p class="tp-cta-sub">
-            Start with one <code>.tphp</code> file inside any existing PHP 8.2+ project alongside
-            your current <code>.php</code> code, Composer autoloader, and Pest or PHPUnit suite.
+            Drop one <code>.tphp</code> file into any existing PHP 8.2+ project alongside your
+            current <code>.php</code> code, Composer autoloader, and Pest or PHPUnit suite. No
+            build step, no watcher.. just save and run.
           </p>
           <div class="tp-cta-actions">
             <a href="/lang/docs/getting-started/installation" class="tp-btn tp-btn-primary">
@@ -546,7 +552,7 @@ class Collection<T>
     }
 }
 
-Collection<User> $users = new Collection();
+$users = new Collection<User>();
 $users->add(new User());
 echo "✓ Added User (" . TypePHP::getGenericType($users) . ")\\n\\n";
 $users->add(new Product()); // Throws TypeError on line 21!`;
@@ -603,7 +609,7 @@ $a = new RankedDog('Buddy', 95);
 $b = new RankedDog('Rex', 80);
 echo "✓ compareTo(): " . $a->compareTo($b) . "\\n";
 
-Shelter<Dog> $dogShelter = new Shelter(new Dog('Luna'));
+$dogShelter = new Shelter<Dog>(new Dog('Luna'));
 Shelter<Animal> $anyShelter = $dogShelter;
 echo "✓ Covariant shelter: " . ($anyShelter->resident?->name ?? 'empty') . "\\n\\n";
 

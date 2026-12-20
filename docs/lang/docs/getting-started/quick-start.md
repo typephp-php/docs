@@ -50,7 +50,7 @@ class Collection<T>
     }
 }
 
-Collection<User> $users = new Collection();
+$users = new Collection<User>();
 $users->add(new User('Alice'));
 echo "✓ Added: {$users->items[0]->name}\n";
 echo "✓ Reified type: " . TypePHP::getGenericType($users) . "\n\n";

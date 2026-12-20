@@ -24,6 +24,10 @@ For full runtime scoping and enforcement details, see the core [Inline Variables
 | `Box<Dog> $b = emptyBox<Dog>();` | `/** @var Box<Dog> $b @template-bind <Dog> */ $b = emptyBox();` |
 | `if ($ok) positive-int $x = 1;` | `if ($ok) /** @var positive-int $x */ $x = 1;` |
 
+::: tip Prefer `$users = new Collection<User>();` for `new` Instantiations
+When instantiating a generic class directly, prefer placing type arguments on `new` (`$users = new Collection<User>();`) rather than repeating the class name on the left (`Collection<User> $users = new Collection();`). Both emit identical `/** @var Collection<User> $users */ $users = new Collection();` output. Use left-side typed locals for scalars/shapes, uninitialized declarations, factory results, or widening an existing variable (such as `Shelter<Animal> $anyShelter = $dogShelter;`).
+:::
+
 ## Uninitialized & Multi-Variable Declarations
 
 You can declare a variable's type before assigning it inside a branch or later in the function:
@@ -80,7 +84,7 @@ $pending = $casted + $bonus;
 $a = 5;
 $b = 10;
 
-Box<non-empty-string> $labelBox = new Box('ready');
+$labelBox = new Box<non-empty-string>('ready');
 echo "✓ pending={$pending}, status={$status}, a={$a}, b={$b}, box={$labelBox->value}\n\n";
 
 echo "Assigning -3 to positive-int \$b...\n";
