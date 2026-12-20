@@ -42,6 +42,7 @@ html.dark .cm-phpdoc-variance {
 html.dark .tok-phpdoc-var,
 html.dark .cm-phpdoc-var,
 html.dark .tok-var,
+html.dark .tok-property,
 html.dark .cm-php-property,
 html.dark .vp-doc div[class*='language-php'] .token.variable,
 html.dark .vp-doc div[class*='language-php'] .token.property {
@@ -140,6 +141,7 @@ html:not(.dark) .cm-phpdoc-variance {
 html:not(.dark) .tok-phpdoc-var,
 html:not(.dark) .cm-phpdoc-var,
 html:not(.dark) .tok-var,
+html:not(.dark) .tok-property,
 html:not(.dark) .cm-php-property,
 html:not(.dark) .vp-doc div[class*='language-php'] .token.variable,
 html:not(.dark) .vp-doc div[class*='language-php'] .token.property {

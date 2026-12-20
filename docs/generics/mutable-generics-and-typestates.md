@@ -396,6 +396,10 @@ echo "Type after push(Cat): " . TypePHP::getGenericType($col) . "\n";
 
 </TypePHPSnippet>
 
+::: tip Immutable Alternative: Automatic Clone Widening
+Need to widen a copy **without** mutating `$this` (e.g. `ImmutableList::with()` or `ImmutableMap::with()`)? Drop `@self-out`, return `self<T|TNew>`, and `clone $this` inside the method—TypePHP automatically widens only the clone while leaving `$this` untouched. See [Automatic Generic Widening on Clone](/docs/generics/cloning-generic-objects#automatic-generic-widening-on-clone-immutable-collections).
+:::
+
 ---
 
 ## Speculative Typestate Rollbacks (`InlineChecker`)

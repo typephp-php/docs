@@ -184,7 +184,7 @@ TypePHP executes `clone` expressions via `RuntimeTypeChecker::executeClone()` us
 PHP 8.5 introduces functional object cloning via the `clone($object, [...])` syntax, allowing developers to clone an object and override specific properties in a single expression.
 
 TypePHP seamlessly intercepts this syntax, including named arguments (`object:`, `withProperties:`), using `RuntimeTypeChecker::executeCloneWith()`. Both the target object and override array expressions are evaluated **once**, and TypePHP performs three operations atomically:
-1. Copies the generic `\WeakMap` bindings from the original object to the new clone (using the exception-safe clone stack).
+1. Copies the generic `\WeakMap` bindings from the original object to the new clone (using the exception-safe clone stack and applying [clone widening](#automatic-generic-widening-on-clone-immutable-collections) if inside a widening method).
 2. Executes the native PHP 8.5 `clone($object, $properties)` inside the caller's lexical scope (preserving `private`/`protected` property visibility).
 3. **Validates every overridden property dynamically against its declared `@var` contract** using the newly copied generic context.
 
@@ -265,3 +265,163 @@ echo "Cloning and assigning to GenericBox<Cat>...\n";
 $box2 = clone $box1;
 ```
 </TypePHPSnippet>
+
+---
+
+## Automatic Generic Widening on Clone (Immutable Collections)
+
+While [`@self-out` / `@this-out`](/docs/generics/mutable-generics-and-typestates) widens a **mutable** object in place, immutable and copy-on-write collections need the opposite: keeping `$this` unchanged while widening **only the cloned copy** returned to the caller.
+
+When a method declares method-level `@template` parameter(s) and returns a generic type that references them (such as `@return self<T|TNew>`, `@return static<...>`, or `@return ImmutableMap<K|NK, V|NV>`), TypePHP **automatically widens the cloned instance's `\WeakMap` bindings** the moment `clone $this` executes inside that method—while leaving the original instance pinned to its narrower type.
+
+Without clone widening, `$copy = clone $this; $copy->items[] = $item;` would fail immediately inside the method because `$copy` would still be locked to the original type `T` (e.g. `Dog`) and reject `$item` (`Cat`).
+
+<TypePHPSnippet title="Automatic Generic Widening on Clone" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+use TypePHP\TypePHP;
+
+class Dog {}
+class Cat {}
+class Car {}
+
+/**
+ * @template T
+ */
+class ImmutableBag
+{
+    /** @param list<T> $items */
+    public function __construct(public array $items = []) {}
+
+    /**
+     * Clones $this and widens T -> (T | TNew) on the clone ONLY.
+     *
+     * @template TNew
+     * @param TNew $item
+     * @return self<T|TNew>
+     */
+    public function with(mixed $item): self
+    {
+        $copy = clone $this;
+        $copy->items[] = $item;
+
+        return $copy;
+    }
+}
+
+/** @var ImmutableBag<Dog> */
+$dogs = new ImmutableBag([new Dog()]);
+
+// 1. Clone is widened to (Dog | Cat); original remains Dog!
+$pets = $dogs->with(new Cat());
+
+echo "✓ Original type: " . TypePHP::getGenericType($dogs) . "\n";
+echo "✓ Widened clone: " . TypePHP::getGenericType($pets) . "\n\n";
+
+// 2. Original instance is completely isolated and still rejects Cat:
+try {
+    $dogs->items[] = new Cat();
+} catch (\TypeError $e) {
+    echo "✗ Original blocked Cat:\n   " . $e->getMessage() . "\n\n";
+}
+
+// 3. Widened clone accepts Dog & Cat, and still blocks Car:
+$pets->items[] = new Dog();
+$pets->items[] = new Cat();
+echo "✓ Widened clone accepted Dog & Cat\n\n";
+
+echo "Attempting to push Car into widened clone...\n";
+$pets->items[] = new Car();
+```
+
+</TypePHPSnippet>
+
+### Multi-Template Widening & Inherited Mapping Sync
+
+Clone widening applies across **all** generic return slots that reference active method-level templates—so an `ImmutableMap<K, V>::with(NK $k, NV $v): self<K|NK, V|NV>` widens both `K` and `V` simultaneously.
+
+If the class also inherits or remaps templates from a parent class, interface, or trait (e.g. `@implements Map<TKey, TValue>`), TypePHP automatically re-evaluates those inherited mappings on the widened clone so both the class's own templates and its ancestor templates stay in sync:
+
+<TypePHPSnippet title="Multi-Template Clone Widening with Inherited Mappings" default-view="source">
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+use TypePHP\TypePHP;
+
+/**
+ * @template K of array-key
+ * @template V
+ */
+interface MapContract {}
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ * @implements MapContract<TKey, TValue>
+ */
+class ImmutableMap implements MapContract
+{
+    /** @param array<TKey, TValue> $entries */
+    public function __construct(public array $entries = []) {}
+
+    /**
+     * @template TNewKey of array-key
+     * @template TNewValue
+     * @param TNewKey $key
+     * @param TNewValue $value
+     * @return self<TKey|TNewKey, TValue|TNewValue>
+     */
+    public function with(int|string $key, mixed $value): self
+    {
+        $copy = clone $this;
+        $copy->entries[$key] = $value;
+
+        return $copy;
+    }
+}
+
+/** @var ImmutableMap<string, int> */
+$map = new ImmutableMap(['a' => 1]);
+
+$widened = $map->with(2, 'two');
+
+echo "Original bindings:\n";
+print_r(TypePHP::getGenericTypes($map));
+
+echo "\nWidened clone bindings (inherited K/V synced too):\n";
+print_r(TypePHP::getGenericTypes($widened));
+```
+
+</TypePHPSnippet>
+
+### Interaction with `__clone()`, PHP 8.5 `clone()`, and Local `@var`
+
+* **Available inside `__clone()`:** When a clone is triggered inside a widening method, TypePHP widens the bindings during the pending-clone copy before `__clone()` writes to any generic properties.
+* **Works with PHP 8.5 `clone($this, [...])`:** `RuntimeTypeChecker::executeCloneWith()` copies and widens the clone's bindings **before** validating overridden properties—so `return clone($this, ['items' => [...$this->items, $item]]);` validates the new array against the widened `list<T|TNew>` contract automatically.
+* **Preserves widened bindings on local `@var` inside the method:** Once widened, assigning the clone to a local variable with a narrower annotation inside the widening method (e.g. `/** @var self<T> $copy */ $copy = clone $this;`) does **not** shrink or reject the clone's widened binding.
+
+### When Clone Widening Applies (and Limitations)
+
+TypePHP activates clone widening **only** when all of the following hold:
+
+| Condition | Requirement |
+| :--- | :--- |
+| **Innermost active call** | Only the innermost active call frame is inspected. Cloning inside a nested helper function uses the helper's frame, not the outer widening method's frame. |
+| **Generic `@return` contract** | The active method's `@return` type must be a generic object type (e.g. `self<...>`, `static<...>`, or `SomeClass<...>`). |
+| **Method-level template reference** | A generic argument slot must reference at least one method-level template currently bound in the active call frame (e.g. `TNew`). |
+| **Resolved slot & template match** | The slot must match a template on the target class (by name, or positionally when the clone is an instance of the return base class with the same template arity) and must not leave unresolved return template names. |
+| **Upper-bound compliance** | If the target class template declares an upper bound (`@template T of Bound`), the widened type must satisfy it—otherwise that slot retains its original binding. |
+
+::: info Mutable vs. Immutable Widening
+| Pattern | Mutates `$this`? | Annotation Needed |
+| :--- | :--- | :--- |
+| **In-place widening** | Yes (`$this` becomes `T\|TNew`) | `@self-out self<T\|TNew>` / `@this-out self<T\|TNew>` |
+| **Clone widening** | No (`$this` stays `T`, clone becomes `T\|TNew`) | Method `@template TNew` + `@return self<T\|TNew>` + `clone $this` |
+:::

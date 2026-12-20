@@ -528,6 +528,7 @@ export function highlightPhp(code: string): string {
       '(\\bstdClass\\b|\\b[A-Z][a-zA-Z0-9_]*\\b|\\b(?:int|string|bool|boolean|float|double|array|void|never|mixed|object|callable|iterable|strict_types)\\b)',
       '(\\b[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*(?=\\s*\\())',
       '((?<=[(\\[,=:]\\s*|=>\\s*|return\\s+)-\\d+(?:\\.\\d+)?\\b|\\b\\d+(?:\\.\\d+)?\\b)',
+      '([a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*)',
       '([{}()[\\];,.:=+\\-*/<>!&|?~^%@\\\\]+)',
     ].join('|'),
     'g'
@@ -554,6 +555,7 @@ export function highlightPhp(code: string): string {
       typeOrClass,
       fnCall,
       number,
+      bareIdentifier,
       punct,
     ] = match;
 
@@ -592,21 +594,38 @@ export function highlightPhp(code: string): string {
     } else if (boolOrConst) {
       html += `<span class="tok-const">${escapeHtml(boolOrConst)}</span>`;
     } else if (selfOrParent) {
-      const before = code.slice(Math.max(0, match.index - 3), match.index);
-      const isMember = before.endsWith('->') || before.endsWith('?->') || before.endsWith('$');
-      html += isMember
-        ? escapeHtml(selfOrParent)
-        : `<span class="tok-php-self-static">${escapeHtml(selfOrParent)}</span>`;
+      const before = code.slice(Math.max(0, match.index - 12), match.index);
+      const after = code.slice(TOKEN_REGEX.lastIndex, TOKEN_REGEX.lastIndex + 12);
+      const isArrowMember = /(?:->|\?->)\s*$/.test(before);
+      const isMember = isArrowMember || before.endsWith('$');
+      html += isArrowMember
+        ? /^\s*\(/.test(after)
+          ? `<span class="tok-fn">${escapeHtml(selfOrParent)}</span>`
+          : `<span class="tok-property">${escapeHtml(selfOrParent)}</span>`
+        : isMember
+          ? escapeHtml(selfOrParent)
+          : `<span class="tok-php-self-static">${escapeHtml(selfOrParent)}</span>`;
     } else if (typeOrClass) {
-      const before = code.slice(Math.max(0, match.index - 3), match.index);
-      const isMember = before.endsWith('->') || before.endsWith('?->') || before.endsWith('::') || before.endsWith('$');
-      html += isMember
-        ? escapeHtml(typeOrClass)
-        : `<span class="tok-type">${escapeHtml(typeOrClass)}</span>`;
+      const before = code.slice(Math.max(0, match.index - 12), match.index);
+      const after = code.slice(TOKEN_REGEX.lastIndex, TOKEN_REGEX.lastIndex + 12);
+      const isArrowMember = /(?:->|\?->)\s*$/.test(before);
+      const isMember = isArrowMember || before.endsWith('::') || before.endsWith('$');
+      html += isArrowMember
+        ? /^\s*\(/.test(after)
+          ? `<span class="tok-fn">${escapeHtml(typeOrClass)}</span>`
+          : `<span class="tok-property">${escapeHtml(typeOrClass)}</span>`
+        : isMember
+          ? escapeHtml(typeOrClass)
+          : `<span class="tok-type">${escapeHtml(typeOrClass)}</span>`;
     } else if (fnCall) {
       html += `<span class="tok-fn">${escapeHtml(fnCall)}</span>`;
     } else if (number) {
       html += `<span class="tok-number">${escapeHtml(number)}</span>`;
+    } else if (bareIdentifier) {
+      const before = code.slice(Math.max(0, match.index - 12), match.index);
+      html += /(?:->|\?->)\s*$/.test(before)
+        ? `<span class="tok-property">${escapeHtml(bareIdentifier)}</span>`
+        : escapeHtml(bareIdentifier);
     } else if (punct) {
       html += `<span class="tok-operator">${escapeHtml(punct)}</span>`;
     } else {
