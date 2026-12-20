@@ -1,0 +1,97 @@
+---
+title: "Architecture, Source Maps & Roadmap"
+description: "Public PHP API for typephp/lang, DocblockMerger zero-drift and LSP formatting rules, bidirectional UTF-16 SourceMap relocations, and the post-v0.1 roadmap."
+---
+
+# Architecture, Source Maps & Roadmap
+
+This page summarizes the public PHP API, docblock merging guarantees, bidirectional `SourceMap` mechanics, repository layout, and post-v0.1 roadmap for `typephp/lang`.
+
+## Public API Surface
+
+Only a small surface lives outside `src/Internal/`:
+
+| Class | Role |
+| :--- | :--- |
+| **`TypePHP\Lang\Lang`** | Public facade for booting, registering autoload paths, and invoking `transpile()` / `transpileWithMap()`. |
+| **`TypePHP\Lang\TranspileResult`** | Returned by `Lang::transpileWithMap()`; exposes `code`, `sourceMap`, and `diagnostics` (`list<TranspileError>`). |
+| **`TypePHP\Lang\SourceMap`** | Bidirectional UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd` and `relocations()`. |
+| **`TypePHP\Lang\Build\AfterBuildHook`** | Interface for explicit post-build hooks configured under `lang.hooks.after_build`. |
+| **`TypePHP\Lang\Exception\TranspileError`** | Structural transpilation error extending `\ParseError`. |
+
+### Programmatic Transpilation & Tolerant Mode
+
+```php:line-numbers
+use TypePHP\Lang\Lang;
+
+// Standard 1-to-1 line-preserving transpilation (JIT / AOT)
+$php = Lang::transpile($source, $filePath);
+
+// IDE / LSP mode with error recovery, multi-line PHPDocs, and bidirectional SourceMap
+$result = Lang::transpileWithMap(
+    source: $source,
+    filePath: $filePath,
+    tolerant: true,
+    lspMode: true,
+);
+
+$compiledPhp = $result->code;
+$sourceMap = $result->sourceMap;
+$diagnostics = $result->diagnostics; // list<TranspileError>
+```
+
+When `tolerant: true`, `Transpiler` uses `PatchSet::checkpoint()` and `rollback()` with block-aware recovery so mid-typing syntax errors are collected in `$result->diagnostics` without aborting surrounding declarations.
+
+## Docblock Merging & Zero-Drift Rules (`DocblockMerger` & `DocblockTag`)
+
+### Default Runtime & AOT Mode (Exact 1-to-1 Line Numbers)
+
+* **No existing docblock:** Inserts `/** ... */ ` inline at the declaration offset, before any leading `#[Attr]` attribute groups so `nikic/php-parser` and Reflection attach it to the declaration.
+* **Single-line `@tag` docblock (`/** @typephp-ignore */`):** Merges generated tags before `*/`, skipping slots already documented by the user.
+* **Single-line prose docblock (`/** Manages orders. */`):** Demotes prose to `/* Manages orders. */ /** @tags */` on the same line so `PhpDocParser` does not absorb `@tags` into the summary text.
+* **Multi-line docblock:** Splices tags onto the last `@tag` line (or closing `*/` line when no closing prose follows), or demotes prose-only blocks (`/* ... */ /** @tags */`) cleanly even when prose contains `@` (such as email addresses), with zero added newlines.
+* **Multi-line type bodies:** Collapses internal newlines outside quoted string literals before hoisting, padding original spans inside bodies with exact `\n` / `\r\n` counts.
+
+### LSP Mode (`expandMultiline: true` via `lspMode: true`)
+
+Expands multi-tag declaration docblocks and existing single-line/multi-line docblocks into standard indented multi-line PHPDocs (`/**\n * @tag1\n * @tag2\n */`), preserving user prose summaries so upstream PHP LSPs (`phpantom_lsp`) parse every `@template`, `@extends`, `@implements`, `@param`, `@return`, `@var`, `@phpstan-type`, and `@phpstan-import-type` tag cleanly.
+
+### Slot Deduplication & Relocations
+
+* **Zero-regex slot deduplication:** Skips redundant generated tags across `@param`, `@param-out`, `@return`, `@var`, `@template*`, `@self-out`, `@phpstan-type`, and `@phpstan-import-type` / `@psalm-import-type` (keyed by local alias name, respecting `as <Alias>`).
+* **Bidirectional relocations:** `DocblockTag` carries exact source-to-tag relative spans through `DocblockMerger` into `Patch` and `PatchSet::applyWithSegments()`, automatically populating `SourceMap::relocations()`. When multi-line tags are collapsed via `collapseTagWithOffsetMap()`, internal relocation offsets remap accurately to the collapsed byte positions.
+
+## Internal Architecture Overview
+
+```text
+src/
+├── bootstrap.php             # 3-mode Composer bootstrap (full / preprocessor / skip)
+├── Lang.php                  # Public facade
+├── SourceMap.php             # Bidirectional UTF-8/UTF-16 + relocated spans
+├── TranspileResult.php
+├── Build/AfterBuildHook.php
+├── Exception/TranspileError.php
+└── Internal/
+    ├── Transpiler/           # TokenStream, TphpSyntax, PatchSet, TypeParser, NativeTypeLowerer,
+    │                         # StrictTypesEnforcer, DocblockMerger, HierarchySymbolScanner,
+    │                         # ClosureCaptureScanner, Transpiler
+    ├── Autoload/             # ComposerAutoloadMap, ClassMapScanner, TphpAutoloader
+    ├── Build/                # Config, Builder
+    ├── Formatter/            # Linear-time regex-free Formatter
+    ├── Lsp/                  # JsonRpcTransport, UriMapper, ShadowWorkspace, ComposerProjectIndex,
+    │                         # CompletionEnricher, HoverEnricher, DiagnosticFilter, TphpWalker,
+    │                         # GenericArityChecker, UnusedTemplateChecker, BackendLocator,
+    │                         # BackendInstaller, ProxyServer
+    └── Cli/                  # CommandRunner, ConfigInitCommand, BuildCommand, CleanCommand,
+                              # FmtCommand, RunCommand, LspCommand, ShimInstaller
+```
+
+## Post-v0.1 Roadmap
+
+Planned items after `v0.1`:
+
+* `tphp watch` / `tphp build --watch` for continuous AOT builds and static analysis pipelines
+* LSP Rename Symbol (`F2`) and Quick Fixes (`codeActionProvider` for typo suggestions and quick-fix `import type` actions)
+* Opt-in `--inlay-hints` and `codeLens` flicker suppression (`workspace/codeLens/refresh`)
+* Open VSX OIDC publishing for `typephp-vscode` (Cursor, Trae, Windsurf, VSCodium)
+* Optional `TypePHP::instanceOf()` / `TypePHP::is()` runtime helpers in `typephp/typephp` for variance-aware generic type checks, plus optional `.stub` hover support in `HoverEnricher`

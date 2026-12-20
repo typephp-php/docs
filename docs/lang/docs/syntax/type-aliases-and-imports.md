@@ -1,0 +1,163 @@
+---
+title: "Type Aliases & Imports (type / import type)"
+description: "Declare declaration-scoped, file-scoped, generic, and recursive type aliases in .tphp and import them from classes, functions, or methods."
+---
+
+# Type Aliases & Imports (`type` / `import type`)
+
+`.tphp` brings TypeScript-style `type` and `import type` declarations to PHP, hoisting them cleanly to `@phpstan-type` and `@phpstan-import-type` tags while keeping exact 1-to-1 line numbers.
+
+For runtime evaluation of plain, generic, and recursive aliases, see the core [Type Aliases](/docs/supported-types/type-aliases) guide.
+
+## Syntax Overview
+
+| `.tphp` Declaration | Emitted PHPDoc (on Enclosing / Referencing Header) |
+| :--- | :--- |
+| `type UserId = positive-int;` | `@phpstan-type UserId positive-int` |
+| `type Pair<T, U = T> = array{0: T, 1: U};` | `@phpstan-type Pair<T, U = T> array{0: T, 1: U}` |
+| `import type VendorCfg from VendorService;` | `@phpstan-import-type VendorCfg from VendorService` |
+| `import type VendorCfg as AppCfg from VendorService;` | `@phpstan-import-type VendorCfg from VendorService as AppCfg` |
+| `import type { A, B as C } from Source;` | `@phpstan-import-type A from Source @phpstan-import-type B from Source as C` |
+| `import type Row from function buildRow;` | `@phpstan-import-type Row from function buildRow` |
+| `import type Out from Pipeline::run;` | `@phpstan-import-type Out from Pipeline::run` |
+
+Multi-line alias bodies (such as multi-line `array{ ... }` shapes) collapse internal newlines outside quoted string literals before hoisting, and their original lines inside the body become blank lines so source line numbers stay unchanged.
+
+## Declaration-Scoped Aliases
+
+You can declare `type` and `import type` inside any:
+
+* `class`, `interface`, `trait`, or `enum`
+* standalone `function` or class `method`
+* classic `function (...) { ... }` closure
+* multi-line auto-capturing `fn (...) { ... }` closure
+
+Forward-chained aliases inside a declaration are resolved via **fixed-point prescanning**, so a function or method signature can reference and lower aliases declared inside its own body.
+
+```tphp:line-numbers
+class OrderService
+{
+    type Money = array{cents: positive-int, currency: 'USD'|'EUR'};
+    type LineItem = array{sku: non-empty-string, price: Money};
+
+    public function add(LineItem $item): void
+    {
+        // Money and LineItem are hoisted onto OrderService automatically
+    }
+}
+```
+
+::: warning Forbidden Inside Property Hooks
+`type` and `import type` cannot be declared inside PHP 8.4 property hooks. Declare them on the enclosing class or at file/namespace scope instead.
+:::
+
+## File- & Namespace-Scoped Top-Level Aliases
+
+Top-level aliases work at both file scope and namespace scope, and stay strictly isolated across braced `namespace A { ... } namespace B { ... }` blocks. Forward references and transitive dependencies are resolved via fixed-point prescanning.
+
+### On-Demand Hoisting
+
+When top-level aliases are referenced by a class, anonymous class, function, closure, or arrow function, `.tphp` hoists **only the aliases actually referenced** (plus their transitive dependencies) onto that declaration's docblock:
+
+* Unreferenced top-level aliases produce **zero docblock bloat**.
+* A declaration-local alias with the same name cleanly shadows the file-level alias.
+
+### Bare Top-Level Script Statements
+
+Non-recursive, non-generic local file-level aliases used in bare top-level statements (`UserId $id = 42;`, `StringOrInt[] $list = ...;`, `?StringOrInt $m = null;`, `new Box<UserRow>(...)`, `emptyBox<UserId>();`, or global `const`) are expanded inline into their resolved PHPDoc RHS. Top-level unions and intersections are automatically parenthesized when preceded by `?` or followed by `[]` or `&`.
+
+<TypePHPSnippet title="Aliases.tphp" lang="tphp" default-view="source">
+
+```tphp:line-numbers
+<?php
+
+type UserId = positive-int;
+type Unused = string; // Never hoisted!
+
+class UserService
+{
+    type Pair<T, U = T> = array{0: T, 1: U};
+
+    public function register(UserId $id, Pair<non-empty-string> $names): void
+    {
+        echo "✓ Registered #{$id}: {$names[0]} {$names[1]}\n";
+    }
+}
+
+UserId $adminId = 1;
+$service = new UserService();
+$service->register($adminId, ['Alice', 'Chen']);
+
+echo "\nPassing negative UserId into register()...\n";
+$service->register(-5, ['Bob', 'Lee']);
+```
+
+</TypePHPSnippet>
+
+Switch to **Compiled** to verify that `Unused` is completely omitted while `UserId` is hoisted onto `UserService` and expanded inline on `$adminId`.
+
+::: warning Top-Level Statement Restriction
+**Imported**, **generic**, and **recursive** file-level aliases cannot be used in bare top-level script statements (because bare statements have no declaration header for `@phpstan-type` / `@phpstan-import-type` hoisting). Attempting to do so throws a `TranspileError`. Use them inside a class, function, or closure instead.
+:::
+
+## Importing from Functions & Methods
+
+`import type` works across classes, standalone functions (`from function ...`), and methods (`from Class::method`, `from self::method`, `from parent::method`), with grouped imports and `as` renaming:
+
+<TypePHPSnippet title="CallableImports.tphp" lang="tphp" default-view="source">
+
+```tphp:line-numbers
+<?php
+
+function defaultPrice(): MoneyAmount
+{
+    type MoneyAmount = array{cents: positive-int, currency: 'USD'|'EUR'};
+
+    return ['cents' => 1000, 'currency' => 'USD'];
+}
+
+class CartService
+{
+    public function addItem(CartItem $item): void
+    {
+        import type MoneyAmount from function defaultPrice;
+        type CartItem = array{sku: non-empty-string, price: MoneyAmount};
+
+        echo "✓ Added {$item['sku']} ({$item['price']['cents']} {$item['price']['currency']})\n";
+    }
+
+    public function checkout(list<CartItem> $items): void
+    {
+        import type CartItem from self::addItem;
+
+        foreach ($items as $item) {
+            $this->addItem($item);
+        }
+    }
+}
+
+$cart = new CartService();
+$cart->checkout([
+    ['sku' => 'BOOK-01', 'price' => ['cents' => 2500, 'currency' => 'USD']],
+]);
+
+echo "\nPassing negative cents...\n";
+$cart->checkout([
+    ['sku' => 'BOOK-01', 'price' => ['cents' => -500, 'currency' => 'USD']],
+]);
+```
+
+</TypePHPSnippet>
+
+## Validation Rules
+
+`Transpiler` rejects invalid alias declarations immediately with a `TranspileError`:
+
+* Alias names and generic alias template names cannot shadow PHP keywords or built-in types (for example, `type int = ...;` or `type Bad = echo;`).
+* Standalone wildcard `*` is forbidden as an alias RHS (`*` is only valid inside generic type arguments).
+* `$this` is forbidden in aliases outside a class or non-static instance method/closure scope.
+* `type` / `import type` are forbidden inside property hooks.
+
+## IDE Support
+
+In VS Code and PhpStorm via `tphp lsp`, `CompletionEnricher` resolves exported aliases from your project, open buffers, and `vendor/` packages (both with and without `from Source;`), auto-inserts `import type Alias from Source;` when you pick an unimported alias at a usage site, and suppresses false-positive `unknown_class` diagnostics for in-scope aliases. See [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors).

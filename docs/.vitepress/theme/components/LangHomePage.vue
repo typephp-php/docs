@@ -26,11 +26,11 @@
             <code>typephp/typephp</code> at runtime and a built-in LSP proxy in your editor.
           </p>
           <div class="tp-hero-actions">
-            <a href="#quick-start" class="tp-btn tp-btn-primary">
+            <a href="/lang/docs/getting-started/installation" class="tp-btn tp-btn-primary">
               <span>Get Started</span>
               <span aria-hidden="true">→</span>
             </a>
-            <a href="#syntax" class="tp-btn tp-btn-secondary">
+            <a href="/lang/docs/syntax/generics-and-variance" class="tp-btn tp-btn-secondary">
               <span>Explore Syntax</span>
             </a>
             <a href="/" class="tp-btn tp-btn-ghost">
@@ -180,7 +180,7 @@
           <div class="tp-demo-meta">
             <p class="tp-demo-desc" v-html="formatInlineCode(activeDemo.description)"></p>
             <a :href="activeDemo.docLink" class="tp-demo-link">
-              Runtime behavior docs →
+              Read documentation →
             </a>
           </div>
           <TypePHPSnippet
@@ -229,8 +229,8 @@
                 <code>/** @template R @param \Closure(T): (R|null) $fn @return list&lt;R|null&gt; */ public function map(\Closure $fn): array</code>
               </div>
             </div>
-            <a href="/docs/advanced/how-it-works" class="tp-bento-link">
-              How Phase 2 runtime weaving works →
+            <a href="/lang/docs/syntax/type-lowering-and-rules" class="tp-bento-link">
+              Type lowering &amp; forbidden rules →
             </a>
           </article>
 
@@ -251,8 +251,8 @@
               <span>PHPUnit</span>
               <span>OPcache</span>
             </div>
-            <a href="/docs/testing/pest-and-phpunit" class="tp-bento-link">
-              Testing integration guide →
+            <a href="/lang/docs/toolchain/autoloading-and-testing" class="tp-bento-link">
+              Autoloading &amp; testing guide →
             </a>
           </article>
 
@@ -270,8 +270,8 @@
               <span class="tp-chip-arrow">↳</span>
               <code class="tp-chip-result">AfterBuildHook::afterBuild($files, 'dist')</code>
             </div>
-            <a href="/docs/advanced/extensions" class="tp-bento-link">
-              Building TypePHP extensions →
+            <a href="/lang/docs/toolchain/extensions" class="tp-bento-link">
+              Extensions &amp; lang.paths →
             </a>
           </article>
 
@@ -291,8 +291,8 @@
               <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp report</div>
               <div class="tp-term-line tp-term-header">  TYPEPHP Violation Audit Report <span class="tp-term-dim">(0 violations)</span></div>
             </div>
-            <a href="/docs/getting-started/cli-commands" class="tp-bento-link">
-              TypePHP runtime CLI commands →
+            <a href="/lang/docs/toolchain/cli-and-builds" class="tp-bento-link">
+              CLI commands &amp; builds →
             </a>
           </article>
         </div>
@@ -309,6 +309,9 @@
             No separate config file to juggle. Build settings live under the <code>'lang'</code>
             key in <code>typephp.php</code> and never invalidate TypePHP’s JIT transform cache.
           </p>
+          <a href="/lang/docs/getting-started/configuration" class="tp-bento-link tl-section-link">
+            Full configuration reference →
+          </a>
         </div>
 
         <div class="tl-quickstart-grid">
@@ -364,6 +367,9 @@
             UTF-16 <code>SourceMap</code> relocations.. auto-downloading the backend once per
             machine (opt out with <code>TPHP_NO_AUTO_DOWNLOAD=1</code>).
           </p>
+          <a href="/lang/docs/ide/lsp-and-editors" class="tp-bento-link tl-section-link">
+            LSP proxy &amp; editor setup guide →
+          </a>
         </div>
 
         <div class="tp-first-grid">
@@ -431,11 +437,11 @@
             your current <code>.php</code> code, Composer autoloader, and Pest or PHPUnit suite.
           </p>
           <div class="tp-cta-actions">
-            <a href="#syntax" class="tp-btn tp-btn-primary">
-              Try Live Examples
+            <a href="/lang/docs/getting-started/installation" class="tp-btn tp-btn-primary">
+              Read the Docs →
             </a>
-            <a href="/docs/getting-started/installation" class="tp-btn tp-btn-secondary">
-              TypePHP Core Docs →
+            <a href="/lang/docs/getting-started/comparison" class="tp-btn tp-btn-secondary">
+              Compare with Alternatives
             </a>
             <a href="/playground" class="tp-btn tp-btn-secondary">
               Open PHP 8.5 Playground
@@ -459,23 +465,26 @@
           </p>
         </div>
         <div class="tp-footer-col">
-          <h4>This Page</h4>
-          <a href="#syntax">Interactive Demo</a>
-          <a href="#architecture">Pipeline &amp; Architecture</a>
-          <a href="#quick-start">Config &amp; CLI</a>
-          <a href="#lsp">IDE &amp; LSP Proxy</a>
+          <h4>Documentation</h4>
+          <a href="/lang/docs/getting-started/installation">Installation</a>
+          <a href="/lang/docs/getting-started/quick-start">Quick Start</a>
+          <a href="/lang/docs/getting-started/configuration">Configuration</a>
+          <a href="/lang/docs/getting-started/comparison">Comparison</a>
+          <a href="/lang/docs/reference/architecture-and-sourcemaps">Architecture &amp; Roadmap</a>
         </div>
         <div class="tp-footer-col">
-          <h4>TypePHP Core</h4>
-          <a href="/docs/getting-started/installation">Installation</a>
-          <a href="/docs/generics/class-generics-and-upper-bounds">Runtime Generics</a>
-          <a href="/docs/generics/mutable-generics-and-typestates">Typestates (@self-out)</a>
-          <a href="/playground">WASM Playground</a>
+          <h4>Syntax &amp; Tooling</h4>
+          <a href="/lang/docs/syntax/generics-and-variance">Generics &amp; Variance</a>
+          <a href="/lang/docs/syntax/multi-line-short-closures">Multi-Line Short Closures</a>
+          <a href="/lang/docs/toolchain/cli-and-builds">CLI &amp; AOT Builds</a>
+          <a href="/lang/docs/toolchain/formatter">Formatter (tphp fmt)</a>
+          <a href="/lang/docs/ide/lsp-and-editors">LSP &amp; Editors</a>
         </div>
         <div class="tp-footer-col">
           <h4>Ecosystem</h4>
+          <a href="/">TypePHP Core</a>
+          <a href="/playground">WASM Playground</a>
           <a href="https://github.com/typephp-php/lang" target="_blank" rel="noopener noreferrer">typephp/lang</a>
-          <a href="https://github.com/typephp-php/typephp" target="_blank" rel="noopener noreferrer">typephp/typephp</a>
           <a href="https://github.com/typephp-php/typephp-vscode" target="_blank" rel="noopener noreferrer">typephp-vscode</a>
           <a href="https://github.com/typephp-php/typephp-phpstorm" target="_blank" rel="noopener noreferrer">typephp-phpstorm</a>
         </div>
@@ -560,7 +569,7 @@ const demos: DemoItem[] = [
     filename: 'Comparable.tphp',
     description:
       'Use `of` for upper bounds, `covariant`/`contravariant` on classlikes, and automatic contravariance lowering to `mixed` on overridden methods.',
-    docLink: '/docs/generics/class-generics-and-upper-bounds',
+    docLink: '/lang/docs/syntax/generics-and-variance',
     code: `<?php
 
 abstract class Animal { public function __construct(public string $name) {} }
@@ -608,7 +617,7 @@ $a->compareTo(new Cat('Mittens'));`,
     filename: 'Closures.tphp',
     description:
       'Multi-line `fn (...) { ... }` closures auto-capture outer variables by value, bubble captures through nested closures, and lower straight to `function (...) use (...) { ... }` with zero `use (...)` boilerplate.',
-    docLink: '/docs/supported-types/callables-and-closures',
+    docLink: '/lang/docs/syntax/multi-line-short-closures',
     code: `<?php
 
 $prefix = 'ORDER';
@@ -641,7 +650,7 @@ $buildReceipt(42, -10);`,
     filename: 'Pipelines.tphp',
     description:
       'Arrow callables use TypeScript precedence and emit fully qualified `\\Closure`. Generic first-class callables work on PHP 8.2 to 8.4 and PHP 8.5 `|>` pipelines.',
-    docLink: '/docs/supported-types/callables-and-closures',
+    docLink: '/lang/docs/syntax/functions-and-callables',
     code: `<?php
 
 function map<T, R>(list<T> $xs, (T) => R|null $fn): list<R|null>
@@ -672,7 +681,7 @@ echo "Passing -5 through \\$doublePos<positive-int>(...)...\\n";
     filename: 'Session.tphp',
     description:
       '`mutates` compiles to `@self-out` on non-static instance methods, while `out Type &$var` lowers to `mixed &$var` with `@param-out`.',
-    docLink: '/docs/generics/mutable-generics-and-typestates',
+    docLink: '/lang/docs/syntax/typestates-and-out-params',
     code: `<?php
 
 use TypePHP\\TypePHP;
@@ -717,7 +726,7 @@ requireAuth($session);`,
     filename: 'Aliases.tphp',
     description:
       'Declaration aliases hoist to their enclosing header; file-level aliases hoist on demand (check Compiled.. `Unused` is omitted) and expand inline on bare top-level statements.',
-    docLink: '/docs/supported-types/type-aliases',
+    docLink: '/lang/docs/syntax/type-aliases-and-imports',
     code: `<?php
 
 type UserId = positive-int;
@@ -747,7 +756,7 @@ $service->register(-5, ['Bob', 'Lee']);`,
     filename: 'Profile.tphp',
     description:
       'Enforces asymmetric visibility, widened `set` hook `@param` propagation (while backing writes stay strictly guarded), and negative/unsealed shape keys.',
-    docLink: '/docs/core-concepts/property-validation',
+    docLink: '/lang/docs/syntax/properties-hooks-and-constants',
     code: `<?php
 
 class Profile
@@ -1520,6 +1529,10 @@ const cliCommands = [
 }
 .tp-bento-link:hover {
   text-decoration: underline;
+}
+.tl-section-link {
+  display: inline-block;
+  margin-top: 12px;
 }
 
 /* Quick Start */

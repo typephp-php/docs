@@ -1,0 +1,113 @@
+---
+title: "Frequently Asked Questions"
+description: "Answers to common questions about TypePHP Lang (.tphp), generics, instanceof, multi-line short closures, PHP 8.2+ lowering, builds, testing, and LSP setup."
+---
+
+# Frequently Asked Questions
+
+Common questions about `.tphp` syntax, runtime behavior, Composer integration, builds, and editor tooling.
+
+---
+
+## General & Positioning
+
+### Should I use `.tphp` or DocBlock-only `.php`?
+
+Both run on the exact same `typephp/typephp` runtime engine. Use DocBlock-only `.php` if you want zero extra syntax or transpilation; use `.tphp` if you want concise inline generics (`class Box<T>`), upper bounds (`of`), arrow callables (`(T) => R`), multi-line auto-capturing `fn (...) { ... }` closures, `mutates`, `out`, and `type` / `import type` syntax. You can mix `.php` and `.tphp` freely inside the same Composer package.
+
+### Does `typephp/lang` require `typephp/typephp`?
+
+Yes. `typephp/typephp` is a hard Composer dependency and powers Phase 2 runtime enforcement (`\WeakMap` reified generics, typed arrays, shapes, refinements, property hooks, and typestates). However, Phase 1 always compiles `.tphp` to valid PHP 8.2+ with lowered native type hints, so if you disable runtime checking in production (or ship AOT-compiled `.php` files via `tphp build`), standard PHP 8.2+ native types still execute.
+
+### What is the difference between `typephp/lang`, `xphp`, and Swoole TypePHP?
+
+* **`typephp/lang` (`.tphp`):** MIT-licensed superset transpiling `.tphp` to PHP 8.2+ + PHPDoc on standard Zend Engine with `\WeakMap` reified generics, shapes, refinements, callables, typestates, and a built-in `tphp lsp` proxy.
+* **`xphp`:** Compile-time monomorphization transpiler generating one concrete PHP class per instantiation with zero runtime validator dependency (no `array<K, V>` syntax).
+* **`swoole/typephp`:** Independent GPL-3.0 AOT compiler lowering a static PHP subset to C++17 native binaries, `.so` extensions, or WASI components.
+
+See the full [Comparison with PHP Supersets, Subsets & Compilers](/lang/docs/getting-started/comparison).
+
+### Do stack traces, `__LINE__`, and Xdebug match my `.tphp` files?
+
+Yes. In runtime (JIT) and AOT (`tphp build`) modes, every patch preserves the exact newline count of the input `.tphp` file (1-to-1 line numbers). `tphp run` also filters out internal `TypePHP\Internal\`, `TypePHP\Lang\Internal\`, `TypePHP\Exception\`, and generic wrapper-closure frames.
+
+---
+
+## Syntax & Type Rules
+
+### Why is `declare(strict_types=0);` forbidden in `.tphp`?
+
+`.tphp` files are strictly typed by default. `StrictTypesEnforcer` automatically injects `declare(strict_types=1);` right after `<?php` on line 1 (or below a CLI shebang), strips a leading UTF-8 BOM on pure PHP files, and rejects `declare(strict_types=0);` or invalid `strict_types` values with a `TranspileError`. Mixed HTML templates and short echo (`<?=`) files skip auto-injection.
+
+### Why does `.tphp` use `of` instead of `:` or `extends` for upper bounds?
+
+`of` avoids colliding visually with `:` in `Closure(int): bool` and `array{id: int}`, and avoids confusing generic bounds with class-only inheritance (`extends`). Using `<T: Bound>` throws a `TranspileError`.
+
+### Why doesn't `$box instanceof Box<Dog>` work? What does `$intBox instanceof $strBox` check?
+
+PHP forbids generic brackets on `instanceof`, so generic `instanceof` (`$box instanceof Box<Dog>`, `instanceof self<T>`, `instanceof Box<>`) throws a `TranspileError` (matching TypeScript, Java, and Kotlin). Check the base class and inspect the reified binding explicitly:
+
+```tphp
+if ($box instanceof Box && TypePHP::getGenericType($box) === Dog::class) {
+    // ...
+}
+```
+
+Valid native dynamic checks (`$box instanceof $cls`, `$intBox instanceof $strBox`) pass through untouched and compare **base class identity/hierarchy only**, not reified generic arguments.
+
+### Why does `out Type &$param` require `&` and lower natively to `mixed`?
+
+`out` is reserved strictly for `@param-out` exit contracts on non-promoted by-reference parameters. Because a caller may pass an uninitialized or `null` variable into an out-parameter before the function populates it, `out Type &$param` lowers natively to `mixed &$param` while emitting `@param-out Type $param`. Use a normal typed by-ref parameter (`positive-int &$n`) when you want both entry and exit validation.
+
+### Why is explicit `use (...)` forbidden on multi-line `fn (...) { ... }` closures?
+
+Multi-line `fn (...) { ... }` closures automatically capture outer variables **by value** (matching PHP's single-expression `fn () => expr`), and `ClosureCaptureScanner` lowers them to `function (...) use (...) { ... }`. When you need explicit or by-reference (`&$var`) captures, use standard `function (...) use (...) { ... }` syntax.
+
+### Can `type` or `import type` be used inside a property hook or at bare top-level?
+
+* **Property hooks:** No. Property hooks cannot host `@phpstan-type` / `@phpstan-import-type`, so `type` and `import type` throw a `TranspileError` inside hooks. Declare them on the enclosing class or file instead.
+* **Bare top-level script statements:** Non-recursive, non-generic local file-level aliases work and expand inline. **Imported**, **generic**, and **recursive** file-level aliases throw a `TranspileError` in bare top-level statements; use them inside a class, function, or closure.
+
+### Why does a `callable` property lower natively to `mixed`?
+
+PHP forbids `callable` anywhere inside property type declarations. So `public callable(int): void $cb;` (or a union/nullable alias containing `callable`) lowers natively to `mixed` while keeping `@var callable(int): void`. Arrow callables like `public (int) => void $cb;` lower to `\Closure`, which PHP allows directly on properties.
+
+### Do generic first-class callables (`id<T>(...)`) work before PHP 8.5? Can they forward `out` params?
+
+Yes, they run on **PHP 8.2 to 8.4** and drop straight onto the RHS of **PHP 8.5 `|>`** pipelines because `.tphp` wraps them into parenthesized `(static fn (mixed ...$__tphpArgs): mixed => ...)` closures (or `(fn ...)` when `$this` is available). However, because forwarding uses `...$__tphpArgs`, generic FCCs **cannot forward `out` or by-reference (`&$var`) parameters**.
+
+### Why did `.tphp` complain about a hyphenated type like `class-strin`?
+
+PHP class and alias names cannot contain `-`. Instead of emitting invalid PHP or silently ignoring a typo in a built-in refinement, `NativeTypeLowerer` fails fast with a `"did you mean ...?"` Levenshtein suggestion. Array shape keys (`array{content-type: string}`) and constant subtractions (`FOO-BAR;`) are unaffected.
+
+---
+
+## Autoloading, Builds & Tooling
+
+### How do `pest --parallel` and `paratest` discover `*Test.tphp` files?
+
+`Lang::resolveBootMode($argv)` switches automatically into **`preprocessor`** mode on parallel coordinator parent processes (enabling `TphpAutoloader` + Phase 1 `.tphp` transpilation with TypePHP `enabled => false`). Worker processes detect `TEST_TOKEN` / `PARATEST` / `PEST_PARALLEL_WORKER_ID` and run in **`full`** mode with isolated audit report shards.
+
+### Should I set `out_dir` to `null` or `'dist'`?
+
+* **`null` (default):** Compiles side-by-side `.php` files next to each `.tphp` file, and Composer autoloading (both PSR-4 and classmap) automatically prefers them.
+* **`'dist'`:** Writes an isolated AOT build tree without cluttering `src/`. `'dist'` is recommended over `'build/'` to avoid colliding with common PHP CI artifact folders.
+
+### Does editing `'lang'` in `typephp.php` invalidate TypePHP's runtime cache?
+
+No. The `'lang'` section is excluded from TypePHP's JIT transform cache fingerprint. Meanwhile, upgrading `typephp/lang` bumps `Transpiler::CACHE_VERSION`, which automatically invalidates stale cached `.tphp` outputs even when source file `mtime`s have not changed.
+
+### Does `tphp fmt` reformat vendor extensions or broken files?
+
+No. `FmtCommand` passes `includeExtensions: false` so third-party extension `lang.paths` are never touched, and `Formatter` returns input unchanged if delimiters are unbalanced, if the file is a mixed HTML template, or if tolerant re-transpilation reports any error.
+
+### How do I opt out of the global `tphp` shim or auto-downloading `phpantom_lsp`?
+
+* **Skip global `tphp` / `tphp.bat` shim on Composer dump:** Set `TPHP_NO_SHIM=1`.
+* **Skip automatic `phpantom_lsp` download on first `tphp lsp` run:** Set `TPHP_NO_AUTO_DOWNLOAD=1` or pass `--no-auto-install` (and point to a binary with `--backend=cmd` or `TPHP_LSP_BACKEND`).
+
+### Why don't I see static type-mismatch errors in VS Code or PhpStorm?
+
+`typephp/lang` is runtime-first, so `DiagnosticFilter` intentionally suppresses static type-mismatch noise. In your editor you get:
+* **Red errors:** `.tphp` structural errors, PHP syntax errors, missing arguments (`argument_count_mismatch`), and unknown named arguments (`unknown_named_argument`).
+* **Yellow warnings:** `GenericArityChecker`, `UnusedTemplateChecker`, and undefined variables/classes/functions/members (suppressing false positives on in-scope aliases and TypePHP refinements).

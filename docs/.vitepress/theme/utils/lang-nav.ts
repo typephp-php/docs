@@ -17,22 +17,12 @@ export const LANG_NAV_ITEMS: CustomNavItem[] = [
   {
     text: 'Docs',
     link: '/lang/docs/getting-started/installation',
-    activeMatch: '^/lang/docs/(getting-started|reference)/',
+    activeMatch: '^/lang/docs/(?!faq(?:/|$))',
   },
   {
-    text: 'Syntax',
-    link: '/lang/docs/syntax/generics-and-variance',
-    activeMatch: '^/lang/docs/syntax/',
-  },
-  {
-    text: 'CLI',
-    link: '/lang/docs/toolchain/cli-and-builds',
-    activeMatch: '^/lang/docs/toolchain/',
-  },
-  {
-    text: 'LSP',
-    link: '/lang/docs/ide/lsp-and-editors',
-    activeMatch: '^/lang/docs/ide/',
+    text: 'FAQ',
+    link: '/lang/docs/faq',
+    activeMatch: '^/lang/docs/faq(?:/|$)',
   },
   {
     text: 'Playground',

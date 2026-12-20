@@ -670,6 +670,7 @@ export default withMermaid(
             items: [
               { text: 'Installation & Requirements', link: '/lang/docs/getting-started/installation' },
               { text: 'Quick Start', link: '/lang/docs/getting-started/quick-start' },
+              { text: 'Comparison with Supersets & Subsets', link: '/lang/docs/getting-started/comparison' },
               { text: 'Configuration', link: '/lang/docs/getting-started/configuration' },
             ],
           },
@@ -705,6 +706,7 @@ export default withMermaid(
             text: 'Reference',
             items: [
               { text: 'Architecture, Source Maps & Roadmap', link: '/lang/docs/reference/architecture-and-sourcemaps' },
+              { text: 'FAQ', link: '/lang/docs/faq' },
             ],
           },
         ],
