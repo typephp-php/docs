@@ -6289,7 +6289,8 @@ function mountWorkspaceFiles(
   targetPhp: PHP,
   code: string,
   files?: Record<string, string>,
-  activeFile?: string
+  activeFile?: string,
+  explicitEntryFile?: string
 ) {
   removeDirectoryRecursive(targetPhp, '/workspace/files');
   removeDirectoryRecursive(targetPhp, '/workspace/transformed');
@@ -6317,12 +6318,16 @@ function mountWorkspaceFiles(
     targetPhp.writeFile(fullPath, content ?? '');
   }
 
+  const firstRunnable =
+    normalizedNames.find(
+      (n) => !n.endsWith('.stub') && !n.endsWith('.stub.php') && !n.startsWith('vendor/')
+    ) ||
+    normalizedNames[0] ||
+    'index.php';
+
+  const cleanExplicit = explicitEntryFile ? normalizeRelPath(explicitEntryFile) : '';
   const entryFile = isMultiPayload
-    ? (normalizedNames.includes('index.tphp')
-        ? 'index.tphp'
-        : normalizedNames.includes('index.php')
-          ? 'index.php'
-          : normalizedNames[0] || 'index.php')
+    ? (cleanExplicit && normalizedNames.includes(cleanExplicit) ? cleanExplicit : firstRunnable)
     : singleDefaultName;
 
   const resolvedActive = activeFile ? normalizeRelPath(activeFile) : entryFile;
@@ -6581,7 +6586,8 @@ async function runCode(
   config?: any,
   files?: Record<string, string>,
   activeFile?: string,
-  runId?: number
+  runId?: number,
+  entryFile?: string
 ) {
   if (!php || !isReady) return;
 
@@ -6600,7 +6606,7 @@ async function runCode(
     if (config) {
       php.writeFile('/workspace/config.json', JSON.stringify(config));
     }
-    mountWorkspaceFiles(php, code, files, activeFile);
+    mountWorkspaceFiles(php, code, files, activeFile, entryFile);
 
     const startTime = performance.now();
     const runResult = await php.runStream({
@@ -6829,14 +6835,14 @@ async function lintCode(
 }
 
 self.onmessage = async (event: MessageEvent) => {
-  const { action, code, files, activeFile, revision, runId, baseUrl, config } = event.data;
+  const { action, code, files, activeFile, entryFile, revision, runId, baseUrl, config } = event.data;
 
   switch (action) {
     case 'INIT':
       await initRuntime(baseUrl || '/docs/');
       break;
     case 'RUN':
-      await runCode(code || '', config, files, activeFile, runId);
+      await runCode(code || '', config, files, activeFile, runId, entryFile);
       break;
     case 'TRANSFORM':
       await transformCode(code || '', config, files, activeFile);

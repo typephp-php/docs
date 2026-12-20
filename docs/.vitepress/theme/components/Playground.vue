@@ -152,21 +152,16 @@ const activeFile = ref<string>('index.php');
 
 const isTphpFile = (name: string) => name.toLowerCase().endsWith('.tphp');
 
+const isRunnableFile = (name: string) =>
+  !name.endsWith('.stub') && !name.endsWith('.stub.php') && !name.startsWith('vendor/');
+
+const fileNames = computed<string[]>(() => Object.keys(files.value));
+
 const entryFile = computed<string>(() => {
-  if (files.value['index.tphp'] !== undefined) return 'index.tphp';
-  if (files.value['index.php'] !== undefined) return 'index.php';
-  return Object.keys(files.value)[0] ?? 'index.php';
+  const keys = fileNames.value;
+  return keys.find(isRunnableFile) ?? keys[0] ?? 'index.php';
 });
 const isTphpActive = computed<boolean>(() => isTphpFile(activeFile.value));
-
-const fileNames = computed<string[]>(() => {
-  const keys = Object.keys(files.value);
-  return keys.sort((a, b) => {
-    if (a === entryFile.value) return -1;
-    if (b === entryFile.value) return 1;
-    return 0;
-  });
-});
 
 const activeCode = computed<string>(() => files.value[activeFile.value] ?? '');
 
@@ -303,25 +298,11 @@ function sanitizeFileMap(raw: unknown, order?: unknown): Record<string, string> 
   }
   const keys = Object.keys(result);
   if (keys.length === 0) return null;
-  const primaryEntry = result['index.tphp'] !== undefined
-    ? 'index.tphp'
-    : result['index.php'] !== undefined
-      ? 'index.php'
-      : keys.length === 1 && keys[0].toLowerCase().endsWith('.tphp')
-        ? 'index.tphp'
-        : 'index.php';
-  if (result[primaryEntry] === undefined) {
-    if (keys.length === 1) {
-      result[primaryEntry] = result[keys[0]];
-      delete result[keys[0]];
-    } else {
-      result[primaryEntry] = `<?php\n\ndeclare(strict_types=1);\n`;
-    }
-  }
-  const ordered: Record<string, string> = { [primaryEntry]: result[primaryEntry] };
+
+  const ordered: Record<string, string> = {};
   if (Array.isArray(order)) {
     for (const item of order) {
-      if (typeof item === 'string' && item !== primaryEntry && result[item] !== undefined) {
+      if (typeof item === 'string' && result[item] !== undefined) {
         ordered[item] = result[item];
       }
     }
@@ -499,7 +480,7 @@ onMounted(async () => {
             const restoredFiles = sanitizeFileMap(data.config?.__files, data.config?.__fileOrder);
             if (restoredFiles) {
               files.value = restoredFiles;
-              activeFile.value = entryFile.value;
+              activeFile.value = Object.keys(restoredFiles)[0] ?? 'index.php';
               restoredFromHash = true;
             } else if (typeof data.code === 'string') {
               files.value = { 'index.php': data.code };
@@ -543,7 +524,7 @@ onMounted(async () => {
           if (parsed && typeof parsed === 'object' && (typeof parsed.c === 'string' || parsed.f)) {
             const restoredFiles = sanitizeFileMap(parsed.f);
             files.value = restoredFiles || { 'index.php': parsed.c };
-            activeFile.value = entryFile.value;
+            activeFile.value = Object.keys(files.value)[0] ?? 'index.php';
             if (typeof parsed.t === 'string') snippetTitle.value = parsed.t;
             if (parsed.r === 'j') reportViewMode.value = 'json';
             config.value = applyConfigDelta(parsed.g);
@@ -588,7 +569,7 @@ onMounted(async () => {
       if (parsedDraftFiles) {
         files.value = parsedDraftFiles;
         const savedActive = localStorage.getItem(DRAFT_ACTIVE_FILE_KEY);
-        activeFile.value = savedActive && parsedDraftFiles[savedActive] !== undefined ? savedActive : entryFile.value;
+        activeFile.value = savedActive && parsedDraftFiles[savedActive] !== undefined ? savedActive : Object.keys(parsedDraftFiles)[0] ?? 'index.php';
         snippetTitle.value = localStorage.getItem(DRAFT_TITLE_KEY) || snippetTitle.value;
         selectedPresetId.value = localStorage.getItem(DRAFT_PRESET_KEY) || 'custom';
       } else {
@@ -900,12 +881,14 @@ function onAddFile() {
 }
 
 function onDeleteFile(fileName: string) {
-  if (fileName === entryFile.value || files.value[fileName] === undefined) return;
+  if (fileNames.value.length <= 1 || files.value[fileName] === undefined) return;
+  const remainingRunnable = fileNames.value.filter((n) => n !== fileName && isRunnableFile(n));
+  if (isRunnableFile(fileName) && remainingRunnable.length === 0) return;
   const updated = { ...files.value };
   delete updated[fileName];
   files.value = updated;
   if (activeFile.value === fileName) {
-    activeFile.value = entryFile.value;
+    activeFile.value = Object.keys(updated)[0];
   }
   selectedPresetId.value = 'custom';
   persistDraft();
@@ -914,7 +897,6 @@ function onDeleteFile(fileName: string) {
 }
 
 function onRenameFile(oldName: string, newName: string) {
-  if (oldName === entryFile.value || newName === entryFile.value) return;
   if (files.value[oldName] === undefined || files.value[newName] !== undefined) return;
 
   const updated: Record<string, string> = {};
@@ -924,6 +906,9 @@ function onRenameFile(oldName: string, newName: string) {
   files.value = updated;
   if (activeFile.value === oldName) {
     activeFile.value = newName;
+    if (viewMode.value === 'compiled' && !isTphpFile(newName)) {
+      viewMode.value = 'source';
+    }
   }
   selectedPresetId.value = 'custom';
   persistDraft();
@@ -933,12 +918,8 @@ function onRenameFile(oldName: string, newName: string) {
 
 function onReorderFiles(newOrder: string[]) {
   const ordered: Record<string, string> = {};
-  const ef = entryFile.value;
-  if (files.value[ef] !== undefined) {
-    ordered[ef] = files.value[ef];
-  }
   for (const name of newOrder) {
-    if (name !== ef && files.value[name] !== undefined) {
+    if (files.value[name] !== undefined) {
       ordered[name] = files.value[name];
     }
   }
@@ -1071,6 +1052,7 @@ function runCode() {
     code: files.value[entryFile.value] ?? '',
     files: JSON.parse(JSON.stringify(files.value)),
     activeFile: activeFile.value,
+    entryFile: entryFile.value,
     config: JSON.parse(JSON.stringify(config.value))
   });
   triggerTransform();
@@ -1144,7 +1126,7 @@ function generateClientHashUrl(): string {
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
 
   const compactPayload: any = { c: files.value[entryFile.value] ?? '' };
-  if (isMultiFile() || entryFile.value === 'index.tphp') {
+  if (isMultiFile() || entryFile.value !== 'index.php') {
     compactPayload.f = files.value;
   }
 
@@ -1199,7 +1181,7 @@ async function shareSnippet() {
     }
 
     const configPayload: any = getConfigDelta(config.value) || {};
-    if (isMultiFile() || entryFile.value === 'index.tphp') {
+    if (isMultiFile() || entryFile.value !== 'index.php') {
       configPayload.__files = files.value;
       configPayload.__fileOrder = fileNames.value;
     }

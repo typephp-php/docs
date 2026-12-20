@@ -6,12 +6,12 @@
         :key="fileName"
         role="tab"
         :aria-selected="activeFile === fileName"
-        :draggable="fileName !== entryFile && editingFile !== fileName"
+        :draggable="editingFile !== fileName"
         :class="[
           'file-tab',
           {
             active: activeFile === fileName,
-            pinned: fileName === entryFile,
+            entry: fileName === entryFile,
             dragging: draggedFile === fileName,
             'drop-before': dropTarget === fileName && dropSide === 'before',
             'drop-after': dropTarget === fileName && dropSide === 'after',
@@ -38,16 +38,17 @@
           @keydown.esc.prevent="cancelRename"
           @blur="commitRename"
         />
-        <span v-else class="file-tab-name" :title="fileName === entryFile ? 'Entry point (pinned)' : 'Drag to reorder · Double-click to rename'">
+        <span v-else class="file-tab-name" :title="fileName === entryFile ? 'Entry point (first runnable tab) · Drag to reorder · Double-click to rename' : 'Drag to reorder · Double-click to rename'">
           {{ fileName }}
         </span>
 
+        <span v-if="fileName === entryFile" class="file-tag main">main</span>
         <span v-if="isTphpFile(fileName)" class="file-tag tphp">tphp</span>
         <span v-else-if="isStubFile(fileName)" class="file-tag stub">stub</span>
         <span v-else-if="isVendorFile(fileName)" class="file-tag vendor">vendor</span>
 
         <button
-          v-if="fileName !== entryFile && editingFile !== fileName"
+          v-if="canDelete(fileName) && editingFile !== fileName"
           type="button"
           class="file-close-btn"
           title="Delete file"
@@ -101,6 +102,15 @@ const draggedFile = ref<string | null>(null);
 const dropTarget = ref<string | null>(null);
 const dropSide = ref<'before' | 'after' | null>(null);
 
+const isRunnableFile = (name: string) =>
+  !name.endsWith('.stub') && !name.endsWith('.stub.php') && !name.startsWith('vendor/');
+
+const canDelete = (name: string): boolean => {
+  if (props.fileNames.length <= 1) return false;
+  if (!isRunnableFile(name)) return true;
+  return props.fileNames.some((n) => n !== name && isRunnableFile(n));
+};
+
 function isStubFile(name: string): boolean {
   return name.endsWith('.stub') || name.endsWith('.stub.php');
 }
@@ -121,7 +131,7 @@ function getFileKind(name: string): string {
 }
 
 function onDragStart(event: DragEvent, fileName: string) {
-  if (fileName === props.entryFile || editingFile.value === fileName) {
+  if (editingFile.value === fileName) {
     event.preventDefault();
     return;
   }
@@ -137,12 +147,6 @@ function onDragOver(event: DragEvent, targetFile: string) {
   event.preventDefault();
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = 'move';
-  }
-
-  if (targetFile === props.entryFile) {
-    dropTarget.value = props.entryFile;
-    dropSide.value = 'after';
-    return;
   }
 
   const el = event.currentTarget as HTMLElement | null;
@@ -163,10 +167,10 @@ function onDragLeave(targetFile: string) {
 function onDrop(event: DragEvent, targetFile: string) {
   event.preventDefault();
   const dragged = draggedFile.value;
-  const side = targetFile === props.entryFile ? 'after' : dropSide.value;
+  const side = dropSide.value;
   resetDragState();
 
-  if (!dragged || dragged === props.entryFile || dragged === targetFile || !side) {
+  if (!dragged || dragged === targetFile || !side) {
     return;
   }
 
@@ -175,7 +179,6 @@ function onDrop(event: DragEvent, targetFile: string) {
   if (targetIdx === -1) return;
 
   let insertIdx = side === 'before' ? targetIdx : targetIdx + 1;
-  if (insertIdx < 1) insertIdx = 1;
   without.splice(insertIdx, 0, dragged);
 
   emit('reorder', without);
@@ -188,7 +191,6 @@ function resetDragState() {
 }
 
 function startRename(fileName: string) {
-  if (fileName === props.entryFile) return;
   editingFile.value = fileName;
   renameDraft.value = fileName;
   nextTick(() => {
@@ -213,7 +215,7 @@ function commitRename() {
     .replace(/\.\.\//g, '')
     .replace(/\/+/g, '/');
 
-  if (!next || next === oldName || next === props.entryFile) return;
+  if (!next || next === oldName) return;
   if (!next.endsWith('.php') && !next.endsWith('.tphp') && !next.endsWith('.stub')) {
     next += oldName.toLowerCase().endsWith('.tphp') ? '.tphp' : '.php';
   }
@@ -275,11 +277,11 @@ defineExpose({ startRename });
   transition: color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
 }
 
-.file-tab:not(.pinned) {
+.file-tab:not(.entry) {
   cursor: grab;
 }
 
-.file-tab:not(.pinned):active {
+.file-tab:not(.entry):active {
   cursor: grabbing;
 }
 
@@ -352,6 +354,11 @@ defineExpose({ startRename });
   text-transform: uppercase;
   padding: 1px 4px;
   border-radius: 3px;
+}
+
+.file-tag.main {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
 }
 
 .file-tag.tphp {
