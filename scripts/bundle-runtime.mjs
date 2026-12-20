@@ -62,6 +62,34 @@ dirSet.add('/typephp');
 dirSet.add('/typephp/src');
 addFilesRecursively(path.join(typephpRepoPath, 'src'), '/typephp/src');
 
+const langSearchPaths = [
+  process.env.TYPEPHP_LANG_PATH,
+  path.resolve(rootDir, '../lang'),
+  path.resolve(rootDir, '../typephp-lang'),
+  path.resolve(rootDir, '../../lang'),
+  path.resolve(rootDir, '../../typephp-lang'),
+  path.resolve(rootDir, 'typephp-lang'),
+  path.resolve(typephpRepoPath, 'vendor/typephp/lang'),
+].filter(Boolean);
+
+let typephpLangRepoPath = null;
+for (const candidate of langSearchPaths) {
+  if (fs.existsSync(path.join(candidate, 'src/Lang.php'))) {
+    typephpLangRepoPath = candidate;
+    break;
+  }
+}
+
+if (typephpLangRepoPath) {
+  console.log(`\x1b[36m[TypePHP Bundler]\x1b[0m Found TypePHP Lang at: ${typephpLangRepoPath}`);
+  console.log('Packaging TypePHP Lang src/...');
+  dirSet.add('/typephp-lang');
+  dirSet.add('/typephp-lang/src');
+  addFilesRecursively(path.join(typephpLangRepoPath, 'src'), '/typephp-lang/src');
+} else {
+  console.warn('\x1b[33m[TypePHP Bundler]\x1b[0m TypePHP Lang repository not found; .tphp WASM support will be skipped.');
+}
+
 console.log('Packaging nikic/php-parser...');
 dirSet.add('/typephp/vendor');
 dirSet.add('/typephp/vendor/nikic');
@@ -82,11 +110,16 @@ addFilesRecursively(
   '/typephp/vendor/phpstan/phpdoc-parser/src'
 );
 
+const langPrefixEntry = typephpLangRepoPath
+  ? "        'TypePHP\\\\Lang\\\\' => '/typephp-lang/src/',\n"
+  : '';
+
 files['/typephp/vendor/autoload.php'] = `<?php
 declare(strict_types=1);
 
 spl_autoload_register(function (string $class): bool {
     $prefixes = [
+${langPrefixEntry}
         'TypePHP\\\\' => '/typephp/src/',
         'PhpParser\\\\' => '/typephp/vendor/nikic/php-parser/lib/PhpParser/',
         'PHPStan\\\\PhpDocParser\\\\' => '/typephp/vendor/phpstan/phpdoc-parser/src/',

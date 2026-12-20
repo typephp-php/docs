@@ -1,7 +1,7 @@
 <template>
   <div class="playground-editor-wrapper">
     <div v-if="readOnly" class="xray-floating-badge">
-      Zero Line-Drift Optimized Transform Code (Read-Only)
+      {{ readOnlyBadge }}
     </div>
     <div ref="editorContainer" class="code-editor-element"></div>
   </div>
@@ -51,6 +51,7 @@ export interface EditorDiagnostic {
 const props = withDefaults(defineProps<{
   modelValue: string;
   readOnly?: boolean;
+  readOnlyBadge?: string;
   fontSize?: number;
   projectFiles?: Record<string, string>;
   activeFile?: string;
@@ -58,6 +59,7 @@ const props = withDefaults(defineProps<{
   wasmSymbols?: WasmProjectSymbols | null;
 }>(), {
   readOnly: false,
+  readOnlyBadge: 'Zero Line-Drift Optimized Transform Code (Read-Only)',
   fontSize: 13.5,
   projectFiles: undefined,
   activeFile: undefined,

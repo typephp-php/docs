@@ -439,11 +439,11 @@ type OutputSegment =
   | { type: 'link'; text: string; file: string; line: number };
 
 const LOCATION_LINK_REGEX =
-  /((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:php|stub))(?:\s+on\s+line\s+(\d+)|\((\d+)\)|:(\d+))/g;
+  /((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:tphp|php|stub))(?:\s+on\s+line\s+(\d+)|\((\d+)\)|:(\d+))/g;
 
 function isNavigableFile(file: string): boolean {
   if (!props.availableFiles || props.availableFiles.length === 0) return true;
-  if (file === 'playground.php') return true;
+  if (file === 'playground.php' || file === 'playground.tphp') return true;
   return props.availableFiles.includes(file);
 }
 
@@ -477,7 +477,9 @@ function formatReportLocation(file: string | undefined, line: number): string {
   if (
     file &&
     file !== 'playground.php' &&
+    file !== 'playground.tphp' &&
     file !== 'index.php' &&
+    file !== 'index.tphp' &&
     props.availableFiles &&
     props.availableFiles.length > 1
   ) {

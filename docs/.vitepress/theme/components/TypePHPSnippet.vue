@@ -26,6 +26,10 @@
           <button :class="['view-pill-btn', { active: currentView === 'edit' }]" @click="toggleEditView">
             Edit
           </button>
+          <button v-if="isActiveTphp" :class="['view-pill-btn', { active: currentView === 'compiled' }]" @click="toggleCompiledView">
+            <span class="view-label-desktop">Compiled</span>
+            <span class="view-label-mobile">PHP</span>
+          </button>
           <button :class="['view-pill-btn', { active: currentView === 'transformed' }]" @click="toggleTransformedView">
             <span class="view-label-desktop">Transformed</span>
             <span class="view-label-mobile">AST</span>
@@ -101,7 +105,8 @@
       >
         <span :class="['snippet-file-dot', getFileKind(fileName)]"></span>
         <span>{{ fileName }}</span>
-        <span v-if="isStubFile(fileName)" class="snippet-file-badge stub">stub</span>
+        <span v-if="isTphpFile(fileName)" class="snippet-file-badge tphp">tphp</span>
+        <span v-else-if="isStubFile(fileName)" class="snippet-file-badge stub">stub</span>
         <span v-else-if="isVendorFile(fileName)" class="snippet-file-badge vendor">vendor</span>
       </button>
     </div>
@@ -140,6 +145,29 @@
         />
       </div>
 
+      <div v-show="currentView === 'compiled'" class="code-view-pane">
+        <div v-if="compiledLineCount > 0" class="line-numbers-wrapper" aria-hidden="true">
+          <span v-for="n in compiledLineCount" :key="n" class="line-number">{{ n }}</span>
+        </div>
+
+        <div v-if="isTransforming && !compiledCode" class="transform-loading-state">
+          <span class="spinner dark"></span>
+          <div class="transform-loading-text">
+            <span v-if="isWasmSettingUp" class="transform-status-text">
+              {{ statusMessage || 'Initializing PHP 8.5 WebAssembly...' }}
+              <strong class="boot-percent">{{ bootProgress }}%</strong>
+              <span class="cold-start-tag">(one-time browser setup)</span>
+            </span>
+            <span v-else class="transform-status-text">
+              Transpiling .tphp to PHP 8.2+...
+            </span>
+          </div>
+        </div>
+
+        <pre v-else
+          class="snippet-pre"><code v-html="highlightedCompiledCode || 'Generating compiled PHP...'"></code></pre>
+      </div>
+
       <div v-show="currentView === 'transformed'" class="code-view-pane">
         <div v-if="transformedLineCount > 0" class="line-numbers-wrapper" aria-hidden="true">
           <span v-for="n in transformedLineCount" :key="n" class="line-number">{{ n }}</span>
@@ -167,7 +195,7 @@
     <PlaygroundOutput v-if="hasRun" mode="embedded" :stdout="stdout" :stderr="stderr" :exit-code="exitCode"
       :duration="duration" :status-message="statusMessage" :boot-progress="bootProgress" :is-running="isRunning" :show-stop="showStopButton" :show-busy="isBriefBusy" :report="report"
       :is-report-mode-active="localConfig.onViolation === 'report'" :report-view-mode="snippetReportViewMode"
-      :available-files="isMultiFile ? fileNames : ['index.php']"
+      :available-files="isMultiFile ? fileNames : [effectiveSingleFileName]"
       @run="runSnippet" @stop="stopSnippet" @clear="clearConsole" @clear-report="report = null"
       @update:report-view-mode="snippetReportViewMode = $event" @close="hasRun = false"
       @jump-to-line="onJumpToLocation" />
@@ -198,13 +226,15 @@ const props = withDefaults(defineProps<{
   files?: Record<string, string>;
   title?: string;
   config?: Partial<PlaygroundConfig>;
-  defaultView?: 'source' | 'edit' | 'transformed';
+  lang?: 'php' | 'tphp';
+  defaultView?: 'source' | 'edit' | 'compiled' | 'transformed';
   hideToggle?: boolean;
 }>(), {
   code: '',
   files: undefined,
   title: 'TypePHP Interactive',
   config: () => ({}),
+  lang: undefined,
   defaultView: 'source',
   hideToggle: false,
 });
@@ -235,14 +265,16 @@ const { site } = useData();
 const slotWrapper = ref<HTMLDivElement | null>(null);
 const snippetEditorRef = ref<InstanceType<typeof PlaygroundEditor> | null>(null);
 
-const currentView = ref<'source' | 'edit' | 'transformed'>(props.defaultView);
+const currentView = ref<'source' | 'edit' | 'compiled' | 'transformed'>(props.defaultView);
 const hasMountedEditor = ref<boolean>(props.defaultView === 'edit');
 
 const normalizedPropFiles = normalizeFileMap(props.files);
 const initialFileKeys = Object.keys(normalizedPropFiles);
-const defaultActive = normalizedPropFiles['index.php'] !== undefined
-  ? 'index.php'
-  : (initialFileKeys[0] || 'index.php');
+const defaultActive = normalizedPropFiles['index.tphp'] !== undefined
+  ? 'index.tphp'
+  : normalizedPropFiles['index.php'] !== undefined
+    ? 'index.php'
+    : (initialFileKeys[0] || 'index.php');
 
 const initialFiles = ref<Record<string, string>>({ ...normalizedPropFiles });
 const editableFiles = ref<Record<string, string>>({ ...normalizedPropFiles });
@@ -256,6 +288,7 @@ const initialCode = ref<string>(seedCode);
 const editableCode = ref<string>(seedCode);
 const sourceCode = ref<string>(seedCode);
 const transformedCode = ref<string>('');
+const compiledCode = ref<string>('');
 
 const fileNames = computed<string[]>(() => {
   const keys = Object.keys(editableFiles.value);
@@ -267,6 +300,19 @@ const fileNames = computed<string[]>(() => {
 });
 
 const isMultiFile = computed<boolean>(() => fileNames.value.length > 1);
+
+const isTphpMode = computed<boolean>(() =>
+  props.lang === 'tphp' ||
+  Object.keys(editableFiles.value).some((f) => f.toLowerCase().endsWith('.tphp'))
+);
+const isActiveTphp = computed<boolean>(() =>
+  isMultiFile.value
+    ? activeFile.value.toLowerCase().endsWith('.tphp')
+    : isTphpMode.value
+);
+const effectiveSingleFileName = computed<string>(() =>
+  isTphpMode.value ? 'playground.tphp' : 'playground.php'
+);
 
 const isRunning = ref<boolean>(false);
 const isBriefBusy = ref<boolean>(false);
@@ -335,6 +381,10 @@ function scheduleLint(immediate = false) {
 
 const localConfig = ref<PlaygroundConfig>(createSnippetConfig(props.config));
 
+function isTphpFile(name: string): boolean {
+  return name.toLowerCase().endsWith('.tphp');
+}
+
 function isStubFile(name: string): boolean {
   return name.endsWith('.stub') || name.endsWith('.stub.php');
 }
@@ -344,9 +394,10 @@ function isVendorFile(name: string): boolean {
 }
 
 function getFileKind(name: string): string {
-  if (name === 'index.php') return 'entry';
+  if (name === 'index.php' || name === 'index.tphp') return 'entry';
   if (isStubFile(name)) return 'stub';
   if (isVendorFile(name)) return 'vendor';
+  if (isTphpFile(name)) return 'tphp';
   return 'php';
 }
 
@@ -382,12 +433,14 @@ watch(() => props.files, (newFiles) => {
   editableCode.value = normalized[nextActive] ?? '';
   sourceCode.value = normalized[nextActive] ?? '';
   transformedCode.value = '';
+  compiledCode.value = '';
 }, { deep: true });
 
 watch(localConfig, () => {
   transformedCode.value = '';
-  if (currentView.value === 'transformed') {
-    toggleTransformedView();
+  compiledCode.value = '';
+  if (currentView.value === 'transformed' || currentView.value === 'compiled') {
+    loadTransformOutput(currentView.value);
   }
   if (hasRun.value) {
     runSnippet();
@@ -481,8 +534,8 @@ onMounted(() => {
     scheduleLint(true);
   }
 
-  if (props.defaultView === 'transformed') {
-    toggleTransformedView();
+  if (props.defaultView === 'transformed' || props.defaultView === 'compiled') {
+    loadTransformOutput(props.defaultView);
   }
 });
 
@@ -520,18 +573,29 @@ const highlightedTransformedCode = computed(() => {
   return highlightPhp(transformedCode.value);
 });
 
+const compiledLineCount = computed(() => {
+  if (!compiledCode.value) return 0;
+  return compiledCode.value.split('\n').length;
+});
+
+const highlightedCompiledCode = computed(() => {
+  if (!compiledCode.value) return '';
+  return highlightPhp(compiledCode.value);
+});
+
 function selectFile(fileName: string) {
   if (editableFiles.value[fileName] === undefined) return;
   activeFile.value = fileName;
   editableCode.value = editableFiles.value[fileName] ?? '';
   sourceCode.value = editableCode.value;
   transformedCode.value = '';
+  compiledCode.value = '';
   diagnostics.value = [];
   if (currentView.value === 'edit') {
     scheduleLint(true);
   }
-  if (currentView.value === 'transformed') {
-    toggleTransformedView();
+  if (currentView.value === 'transformed' || currentView.value === 'compiled') {
+    loadTransformOutput(currentView.value);
   }
 }
 
@@ -554,6 +618,7 @@ function onCodeEdited(newCode: string) {
     };
   }
   transformedCode.value = '';
+  compiledCode.value = '';
   scheduleLint(false);
 }
 
@@ -591,6 +656,7 @@ function resetCode() {
     sourceCode.value = initialCode.value;
   }
   transformedCode.value = '';
+  compiledCode.value = '';
   diagnostics.value = [];
   if (currentView.value === 'edit') {
     scheduleLint(true);
@@ -681,9 +747,14 @@ async function runSnippet() {
   lastRunTimestamp = now;
 
   const codeToRun = isMultiFile.value
-    ? (editableFiles.value['index.php'] ?? '')
+    ? (editableFiles.value['index.tphp'] ?? editableFiles.value['index.php'] ?? '')
     : (editableCode.value || sourceCode.value || extractCode());
   if (!codeToRun && !isMultiFile.value) return;
+
+  const runFiles = isMultiFile.value
+    ? editableFiles.value
+    : (isTphpMode.value ? { [effectiveSingleFileName.value]: codeToRun } : undefined);
+  const runActiveFile = isMultiFile.value ? activeFile.value : effectiveSingleFileName.value;
 
   const engine = getTypePHPEngine(site.value.base || '/');
   const runId = engine.nextRunId();
@@ -756,9 +827,7 @@ async function runSnippet() {
 
   try {
     const cleanConfig = JSON.parse(JSON.stringify(localConfig.value));
-    const res: RunResult = isMultiFile.value
-      ? await engine.run(codeToRun, cleanConfig, editableFiles.value, activeFile.value, onChunk, runId)
-      : await engine.run(codeToRun, cleanConfig, undefined, undefined, onChunk, runId);
+    const res: RunResult = await engine.run(codeToRun, cleanConfig, runFiles, runActiveFile, onChunk, runId);
 
     if (busyUiTimer) {
       clearTimeout(busyUiTimer);
@@ -811,9 +880,11 @@ async function runSnippet() {
   }
 }
 
-async function toggleTransformedView() {
-  currentView.value = 'transformed';
-  if (transformedCode.value || isTransforming.value) return;
+async function loadTransformOutput(view: 'compiled' | 'transformed') {
+  currentView.value = view;
+  if (isTransforming.value) return;
+  if (view === 'transformed' && transformedCode.value) return;
+  if (view === 'compiled' && compiledCode.value) return;
 
   const codeToTransform = editableCode.value || sourceCode.value || extractCode();
   if (!codeToTransform) return;
@@ -822,19 +893,35 @@ async function toggleTransformedView() {
   const engine = getTypePHPEngine(site.value.base || '/');
   try {
     const cleanConfig = JSON.parse(JSON.stringify(localConfig.value));
-    const res = isMultiFile.value
-      ? await engine.transform(codeToTransform, cleanConfig, editableFiles.value, activeFile.value)
-      : await engine.transform(codeToTransform, cleanConfig);
+    const runFiles = isMultiFile.value
+      ? editableFiles.value
+      : (isTphpMode.value ? { [effectiveSingleFileName.value]: codeToTransform } : undefined);
+    const runActiveFile = isMultiFile.value ? activeFile.value : effectiveSingleFileName.value;
+    const res = await engine.transform(codeToTransform, cleanConfig, runFiles, runActiveFile);
     transformedCode.value = res.transformedCode;
+    compiledCode.value = res.compiledPhp ?? '';
   } catch (err: any) {
-    transformedCode.value = `// AST Transformation Error: ${err?.message || err}`;
+    const msg = `// AST Transformation Error: ${err?.message || err}`;
+    if (view === 'compiled') {
+      compiledCode.value = msg;
+    } else {
+      transformedCode.value = msg;
+    }
   } finally {
     isTransforming.value = false;
   }
 }
 
+function toggleTransformedView() {
+  return loadTransformOutput('transformed');
+}
+
+function toggleCompiledView() {
+  return loadTransformOutput('compiled');
+}
+
 function copyCode() {
-  const text = currentView.value === 'transformed' ? transformedCode.value : (editableCode.value || sourceCode.value);
+  const text = currentView.value === 'transformed' ? transformedCode.value : currentView.value === 'compiled' ? compiledCode.value : (editableCode.value || sourceCode.value);
   navigator.clipboard.writeText(text).then(() => {
     copied.value = true;
     setTimeout(() => { copied.value = false; }, 2000);
@@ -926,6 +1013,10 @@ function copyCode() {
   background: #818cf8;
 }
 
+.snippet-file-dot.tphp {
+  background: #06b6d4;
+}
+
 .snippet-file-dot.stub {
   background: #a855f7;
 }
@@ -940,6 +1031,11 @@ function copyCode() {
   text-transform: uppercase;
   padding: 1px 4px;
   border-radius: 3px;
+}
+
+.snippet-file-badge.tphp {
+  background: rgba(6, 182, 212, 0.15);
+  color: #06b6d4;
 }
 
 .snippet-file-badge.stub {

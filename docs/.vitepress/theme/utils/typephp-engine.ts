@@ -13,6 +13,8 @@ export interface RunResult {
 
 export interface TransformResult {
   transformedCode: string;
+  compiledPhp?: string;
+  isTphp?: boolean;
 }
 
 export interface LintResult {
@@ -23,7 +25,7 @@ export interface LintResult {
 }
 
 interface QueueItem {
-  action: 'RUN' | 'TRANSFORM' | 'LINT';
+  action: 'RUN' | 'TRANSFORM' | 'LINT' | 'FORMAT';
   payload: any;
   resolve: (val: any) => void;
   reject: (err: any) => void;
@@ -163,7 +165,19 @@ class TypePHPEngine {
               if (this.activeItem && this.activeItem.action === 'TRANSFORM') {
                 this.activeItem.resolve({
                   transformedCode: data.transformedCode,
+                  compiledPhp: data.compiledPhp,
+                  isTphp: data.isTphp,
                 });
+                this.activeItem = null;
+                this.isProcessing = false;
+                this.processNext();
+              }
+              break;
+            case 'FORMAT_RESULT':
+              if (this.activeItem && this.activeItem.action === 'FORMAT') {
+                this.activeItem.resolve(
+                  typeof data.formattedCode === 'string' ? data.formattedCode : this.activeItem.payload.code
+                );
                 this.activeItem = null;
                 this.isProcessing = false;
                 this.processNext();
@@ -338,6 +352,19 @@ class TypePHPEngine {
       this.queue.push({
         action: 'TRANSFORM',
         payload: { code, config: cleanConfig, files: cleanFiles, activeFile },
+        resolve,
+        reject,
+      });
+      this.processNext();
+    });
+  }
+
+  public async format(code: string, activeFile: string = 'playground.tphp'): Promise<string> {
+    await this.init();
+    return new Promise((resolve, reject) => {
+      this.queue.push({
+        action: 'FORMAT',
+        payload: { code, activeFile },
         resolve,
         reject,
       });

@@ -81,24 +81,38 @@ function sanitizePath(string $path): string {
     if (str_ends_with($normalized, 'transformed.php') || str_ends_with($normalized, 'playground.php')) {
         return 'playground.php';
     }
+    if (str_ends_with($normalized, 'transformed.tphp') || str_ends_with($normalized, 'playground.tphp')) {
+        return 'playground.tphp';
+    }
+    if (str_ends_with($normalized, '.__tphp__.php')) {
+        $normalized = substr($normalized, 0, -13) . '.tphp';
+    }
     return basename($normalized);
 }
 
 function sanitizeText(string $text): string {
     return str_replace(
         [
+            '.__tphp__.php',
             '/workspace/transformed/',
             '/workspace/files/',
             '/workspace/transformed.php',
             '/workspace/playground.php',
+            '/workspace/transformed.tphp',
+            '/workspace/playground.tphp',
             'transformed.php',
+            'transformed.tphp',
         ],
         [
+            '.tphp',
             '',
             '',
             'playground.php',
             'playground.php',
+            'playground.tphp',
+            'playground.tphp',
             'playground.php',
+            'playground.tphp',
         ],
         $text
     );
@@ -142,6 +156,7 @@ function formatExceptionTrace(\\Throwable $e): string {
             $frameFile === '' ||
             str_contains($frameFile, 'runner.php') ||
             str_contains($frameFile, '/typephp/') ||
+            str_contains($frameFile, '/typephp-lang/') ||
             str_starts_with($frameClass, 'TypePHP\\\\')
         ) {
             continue;
@@ -324,7 +339,7 @@ $phpFiles = [];
 foreach ($allFiles as $relPath) {
     if (str_ends_with($relPath, '.stub') || str_ends_with($relPath, '.stub.php')) {
         $stubPaths[] = '/workspace/files/' . $relPath;
-    } elseif (str_ends_with($relPath, '.php')) {
+    } elseif (str_ends_with($relPath, '.php') || str_ends_with($relPath, '.tphp')) {
         $phpFiles[] = $relPath;
     }
 }
@@ -371,34 +386,60 @@ Config::set([
 $classMap = [];
 $functionHelperFiles = [];
 
+if (class_exists(\\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::class)) {
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::reset();
+    \\TypePHP\\Lang\\Internal\\Transpiler\\HierarchySymbolScanner::reset();
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::setProjectRoot('/workspace/files');
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::addClassMapPath('/workspace/files');
+}
+
 foreach ($phpFiles as $relPath) {
     $srcPath = '/workspace/files/' . $relPath;
     $rawSource = file_get_contents($srcPath);
     if ($rawSource === false) {
         continue;
     }
-    if (trim($rawSource) !== '' && !str_starts_with(trim($rawSource), '<?php')) {
+    $isTphpFile = str_ends_with(strtolower($relPath), '.tphp');
+    $trimmedStart = ltrim(ltrim($rawSource, "\\xEF\\xBB\\xBF"));
+    if ($trimmedStart !== '' && !str_starts_with($trimmedStart, '<?') && !str_starts_with($trimmedStart, '#!')) {
         $rawSource = "<?php\\n" . $rawSource;
         file_put_contents($srcPath, $rawSource);
     }
+    $compiledSource = $rawSource;
+    if ($isTphpFile) {
+        if (!class_exists(\\TypePHP\\Lang\\Lang::class)) {
+            file_put_contents('php://stderr', "Fatal error: TypePHP Lang transpiler is not bundled in this WASM build.\\n");
+            exit(255);
+        }
+        try {
+            $compiledSource = \\TypePHP\\Lang\\Lang::transpile($rawSource, $srcPath);
+        } catch (\\Throwable $e) {
+            file_put_contents('php://stderr', formatExceptionTrace($e));
+            exit(255);
+        }
+    }
 
     $transformedPath = '/workspace/transformed/' . $relPath;
+    $logicalTransformPath = $isTphpFile
+        ? '/workspace/transformed/' . substr($relPath, 0, -5) . '.__tphp__.php'
+        : $transformedPath;
     $dir = dirname($transformedPath);
     if (!is_dir($dir)) {
         mkdir($dir, 0777, true);
     }
 
     $isVendorFile = str_starts_with($relPath, 'vendor/');
-    if (!$isEnabled || $isVendorFile || trim($rawSource) === '') {
-        file_put_contents($transformedPath, $rawSource);
+    if (!$isEnabled || $isVendorFile || trim($compiledSource) === '') {
+        file_put_contents($transformedPath, $compiledSource);
     } else {
         try {
-            $transformed = StreamWrapper::transformSource($rawSource, $transformedPath);
+            $transformed = StreamWrapper::transformSource($compiledSource, $logicalTransformPath);
             file_put_contents($transformedPath, $transformed);
         } catch (\\PhpParser\\Error $e) {
             $line = $e->getStartLine();
-            $rawMsg = $e->getRawMessage();
-            file_put_contents('php://stderr', "Parse error: syntax error, {$rawMsg} in {$relPath} on line {$line}\\n");
+            $rawMsg = sanitizeText($e->getRawMessage());
+            $displayFile = sanitizePath($srcPath);
+            file_put_contents('php://stderr', "Parse error: syntax error, {$rawMsg} in {$displayFile} on line {$line}\\n");
             exit(255);
         } catch (\\Throwable $e) {
             file_put_contents('php://stderr', formatExceptionTrace($e));
@@ -407,7 +448,8 @@ foreach ($phpFiles as $relPath) {
     }
 
     if ($relPath !== $entryFile) {
-        $meta = scanPhpFileSymbols($rawSource);
+        // Scan Phase 1 compiled PHP so class<T> / function<T>() tokenize cleanly
+        $meta = scanPhpFileSymbols($compiledSource);
         foreach ($meta['classes'] as $fqcn) {
             $classMap[strtolower($fqcn)] = $transformedPath;
         }
@@ -515,19 +557,36 @@ foreach ($allFiles as $relPath) {
 $srcPath = '/workspace/files/' . $activeFile;
 $source = file_exists($srcPath) ? file_get_contents($srcPath) : false;
 if ($source === false || trim($source) === '') {
+    echo json_encode(['isTphp' => false, 'compiledPhp' => '', 'transformedCode' => '']);
     exit(0);
 }
 
 $isEnabled = (bool) ($userConfig['enabled'] ?? true);
 $isStub = str_ends_with($activeFile, '.stub') || str_ends_with($activeFile, '.stub.php');
 $isVendor = str_starts_with($activeFile, 'vendor/');
-
-if (!str_starts_with(trim($source), '<?php')) {
+$isTphp = str_ends_with(strtolower($activeFile), '.tphp');
+$trimmedStart = ltrim(ltrim($source, "\\xEF\\xBB\\xBF"));
+if ($trimmedStart !== '' && !str_starts_with($trimmedStart, '<?') && !str_starts_with($trimmedStart, '#!')) {
     $source = "<?php\\n" . $source;
 }
-
+$compiledPhp = $source;
+if ($isTphp && !$isStub && class_exists(\\TypePHP\\Lang\\Lang::class)) {
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::reset();
+    \\TypePHP\\Lang\\Internal\\Transpiler\\HierarchySymbolScanner::reset();
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::setProjectRoot('/workspace/files');
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::addClassMapPath('/workspace/files');
+    try {
+        $compiledPhp = \\TypePHP\\Lang\\Lang::transpileWithMap($source, $srcPath, tolerant: true)->code;
+    } catch (\\Throwable $e) {
+        $compiledPhp = $source;
+    }
+}
 if (!$isEnabled || $isStub || $isVendor) {
-    echo $source;
+    echo json_encode([
+        'isTphp' => $isTphp,
+        'compiledPhp' => $compiledPhp,
+        'transformedCode' => $compiledPhp,
+    ], JSON_INVALID_UTF8_SUBSTITUTE);
     exit(0);
 }
 
@@ -557,11 +616,45 @@ Config::set([
     ],
 ]);
 
+$logicalPath = $isTphp
+    ? '/workspace/transformed/' . substr($activeFile, 0, -5) . '.__tphp__.php'
+    : '/workspace/transformed/' . $activeFile;
 try {
-    echo StreamWrapper::transformSource($source, '/workspace/transformed/' . $activeFile);
+    $transformed = StreamWrapper::transformSource($compiledPhp, $logicalPath);
 } catch (\\Throwable $e) {
-    echo $source;
+    $transformed = $compiledPhp;
 }
+echo json_encode([
+    'isTphp' => $isTphp,
+    'compiledPhp' => $compiledPhp,
+    'transformedCode' => $transformed,
+], JSON_INVALID_UTF8_SUBSTITUTE);
+`;
+
+const FORMATTER_PHP = `<?php
+declare(strict_types=1);
+ini_set('html_errors', '0');
+ini_set('display_errors', '0');
+require_once '/typephp/vendor/autoload.php';
+$payload = [];
+if (file_exists('/workspace/format_payload.json')) {
+    $raw = file_get_contents('/workspace/format_payload.json');
+    $decoded = $raw !== false ? json_decode($raw, true) : null;
+    if (is_array($decoded)) {
+        $payload = $decoded;
+    }
+}
+$code = (string) ($payload['code'] ?? '');
+$activeFile = (string) ($payload['activeFile'] ?? 'playground.tphp');
+if (
+    $code !== '' &&
+    str_ends_with(strtolower($activeFile), '.tphp') &&
+    class_exists(\\TypePHP\\Lang\\Internal\\Formatter\\Formatter::class)
+) {
+    echo \\TypePHP\\Lang\\Internal\\Formatter\\Formatter::format($code, $activeFile);
+    exit(0);
+}
+echo $code;
 `;
 
 const LINTER_PHP = `<?php
@@ -5773,12 +5866,16 @@ function sanitizeOutput(text: string): string {
   if (!text) return '';
 
   let cleaned = text
-    .replace(/\s+in \/typephp\/[^\r\n]+ on line \d+/g, '')
+    .replace(/\s+in \/(?:typephp|typephp-lang)\/[^\r\n]+ on line \d+/g, '')
+    .replace(/\.__tphp__\.php/g, '.tphp')
     .replace(/\/workspace\/transformed\//g, '')
     .replace(/\/workspace\/files\//g, '')
     .replace(/\/workspace\/transformed\.php/g, 'playground.php')
     .replace(/\/workspace\/playground\.php/g, 'playground.php')
-    .replace(/transformed\.php/g, 'playground.php');
+    .replace(/\/workspace\/transformed\.tphp/g, 'playground.tphp')
+    .replace(/\/workspace\/playground\.tphp/g, 'playground.tphp')
+    .replace(/transformed\.php/g, 'playground.php')
+    .replace(/transformed\.tphp/g, 'playground.tphp');
 
   if (cleaned.includes('/workspace/runner.php')) {
     const lines = cleaned.split('\n');
@@ -5866,9 +5963,12 @@ function mountWorkspaceFiles(
   makeDirectory(targetPhp, '/workspace/transformed');
 
   const isMultiPayload = files && typeof files === 'object' && Object.keys(files).length > 0;
+  const singleDefaultName = activeFile && activeFile.toLowerCase().endsWith('.tphp')
+    ? normalizeRelPath(activeFile)
+    : 'playground.php';
   const sourceMap: Record<string, string> = isMultiPayload
     ? files
-    : { 'playground.php': code };
+    : { [singleDefaultName]: code };
 
   const normalizedNames: string[] = [];
   for (const [rawName, content] of Object.entries(sourceMap)) {
@@ -5884,8 +5984,12 @@ function mountWorkspaceFiles(
   }
 
   const entryFile = isMultiPayload
-    ? (normalizedNames.includes('index.php') ? 'index.php' : normalizedNames[0] || 'index.php')
-    : 'playground.php';
+    ? (normalizedNames.includes('index.tphp')
+        ? 'index.tphp'
+        : normalizedNames.includes('index.php')
+          ? 'index.php'
+          : normalizedNames[0] || 'index.php')
+    : singleDefaultName;
 
   const resolvedActive = activeFile ? normalizeRelPath(activeFile) : entryFile;
   const manifestActive = normalizedNames.includes(resolvedActive) ? resolvedActive : entryFile;
@@ -6121,6 +6225,7 @@ async function initRuntime(baseUrl: string) {
     php.writeFile('/workspace/runner.php', RUNNER_PHP);
     php.writeFile('/workspace/transformer.php', TRANSFORMER_PHP);
     php.writeFile('/workspace/linter.php', LINTER_PHP);
+    php.writeFile('/workspace/formatter.php', FORMATTER_PHP);
 
     mountRatio = 1;
     emitProgress('Ready (PHP 8.5 WebAssembly)', true);
@@ -6218,27 +6323,59 @@ async function transformCode(
   activeFile?: string
 ) {
   if (!php || !isReady) return;
-
+  const isTphp = Boolean(activeFile && activeFile.toLowerCase().endsWith('.tphp'));
+  const fallback = activeFile && files?.[activeFile] !== undefined ? files[activeFile] : code;
   try {
     if (config) {
       php.writeFile('/workspace/config.json', JSON.stringify(config));
     }
     mountWorkspaceFiles(php, code, files, activeFile);
-
     const runResult = await php.runStream({
       scriptPath: '/workspace/transformer.php',
     });
-
-    const transformedCode = await runResult.stdoutText;
-
-    self.postMessage({
-      type: 'TRANSFORM_RESULT',
-      transformedCode,
-    });
+    const rawOut = await runResult.stdoutText;
+    try {
+      const parsed = JSON.parse(rawOut);
+      self.postMessage({
+        type: 'TRANSFORM_RESULT',
+        isTphp: Boolean(parsed.isTphp),
+        compiledPhp: typeof parsed.compiledPhp === 'string' ? parsed.compiledPhp : fallback,
+        transformedCode: typeof parsed.transformedCode === 'string' ? parsed.transformedCode : fallback,
+      });
+    } catch {
+      self.postMessage({
+        type: 'TRANSFORM_RESULT',
+        isTphp,
+        compiledPhp: fallback,
+        transformedCode: rawOut || fallback,
+      });
+    }
   } catch {
     self.postMessage({
       type: 'TRANSFORM_RESULT',
-      transformedCode: activeFile && files?.[activeFile] !== undefined ? files[activeFile] : code,
+      isTphp,
+      compiledPhp: fallback,
+      transformedCode: fallback,
+    });
+  }
+}
+
+async function formatCode(code: string, activeFile: string) {
+  if (!php || !isReady) return;
+  try {
+    php.writeFile('/workspace/format_payload.json', JSON.stringify({ code, activeFile }));
+    const runResult = await php.runStream({ scriptPath: '/workspace/formatter.php' });
+    const formattedCode = await runResult.stdoutText;
+    self.postMessage({
+      type: 'FORMAT_RESULT',
+      file: activeFile,
+      formattedCode: formattedCode || code,
+    });
+  } catch {
+    self.postMessage({
+      type: 'FORMAT_RESULT',
+      file: activeFile,
+      formattedCode: code,
     });
   }
 }
@@ -6334,6 +6471,9 @@ self.onmessage = async (event: MessageEvent) => {
       break;
     case 'TRANSFORM':
       await transformCode(code || '', config, files, activeFile);
+      break;
+    case 'FORMAT':
+      await formatCode(code || '', activeFile || 'playground.tphp');
       break;
     case 'LINT':
       await lintCode(code || '', activeFile || 'index.php', revision ?? 0, files);

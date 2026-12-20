@@ -74,6 +74,15 @@
           Source
         </button>
         <button
+          v-if="isTphpActive"
+          :class="['mode-btn', { active: viewMode === 'compiled' }]"
+          title="Inspect Phase 1 transpiled PHP 8.2+ output (1:1 line numbers)"
+          @click="$emit('update:viewMode', 'compiled')"
+        >
+          <span class="mode-label-desktop">Compiled PHP</span>
+          <span class="mode-label-mobile">PHP</span>
+        </button>
+        <button
           :class="['mode-btn', { active: viewMode === 'xray' }]"
           title="Inspect TypePHP AST injected checks in-place with zero line-drift"
           @click="$emit('update:viewMode', 'xray')"
@@ -219,7 +228,8 @@ defineProps<{
   presets: PlaygroundPreset[];
   selectedPresetId: string;
   snippetTitle: string;
-  viewMode: 'source' | 'xray';
+  viewMode: 'source' | 'compiled' | 'xray';
+  isTphpActive?: boolean;
   fontSize: number;
   isReady: boolean;
   isRunning: boolean;
@@ -240,7 +250,7 @@ const emit = defineEmits<{
   (e: 'update:snippet-title', title: string): void;
   (e: 'run'): void;
   (e: 'stop'): void;
-  (e: 'update:viewMode', mode: 'source' | 'xray'): void;
+  (e: 'update:viewMode', mode: 'source' | 'compiled' | 'xray'): void;
   (e: 'adjust-font-size', delta: number): void;
   (e: 'copy-code'): void;
   (e: 'format'): void;
