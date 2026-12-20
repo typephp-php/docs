@@ -9,22 +9,7 @@ description: "Typed local variables, cast disambiguation, generic new/call-site 
 
 ## Typed Local Variables
 
-| `.tphp` Statement | Emitted PHP + PHPDoc |
-| :--- | :--- |
-| `positive-int $x = 1;` | `/** @var positive-int $x */ $x = 1;` |
-| `if ($ok) positive-int $x = 1;` | `if ($ok) /** @var positive-int $x */ $x = 1;` |
-| `int $number;` *(uninitialized)* | `/** @var int $number */ null;` |
-| `positive-int $a, $b;` | `/** @var positive-int $a @var positive-int $b */ null;` |
-| `class-string $cls = Foo::class;` | `/** @var class-string $cls */ $cls = Foo::class;` |
-| `Box<int> $b = new Box(1);` | `/** @var Box<int> $b */ $b = new Box(1);` |
-
-Key parsing rules:
-
-* **Control structures & `switch`:** Typed locals work in braced blocks, **braceless control-structure bodies** (`if`, `elseif`, `else`, `while`, `for`, `foreach`, `do`, and alternative `:` syntax), and immediately after `switch` `case` labels (including parenthesized or unparenthesized ternary expressions in `case`).
-* **Uninitialized typed locals:** `int $number;` compiles to `/** @var int $number */ null;`, pinning `$number`'s contract in scope without triggering an undefined-variable notice.
-* **PHP cast safety:** Standalone PHP casts and cast-assignments (`(int) $x;`, `(int) $x = $raw;`) are left untouched. Real parenthesized types such as `(int|string) $u = 1;`, `(Countable&ArrayAccess) $i = $obj;`, and `((int) => string) $cb = ...;` transpile normally.
-
-For runtime enforcement of inline `@var` contracts, compound operators, destructuring, and `unset()`, see [Inline Variables & Destructuring](/docs/core-concepts/inline-variables).
+See [Typed Local Variables](/lang/docs/syntax/typed-local-variables) for initialized, uninitialized, and multi-variable typed locals, parenthesized types, cast disambiguation, and control-structure support.
 
 ## Generic `new` & Dereferenced Chains
 
