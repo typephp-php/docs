@@ -43,14 +43,14 @@ const PHP_PRIMITIVES = new Set([
 const TOKEN_RE = new RegExp(
   [
     '(/\\*\\*[\\s\\S]*?\\*/|/\\*[\\s\\S]*?\\*/|//.*|#(?!\\[).*)',
-    `('(?:\\\\.|[^'\\\\])*'|"(?:\\\\.|[^"\\\\])*")`,
+    `('(?:\\\\.|[^'\\\\])*'|"(?:\\\\.|[^"\\\\])*"|\`(?:\\\\.|[^\`\\\\])*\`)`,
     '(<\\?(?:php|=)?|\\?>)',
     '(\\$[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*)',
     '(\\|>|=>|::|\\?->|->|<<|>>|<=|>=|<=>|<>|===|!==|==|!=|\\?\\?=|\\?\\?)',
     '([a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*(?:-[a-zA-Z0-9_]+)+)',
     '([a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*)',
-    '(-?\\b\\d+(?:\\.\\d+)?\\b)',
-    '([{}()[\\];,.:=+\\-*/<>!&|?~^%@\\\\]+)',
+    '(-?\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?)\\b)',
+    '([{}()[\\];,.:=+\\-*/<>!&|?~^%@\\$\\\\]+)',
   ].join('|'),
   'g'
 );
@@ -96,17 +96,30 @@ export function highlightTphp(code: string): string {
       } else if (TPHP_REFINEMENTS.has(hyphenWord.toLowerCase())) {
         out += `<span class="tok-phpdoc-primitive">${escapeHtml(hyphenWord)}</span>`;
       } else {
-        out += escapeHtml(hyphenWord);
+        out += `<span class="tok-phpdoc-primitive">${escapeHtml(hyphenWord)}</span>`;
       }
     } else if (ident) {
       const lower = ident.toLowerCase();
+      const afterSlice = code.slice(TOKEN_RE.lastIndex);
+      const nextNonWs = /^\s*(.)/.exec(afterSlice)?.[1] ?? '';
       const isArrowMember = /(?:->|\?->)\s*$/.test(beforeSlice);
+      const isColonMember = /::\s*$/.test(beforeSlice) && lower !== 'class';
+      const isAsymSet = lower === 'set' && /(?:private|protected)\s*\(\s*$/.test(beforeSlice);
+      const isHookDecl =
+        (lower === 'get' || lower === 'set') &&
+        !isArrowMember &&
+        !isColonMember &&
+        (nextNonWs === '(' || nextNonWs === '{' || nextNonWs === ';' || /^\s*=>/.test(afterSlice));
       if (shapeDepth > 0 && /^\s*\??\s*:/.test(code.slice(TOKEN_RE.lastIndex)) && !beforeSlice.endsWith('::')) {
         out += `<span class="tok-phpdoc-shape-key">${escapeHtml(ident)}</span>`;
-      } else if (isArrowMember) {
-        out += (nextChar === '(' || nextChar === '<')
+      } else if (isArrowMember || isColonMember) {
+        out += (nextNonWs === '(' || nextNonWs === '<')
           ? `<span class="tok-fn">${escapeHtml(ident)}</span>`
           : `<span class="tok-property">${escapeHtml(ident)}</span>`;
+      } else if (isAsymSet) {
+        out += `<span class="tok-keyword">${escapeHtml(ident)}</span>`;
+      } else if (isHookDecl) {
+        out += `<span class="tok-fn">${escapeHtml(ident)}</span>`;
       } else if (TPHP_EXTRA_KEYWORDS.has(lower) && !beforeSlice.endsWith('->') && !beforeSlice.endsWith('::')) {
         const cls = lower === 'covariant' || lower === 'contravariant' || lower === 'of'
           ? 'tok-phpdoc-variance'
@@ -122,12 +135,23 @@ export function highlightTphp(code: string): string {
         out += `<span class="tok-phpdoc-primitive">${escapeHtml(ident)}</span>`;
       } else if (angleDepth > 0 && /^(?:[A-Z]|T[A-Z][a-zA-Z0-9_]*)$/.test(ident)) {
         out += `<span class="tok-phpdoc-generic-type">${escapeHtml(ident)}</span>`;
-      } else if (nextChar === '(' && !/^[A-Z]/.test(ident)) {
+      } else if (angleDepth > 0 && !/^[A-Z]/.test(ident)) {
+        out += `<span class="tok-phpdoc-generic-type">${escapeHtml(ident)}</span>`;
+      } else if (/\b(?:new|extends|implements|instanceof|catch)\s*$/.test(beforeSlice)) {
+        out += `<span class="tok-type">${escapeHtml(ident)}</span>`;
+      } else if (/^\s*:(?!:)/.test(afterSlice)) {
+        out += `<span class="tok-phpdoc-shape-key">${escapeHtml(ident)}</span>`;
+      } else if (
+        /\b(?:function|fn)\s*&?\s*$/.test(beforeSlice) ||
+        (angleDepth === 0 && nextNonWs === '<' && !/^[A-Z]/.test(ident))
+      ) {
+        out += `<span class="tok-fn">${escapeHtml(ident)}</span>`;
+      } else if (nextNonWs === '(' && !/^[A-Z]/.test(ident)) {
         out += `<span class="tok-fn">${escapeHtml(ident)}</span>`;
       } else if (ident === 'stdClass' || /^[A-Z]/.test(ident)) {
         out += `<span class="tok-type">${escapeHtml(ident)}</span>`;
       } else {
-        out += escapeHtml(ident);
+        out += `<span class="tok-var">${escapeHtml(ident)}</span>`;
       }
     } else if (num) {
       out += `<span class="tok-number">${escapeHtml(num)}</span>`;
