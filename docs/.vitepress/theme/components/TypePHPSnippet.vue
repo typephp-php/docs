@@ -135,8 +135,8 @@
           ref="snippetEditorRef"
           v-model="editableCode"
           :font-size="13"
-          :project-files="isMultiFile ? editableFiles : undefined"
-          :active-file="activeFile"
+          :project-files="isMultiFile ? editableFiles : { [effectiveSingleFileName]: editableCode }"
+          :active-file="isMultiFile ? activeFile : effectiveSingleFileName"
           :diagnostics="diagnostics"
           :wasm-symbols="wasmSymbols"
           :tphp-complete="(c, f, fs, l, ch) => getTypePHPEngine(site.base || '/').complete(c, f, fs, l, ch)"
@@ -272,11 +272,16 @@ const hasMountedEditor = ref<boolean>(props.defaultView === 'edit');
 
 const normalizedPropFiles = normalizeFileMap(props.files);
 const initialFileKeys = Object.keys(normalizedPropFiles);
-const defaultActive = normalizedPropFiles['index.tphp'] !== undefined
-  ? 'index.tphp'
-  : normalizedPropFiles['index.php'] !== undefined
-    ? 'index.php'
-    : (initialFileKeys[0] || 'index.php');
+const initialIsTphp =
+  props.lang === 'tphp' ||
+  initialFileKeys.some((f) => f.toLowerCase().endsWith('.tphp'));
+
+const defaultActive =
+  normalizedPropFiles['index.tphp'] !== undefined
+    ? 'index.tphp'
+    : normalizedPropFiles['index.php'] !== undefined
+      ? 'index.php'
+      : initialFileKeys[0] || (initialIsTphp ? 'playground.tphp' : 'index.php');
 
 const initialFiles = ref<Record<string, string>>({ ...normalizedPropFiles });
 const editableFiles = ref<Record<string, string>>({ ...normalizedPropFiles });
@@ -295,6 +300,8 @@ const compiledCode = ref<string>('');
 const fileNames = computed<string[]>(() => {
   const keys = Object.keys(editableFiles.value);
   return keys.sort((a, b) => {
+    if (a === 'index.tphp') return -1;
+    if (b === 'index.tphp') return 1;
     if (a === 'index.php') return -1;
     if (b === 'index.php') return 1;
     return 0;
@@ -353,16 +360,16 @@ function scheduleLint(immediate = false) {
     const engine = getTypePHPEngine(site.value.base || '/');
     if (!engine.isEngineReady() || currentView.value !== 'edit') return;
 
-    const targetFile = activeFile.value || 'index.php';
+    const targetFile = isMultiFile.value ? activeFile.value : effectiveSingleFileName.value;
     const targetCode = editableCode.value || sourceCode.value || '';
     const filesPayload = isMultiFile.value
       ? { ...editableFiles.value }
       : { [targetFile]: targetCode };
     const rev = ++lintRevision;
-
     try {
       const res = await engine.lint(targetCode, targetFile, filesPayload);
-      if (res.cancelled || rev !== lintRevision || targetFile !== activeFile.value) {
+      const currentTarget = isMultiFile.value ? activeFile.value : effectiveSingleFileName.value;
+      if (res.cancelled || rev !== lintRevision || targetFile !== currentTarget) {
         return;
       }
       diagnostics.value = res.diagnostics;
@@ -429,7 +436,11 @@ watch(() => props.files, (newFiles) => {
 
   initialFiles.value = { ...normalized };
   editableFiles.value = { ...normalized };
-  const nextActive = normalized['index.php'] !== undefined ? 'index.php' : keys[0];
+  const nextActive = normalized['index.tphp'] !== undefined
+    ? 'index.tphp'
+    : normalized['index.php'] !== undefined
+      ? 'index.php'
+      : keys[0];
   activeFile.value = nextActive;
   initialCode.value = normalized[nextActive] ?? '';
   editableCode.value = normalized[nextActive] ?? '';
@@ -702,8 +713,17 @@ function getConfigDelta(cfg: PlaygroundConfig): Partial<PlaygroundConfig> | unde
 function openInPlayground() {
   const payload: any = {};
   if (isMultiFile.value) {
-    payload.c = editableFiles.value['index.php'] ?? editableCode.value;
+    const firstEntry = editableFiles.value['index.tphp'] !== undefined
+      ? 'index.tphp'
+      : editableFiles.value['index.php'] !== undefined
+        ? 'index.php'
+        : Object.keys(editableFiles.value)[0];
+    payload.c = editableFiles.value[firstEntry] ?? editableCode.value;
     payload.f = editableFiles.value;
+  } else if (isTphpMode.value) {
+    const singleCode = editableCode.value || sourceCode.value || extractCode();
+    payload.c = singleCode;
+    payload.f = { 'index.tphp': singleCode };
   } else {
     payload.c = editableCode.value || sourceCode.value || extractCode();
   }

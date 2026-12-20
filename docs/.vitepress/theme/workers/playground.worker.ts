@@ -6577,7 +6577,6 @@ async function initRuntime(baseUrl: string) {
     isReady = true;
     self.postMessage({ type: 'READY', version: 'PHP 8.5 (WebAssembly)', progress: 100 });
   } catch (error: any) {
-    console.error('[Playground Worker Error]', error);
     self.postMessage({
       type: 'INIT_ERROR',
       error: error?.message || String(error),
@@ -6800,10 +6799,7 @@ async function lintCode(
       scriptPath: '/workspace/linter.php',
     });
 
-    const [rawJson, lintStderr] = await Promise.all([
-      runResult.stdoutText,
-      runResult.stderrText,
-    ]);
+    const rawJson = await runResult.stdoutText;
     let diagnostics: any[] = [];
     let symbols: any = null;
     try {
@@ -6821,12 +6817,7 @@ async function lintCode(
           symbols = parsed.symbols;
         }
       }
-    } catch (err) {
-      console.error('[tphp LINT_PHP invalid JSON]', { activeFile, lintStderr, rawJson, err });
-    }
-    if (lintStderr && lintStderr.trim()) {
-      console.warn('[tphp LINT_PHP stderr]', lintStderr);
-    }
+    } catch {}
 
     self.postMessage({
       type: 'LINT_RESULT',

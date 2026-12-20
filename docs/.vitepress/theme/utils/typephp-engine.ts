@@ -98,7 +98,7 @@ class TypePHPEngine {
       try {
         listener(status, this.currentProgress);
       } catch (err) {
-        console.error('[TypePHPEngine StatusListener Error]', err);
+
       }
     }
   }

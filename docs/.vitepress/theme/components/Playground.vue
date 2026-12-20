@@ -522,7 +522,7 @@ onMounted(async () => {
           }
         }
       } catch (err) {
-        console.error('[Playground] Failed to load snippet from Supabase:', err);
+
       }
     }
   } else if (hash.startsWith('#p=') || hash.startsWith('#preset=')) {
@@ -579,7 +579,7 @@ onMounted(async () => {
         }
       }
     } catch (e) {
-      console.error('[Playground] Failed to decompress URL hash:', e);
+
     }
   }
 
@@ -1232,7 +1232,7 @@ async function shareSnippet() {
         }
       }
     } catch (err) {
-      console.error('[Playground] Supabase error, falling back to client hash:', err);
+
     }
 
     copyUrlToClipboard(generateClientHashUrl());

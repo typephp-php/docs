@@ -100,8 +100,13 @@ export function highlightTphp(code: string): string {
       }
     } else if (ident) {
       const lower = ident.toLowerCase();
+      const isArrowMember = /(?:->|\?->)\s*$/.test(beforeSlice);
       if (shapeDepth > 0 && /^\s*\??\s*:/.test(code.slice(TOKEN_RE.lastIndex)) && !beforeSlice.endsWith('::')) {
         out += `<span class="tok-phpdoc-shape-key">${escapeHtml(ident)}</span>`;
+      } else if (isArrowMember) {
+        out += (nextChar === '(' || nextChar === '<')
+          ? `<span class="tok-fn">${escapeHtml(ident)}</span>`
+          : `<span class="tok-property">${escapeHtml(ident)}</span>`;
       } else if (TPHP_EXTRA_KEYWORDS.has(lower) && !beforeSlice.endsWith('->') && !beforeSlice.endsWith('::')) {
         const cls = lower === 'covariant' || lower === 'contravariant' || lower === 'of'
           ? 'tok-phpdoc-variance'

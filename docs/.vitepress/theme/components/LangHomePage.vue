@@ -57,70 +57,19 @@
           </div>
         </div>
 
-        <!-- Hero .tphp -> PHP Preview Card -->
+        <!-- Live Interactive .tphp Hero Sandbox -->
         <div class="tp-hero-sandbox">
-          <div class="tl-code-card">
-            <div class="tl-code-header">
-              <div class="tl-code-title-cluster">
-                <svg class="tl-file-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                </svg>
-                <span class="tl-code-title">
-                  {{ heroView === 'compiled' ? 'Collection.php' : 'Collection.tphp' }}
-                </span>
-                <span class="tl-drift-pill">
-                  {{ heroLineCount }} lines · 1:1
-                </span>
-              </div>
-              <div class="tl-code-actions">
-                <div class="tl-view-toggle" role="tablist" aria-label="Hero code view">
-                  <button
-                    type="button"
-                    role="tab"
-                    :aria-selected="heroView === 'source'"
-                    :class="['tl-toggle-btn', { active: heroView === 'source' }]"
-                    @click="heroView = 'source'"
-                  >
-                    .tphp
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    :aria-selected="heroView === 'compiled'"
-                    :class="['tl-toggle-btn', { active: heroView === 'compiled' }]"
-                    @click="heroView = 'compiled'"
-                  >
-                    Compiled PHP
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  class="tl-copy-btn"
-                  :title="copiedHero ? 'Copied!' : 'Copy code'"
-                  @click="copyText(heroActiveCode, 'hero')"
-                >
-                  <svg v-if="!copiedHero" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                    <rect x="9" y="9" width="13" height="13" rx="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                  <svg v-else viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#10b981" stroke-width="2.5">
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <div class="tl-code-body">
-              <div class="tl-line-numbers" aria-hidden="true">
-                <span v-for="n in heroLineCount" :key="n">{{ n }}</span>
-              </div>
-              <pre class="tl-pre"><code v-html="heroHighlighted"></code></pre>
-            </div>
-          </div>
+          <TypePHPSnippet
+            title="Collection.tphp"
+            lang="tphp"
+            :code="heroSnippet"
+            default-view="source"
+          />
           <div class="tp-sandbox-caption">
             <span class="tp-live-dot violet"></span>
             <span>
-              Toggle <strong>.tphp</strong> vs <strong>Compiled PHP</strong> · Zero formatting drift on untouched PHP &amp; exact <code>TypeError::getLine()</code>
+              Live PHP 8.5 WebAssembly · Click <strong>Run</strong>, <strong>Edit</strong>,
+              <strong>Compiled</strong>, or inspect <strong>AST</strong>
             </span>
           </div>
         </div>
@@ -198,98 +147,48 @@
       </div>
     </section>
 
-    <!-- Interactive Syntax Showcase -->
+    <!-- Live Interactive Syntax Showcase -->
     <section id="syntax" class="tp-section tp-section-alt">
       <div class="tp-container">
         <div class="tp-section-head">
-          <span class="tp-kicker">Language Showcase</span>
-          <h2 class="tp-section-title">Compare .tphp side by side with emitted PHP.</h2>
+          <span class="tp-kicker">Interactive Demo</span>
+          <h2 class="tp-section-title">Run .tphp live and inspect every compilation stage.</h2>
           <p class="tp-section-sub">
-            Switch tabs below and inspect how each construct lowers to pure PHP 8.2+ while
-            preserving every single line number.
+            Switch tabs below and click <strong>Run</strong>, <strong>Edit</strong>,
+            <strong>Compiled</strong> (Phase 1 PHP 8.2+), or <strong>AST</strong> (Phase 2 runtime
+            guards) directly in your browser.
           </p>
         </div>
 
-        <div class="tp-tabs" role="tablist" aria-label="Language syntax examples">
+        <div class="tp-tabs" role="tablist" aria-label="Language syntax demos">
           <button
-            v-for="example in examples"
-            :key="example.id"
+            v-for="demo in demos"
+            :key="demo.id"
             type="button"
             role="tab"
-            :aria-selected="activeExampleId === example.id"
-            :class="['tp-tab-btn', { active: activeExampleId === example.id }]"
-            @click="activeExampleId = example.id"
+            :aria-selected="activeDemoId === demo.id"
+            :class="['tp-tab-btn', { active: activeDemoId === demo.id }]"
+            @click="activeDemoId = demo.id"
           >
-            <span class="tp-tab-badge">{{ example.badge }}</span>
-            <span>{{ example.label }}</span>
+            <span class="tp-tab-badge">{{ demo.badge }}</span>
+            <span>{{ demo.label }}</span>
           </button>
         </div>
 
-        <div class="tp-demo-meta">
-          <p class="tp-demo-desc">{{ activeExample.description }}</p>
-          <a :href="activeExample.docLink" class="tp-demo-link">
-            Runtime behavior docs →
-          </a>
-        </div>
-
-        <div class="tl-compare-grid">
-          <div class="tl-code-card">
-            <div class="tl-code-header">
-              <div class="tl-code-title-cluster">
-                <span class="tl-pane-pill source">.tphp</span>
-                <span class="tl-code-title">{{ activeExample.filename }}.tphp</span>
-              </div>
-              <button
-                type="button"
-                class="tl-copy-btn"
-                :title="copiedSource ? 'Copied!' : 'Copy .tphp source'"
-                @click="copyText(activeExample.source, 'source')"
-              >
-                <svg v-if="!copiedSource" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="9" y="9" width="13" height="13" rx="2" />
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                </svg>
-                <svg v-else viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#10b981" stroke-width="2.5">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              </button>
-            </div>
-            <div class="tl-code-body">
-              <div class="tl-line-numbers" aria-hidden="true">
-                <span v-for="n in activeSourceLineCount" :key="n">{{ n }}</span>
-              </div>
-              <pre class="tl-pre"><code v-html="activeSourceHtml"></code></pre>
-            </div>
+        <div class="tp-demo-panel">
+          <div class="tp-demo-meta">
+            <p class="tp-demo-desc">{{ activeDemo.description }}</p>
+            <a :href="activeDemo.docLink" class="tp-demo-link">
+              Runtime behavior docs →
+            </a>
           </div>
-
-          <div class="tl-code-card">
-            <div class="tl-code-header">
-              <div class="tl-code-title-cluster">
-                <span class="tl-pane-pill compiled">PHP 8.2+</span>
-                <span class="tl-code-title">{{ activeExample.filename }}.php</span>
-              </div>
-              <button
-                type="button"
-                class="tl-copy-btn"
-                :title="copiedCompiled ? 'Copied!' : 'Copy compiled PHP'"
-                @click="copyText(activeExample.compiled, 'compiled')"
-              >
-                <svg v-if="!copiedCompiled" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="9" y="9" width="13" height="13" rx="2" />
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                </svg>
-                <svg v-else viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#10b981" stroke-width="2.5">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              </button>
-            </div>
-            <div class="tl-code-body">
-              <div class="tl-line-numbers" aria-hidden="true">
-                <span v-for="n in activeCompiledLineCount" :key="n">{{ n }}</span>
-              </div>
-              <pre class="tl-pre"><code v-html="activeCompiledHtml"></code></pre>
-            </div>
-          </div>
+          <TypePHPSnippet
+            :key="activeDemo.id"
+            :title="activeDemo.filename"
+            lang="tphp"
+            :code="activeDemo.code"
+            default-view="source"
+          />
         </div>
       </div>
     </section>
@@ -529,7 +428,7 @@
           </p>
           <div class="tp-cta-actions">
             <a href="#syntax" class="tp-btn tp-btn-primary">
-              Browse Syntax Examples
+              Try Live Examples
             </a>
             <a href="/docs/getting-started/installation" class="tp-btn tp-btn-secondary">
               TypePHP Core Docs →
@@ -557,7 +456,7 @@
         </div>
         <div class="tp-footer-col">
           <h4>This Page</h4>
-          <a href="#syntax">Syntax Showcase</a>
+          <a href="#syntax">Interactive Demo</a>
           <a href="#architecture">Pipeline &amp; Architecture</a>
           <a href="#quick-start">Config &amp; CLI</a>
           <a href="#lsp">IDE &amp; LSP Proxy</a>
@@ -571,10 +470,10 @@
         </div>
         <div class="tp-footer-col">
           <h4>Ecosystem</h4>
+          <a href="https://github.com/typephp-php/lang" target="_blank" rel="noopener noreferrer">typephp/lang</a>
           <a href="https://github.com/typephp-php/typephp" target="_blank" rel="noopener noreferrer">typephp/typephp</a>
           <a href="https://github.com/typephp-php/typephp-vscode" target="_blank" rel="noopener noreferrer">typephp-vscode</a>
           <a href="https://github.com/typephp-php/typephp-phpstorm" target="_blank" rel="noopener noreferrer">typephp-phpstorm</a>
-          <a href="https://github.com/sponsors/rcalicdan" target="_blank" rel="noopener noreferrer">Sponsor</a>
         </div>
       </div>
       <div class="tp-container tp-footer-bottom">
@@ -588,29 +487,16 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { highlightPhp } from '../utils/docblock-highlighter';
-import { highlightTphp } from '../utils/tphp-highlighter';
 
 const installCmd = 'composer require --dev typephp/lang';
 
 const copiedInstall = ref(false);
-const copiedHero = ref(false);
-const copiedSource = ref(false);
-const copiedCompiled = ref(false);
 const copiedConfig = ref(false);
 
-function copyText(text: string, target: 'install' | 'hero' | 'source' | 'compiled' | 'config') {
+function copyText(text: string, target: 'install' | 'config') {
   if (typeof navigator === 'undefined' || !navigator.clipboard) return;
   navigator.clipboard.writeText(text).then(() => {
-    const flag =
-      target === 'install'
-        ? copiedInstall
-        : target === 'hero'
-          ? copiedHero
-          : target === 'source'
-            ? copiedSource
-            : target === 'compiled'
-              ? copiedCompiled
-              : copiedConfig;
+    const flag = target === 'install' ? copiedInstall : copiedConfig;
     flag.value = true;
     setTimeout(() => {
       flag.value = false;
@@ -618,7 +504,7 @@ function copyText(text: string, target: 'install' | 'hero' | 'source' | 'compile
   });
 }
 
-const heroSource = `<?php
+const heroSnippet = `<?php
 
 use TypePHP\\TypePHP;
 
@@ -637,106 +523,77 @@ class Collection<T>
 
 Collection<User> $users = new Collection();
 $users->add(new User());
-echo "✓ Type: " . TypePHP::getGenericType($users) . "\\n";
+echo "✓ Added User (" . TypePHP::getGenericType($users) . ")\\n\\n";
 $users->add(new Product()); // Throws TypeError on line 21!`;
 
-const heroCompiled = `<?php declare(strict_types=1);
-
-use TypePHP\\TypePHP;
-
-class User {}
-class Product {}
-
-/** @template T */ class Collection
-{
-    /** @var list<T> */ public array $items = [];
-
-    /** @param T $item */ public function add(mixed $item): void
-    {
-        $this->items[] = $item;
-    }
-}
-
-/** @var Collection<User> $users */ $users = new Collection();
-$users->add(new User());
-echo "✓ Type: " . TypePHP::getGenericType($users) . "\\n";
-$users->add(new Product()); // Throws TypeError on line 21!`;
-
-const heroView = ref<'source' | 'compiled'>('source');
-const heroActiveCode = computed(() => (heroView.value === 'source' ? heroSource : heroCompiled));
-const heroLineCount = computed(() => heroActiveCode.value.split('\n').length);
-const heroHighlighted = computed(() =>
-  heroView.value === 'source' ? highlightTphp(heroActiveCode.value) : highlightPhp(heroActiveCode.value)
-);
-
-interface SyntaxExample {
+interface DemoItem {
   id: string;
   badge: string;
   label: string;
   filename: string;
   description: string;
   docLink: string;
-  source: string;
-  compiled: string;
+  code: string;
 }
 
-const examples: SyntaxExample[] = [
+const demos: DemoItem[] = [
   {
     id: 'generics',
     badge: 'Generics',
     label: 'Bounds & Contravariance',
-    filename: 'Comparable',
+    filename: 'Comparable.tphp',
     description:
-      'Use `of` for upper bounds, `covariant`/`contravariant` on classlikes, and let HierarchySymbolScanner erase overridden mixed/untyped parameters automatically.',
+      'Use `of` for upper bounds, `covariant`/`contravariant` on classlikes, and automatic contravariance lowering to `mixed` on overridden methods.',
     docLink: '/docs/generics/class-generics-and-upper-bounds',
-    source: `<?php
+    code: `<?php
+
+abstract class Animal { public function __construct(public string $name) {} }
+class Dog extends Animal {}
+class Cat extends Animal {}
 
 interface Comparable<T>
 {
     public function compareTo(T $other): int;
 }
 
-class User implements Comparable<User>
+class RankedDog extends Dog implements Comparable<RankedDog>
 {
-    public function compareTo(User $other): int
+    public function __construct(string $name, public int $score)
     {
-        return 0;
+        parent::__construct($name);
+    }
+
+    public function compareTo(RankedDog $other): int
+    {
+        return $this->score <=> $other->score;
     }
 }
 
-class Shelter<covariant T of User = User>
+class Shelter<covariant T of Animal = Dog>
 {
-    public function get(): ?T { return null; }
-}`,
-    compiled: `<?php declare(strict_types=1);
-
-/** @template T */ interface Comparable
-{
-    /** @param T $other */ public function compareTo(mixed $other): int;
+    public function __construct(public ?T $resident = null) {}
 }
 
-/** @implements Comparable<User> */ class User implements Comparable
-{
-    /** @param User $other */ public function compareTo(mixed $other): int
-    {
-        return 0;
-    }
-}
+$a = new RankedDog('Buddy', 95);
+$b = new RankedDog('Rex', 80);
+echo "✓ compareTo(): " . $a->compareTo($b) . "\\n";
 
-/** @template-covariant T of User = User */ class Shelter
-{
-    /** @return ?T */ public function get(): mixed { return null; }
-}`,
+Shelter<Dog> $dogShelter = new Shelter(new Dog('Luna'));
+Shelter<Animal> $anyShelter = $dogShelter;
+echo "✓ Covariant shelter: " . ($anyShelter->resident?->name ?? 'empty') . "\\n\\n";
+
+echo "Attempting to pass Cat into Comparable<RankedDog>...\\n";
+$a->compareTo(new Cat('Mittens'));`,
   },
   {
     id: 'callables',
     badge: 'Callables',
     label: 'Arrows, Generic FCC & Pipes',
-    filename: 'Pipelines',
+    filename: 'Pipelines.tphp',
     description:
       'Arrow callables use TypeScript precedence and emit fully qualified \\Closure. Generic first-class callables work on PHP 8.2–8.4 and PHP 8.5 |> pipelines.',
     docLink: '/docs/supported-types/callables-and-closures',
-    source: `<?php
+    code: `<?php
 
 function map<T, R>(list<T> $xs, (T) => R|null $fn): list<R|null>
 {
@@ -747,35 +604,29 @@ function map<T, R>(list<T> $xs, (T) => R|null $fn): list<R|null>
     return $out;
 }
 
-$id = static<T>(T $x): T => $x;
+$doublePos = static<T of int>(T $x): T => $x * 2;
 
-$result = 42
-    |> $id<positive-int>(...);`,
-    compiled: `<?php declare(strict_types=1);
+$mapped = map([1, 2, 3], static fn (int $n): ?int => $n > 1 ? $n * 10 : null);
+echo "✓ Mapped list: " . json_encode($mapped) . "\\n";
 
-/** @template T @template R @param list<T> $xs @param \\Closure(T): (R|null) $fn @return list<R|null> */ function map(array $xs, \\Closure $fn): array
-{
-    $out = [];
-    foreach ($xs as $x) {
-        $out[] = $fn($x);
-    }
-    return $out;
-}
+$piped = 21
+    |> $doublePos<positive-int>(...);
+echo "✓ Piped generic FCC: {$piped}\\n\\n";
 
-$id = /** @template T @param T $x @return T */ static fn (mixed $x): mixed => $x;
-
-$result = 42
-    |> (static fn (mixed ...$__tphpArgs): mixed => /** @template-bind <positive-int> */ $id(...$__tphpArgs));`,
+echo "Passing -5 through \\$doublePos<positive-int>(...)...\\n";
+(-5) |> $doublePos<positive-int>(...);`,
   },
   {
     id: 'typestates',
     badge: 'Typestates',
     label: 'mutates & out Params',
-    filename: 'Session',
+    filename: 'Session.tphp',
     description:
       '`mutates` compiles to `@self-out` on non-static instance methods, while `out Type &$var` lowers to `mixed &$var` with `@param-out`.',
     docLink: '/docs/generics/mutable-generics-and-typestates',
-    source: `<?php
+    code: `<?php
+
+use TypePHP\\TypePHP;
 
 class Session<TState of 'guest'|'auth' = 'guest'>
 {
@@ -787,122 +638,96 @@ class Session<TState of 'guest'|'auth' = 'guest'>
     public function logout(): void mutates <'guest'> {}
 }
 
-function parseId(string $raw, out positive-int &$id): bool
+function parsePositiveId(string $raw, out positive-int &$id): bool
 {
     $id = (int) $raw;
     return $id > 0;
-}`,
-    compiled: `<?php declare(strict_types=1);
-
-/** @template TState of 'guest'|'auth' = 'guest' */ class Session
-{
-    /** @return $this @self-out self<'auth'> */ public function login(): static
-    {
-        return $this;
-    }
-
-    /** @self-out self<'guest'> */ public function logout(): void {}
 }
 
-/** @param-out positive-int $id */ function parseId(string $raw, mixed &$id): bool
+function requireAuth(Session<'auth'> $session): void
 {
-    $id = (int) $raw;
-    return $id > 0;
-}`,
+    echo "✓ Access granted (" . TypePHP::getGenericType($session) . ")\\n";
+}
+
+$session = new Session();
+$session->login();
+requireAuth($session);
+
+$id = null;
+parsePositiveId('42', $id);
+echo "✓ out param \\$id = {$id}\\n\\n";
+
+$session->logout();
+echo "Attempting requireAuth() after logout()...\\n";
+requireAuth($session);`,
   },
   {
     id: 'aliases',
     badge: 'Aliases',
     label: 'Scoped & File-Level Aliases',
-    filename: 'Aliases',
+    filename: 'Aliases.tphp',
     description:
-      'Declaration aliases hoist to their enclosing header; file-level aliases hoist on demand (unreferenced aliases add zero bloat) and expand inline on bare top-level statements.',
+      'Declaration aliases hoist to their enclosing header; file-level aliases hoist on demand (check Compiled — `Unused` is omitted) and expand inline on bare top-level statements.',
     docLink: '/docs/supported-types/type-aliases',
-    source: `<?php
+    code: `<?php
 
 type UserId = positive-int;
-type Unused = string;
+type Unused = string; // Never hoisted!
 
 class UserService
 {
     type Pair<T, U = T> = array{0: T, 1: U};
-    import type { Meta, Role as UserRole } from SharedTypes;
 
-    public function create(UserId $id, Pair<string> $names, UserRole $role): Meta
+    public function register(UserId $id, Pair<non-empty-string> $names): void
     {
-        return ['ok' => true];
+        echo "✓ Registered #{$id}: {$names[0]} {$names[1]}\\n";
     }
 }
 
-UserId $id = 42;`,
-    compiled: `<?php declare(strict_types=1);
+UserId $adminId = 1;
+$service = new UserService();
+$service->register($adminId, ['Alice', 'Chen']);
 
-
-
-/** @phpstan-type Pair<T, U = T> array{0: T, 1: U} @phpstan-import-type Meta from SharedTypes @phpstan-import-type Role from SharedTypes as UserRole @phpstan-type UserId positive-int */ class UserService
-{
-
-
-
-    /** @param UserId $id @param Pair<string> $names @param UserRole $role @return Meta */ public function create(int $id, mixed $names, mixed $role): mixed
-    {
-        return ['ok' => true];
-    }
-}
-
-/** @var positive-int $id */ $id = 42;`,
+echo "\\nPassing negative UserId into register()...\\n";
+$service->register(-5, ['Bob', 'Lee']);`,
   },
   {
     id: 'hooks',
     badge: 'PHP 8.4',
     label: 'Shapes & Property Hooks',
-    filename: 'Profile',
+    filename: 'Profile.tphp',
     description:
-      'Enforces asymmetric visibility, widened `set` hook `@param` propagation, `callable` property lowering to `mixed`, and negative/unsealed shape keys.',
+      'Enforces asymmetric visibility, widened `set` hook `@param` propagation (while backing writes stay strictly guarded), and negative/unsealed shape keys.',
     docLink: '/docs/core-concepts/property-validation',
-    source: `<?php
+    code: `<?php
 
 class Profile
 {
     public private(set) positive-int $id = 1;
 
     public non-empty-string $tag = 'default' {
-        set(string $v) { $this->tag = trim($v); }
+        set(string $v) {
+            $this->tag = trim($v);
+        }
     }
-
-    public callable(int): void $onChange;
 
     public array{id: positive-int, -1: string, ...<string, string>} $meta = [
         'id' => 1,
         -1 => 'legacy',
     ];
-}`,
-    compiled: `<?php declare(strict_types=1);
+}
 
-class Profile
-{
-    /** @var positive-int */ public private(set) int $id = 1;
+$profile = new Profile();
+$profile->tag = '  vip  ';
+echo "✓ Profile #{$profile->id} tag='{$profile->tag}'\\n\\n";
 
-    /** @var non-empty-string */ public string $tag = 'default' {
-        /** @param string $v */ set(string $v) { $this->tag = trim($v); }
-    }
-
-    /** @var callable(int): void */ public mixed $onChange;
-
-    /** @var array{id: positive-int, -1: string, ...<string, string>} */ public array $meta = [
-        'id' => 1,
-        -1 => 'legacy',
-    ];
-}`,
+echo "Setting whitespace-only tag (trimmed to '' inside set hook)...\\n";
+$profile->tag = '   ';`,
   },
 ];
 
-const activeExampleId = ref<string>(examples[0].id);
-const activeExample = computed(() => examples.find((e) => e.id === activeExampleId.value) ?? examples[0]);
-const activeSourceLineCount = computed(() => activeExample.value.source.split('\n').length);
-const activeCompiledLineCount = computed(() => activeExample.value.compiled.split('\n').length);
-const activeSourceHtml = computed(() => highlightTphp(activeExample.value.source));
-const activeCompiledHtml = computed(() => highlightPhp(activeExample.value.compiled));
+const activeDemoId = ref<string>(demos[0].id);
+const activeDemo = computed(() => demos.find((d) => d.id === activeDemoId.value) ?? demos[0]);
 
 const configSnippet = `<?php
 
@@ -1005,12 +830,12 @@ const cliCommands = [
   border-radius: 999px;
   margin-bottom: 22px;
 }
-.tp-eyebrow-dot {
+.tp-eyebrow-dot,
+.tp-live-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--vp-c-brand-1);
-  box-shadow: 0 0 8px var(--vp-c-brand-1);
+  flex-shrink: 0;
 }
 .tp-eyebrow-dot.violet,
 .tp-live-dot.violet {
@@ -1051,7 +876,6 @@ const cliCommands = [
 .tp-section-sub code,
 .tp-first-desc code,
 .tp-bento-desc code,
-.tp-sandbox-caption code,
 .tp-footer-tagline code {
   font-family: var(--vp-font-family-mono);
   font-size: 0.88em;
@@ -1158,6 +982,12 @@ const cliCommands = [
 .tp-hero-sandbox {
   min-width: 0;
   max-width: 100%;
+  --vp-code-font-size: 12.5px;
+  --vp-code-line-height: 1.55;
+}
+.tp-hero-sandbox :deep(.typephp-snippet-card),
+.tp-demo-panel :deep(.typephp-snippet-card) {
+  margin: 0 !important;
 }
 .tp-sandbox-caption {
   display: flex;
@@ -1168,14 +998,8 @@ const cliCommands = [
   color: var(--vp-c-text-3);
   padding-left: 4px;
 }
-.tp-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
 
-/* Code Cards (mirrors TypePHPSnippet chrome) */
+/* Config Card (Quick Start) */
 .tl-code-card {
   border: 1px solid var(--vp-c-divider);
   border-radius: 10px;
@@ -1202,10 +1026,6 @@ const cliCommands = [
   gap: 7px;
   min-width: 0;
 }
-.tl-file-icon {
-  color: var(--typephp-violet);
-  flex-shrink: 0;
-}
 .tl-code-title {
   font-family: var(--vp-font-family-mono);
   font-size: 12px;
@@ -1215,57 +1035,16 @@ const cliCommands = [
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tl-drift-pill,
-.tl-pane-pill {
+.tl-pane-pill.compiled {
   font-family: var(--vp-font-family-mono);
   font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
   padding: 1px 6px;
   border-radius: 4px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.tl-drift-pill {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.28);
-}
-.tl-pane-pill.source {
-  color: var(--typephp-violet);
-  background: rgba(168, 85, 247, 0.14);
-}
-.tl-pane-pill.compiled {
   color: var(--vp-c-brand-1);
   background: var(--vp-c-brand-soft);
-}
-.tl-code-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   flex-shrink: 0;
-}
-.tl-view-toggle {
-  display: inline-flex;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 5px;
-  overflow: hidden;
-  background: var(--vp-c-bg);
-}
-.tl-toggle-btn {
-  padding: 2px 8px;
-  font-size: 10.5px;
-  font-weight: 600;
-  border: none;
-  background: transparent;
-  color: var(--vp-c-text-2);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.15s ease;
-}
-.tl-toggle-btn.active {
-  background: #0284c7;
-  color: #ffffff;
 }
 .tl-copy-btn {
   display: inline-flex;
@@ -1279,14 +1058,12 @@ const cliCommands = [
   color: var(--vp-c-text-2);
   cursor: pointer;
   flex-shrink: 0;
-  transition: all 0.15s ease;
 }
 .tl-copy-btn:hover {
   border-color: var(--vp-c-brand-1);
   color: var(--vp-c-brand-1);
 }
 .tl-code-body {
-  position: relative;
   display: flex;
   overflow-x: auto;
 }
@@ -1299,7 +1076,6 @@ const cliCommands = [
   line-height: 1.62;
   color: var(--vp-code-line-number-color, var(--vp-c-text-3));
   border-right: 1px solid var(--vp-c-divider);
-  background: var(--vp-code-block-bg, var(--vp-c-bg-soft));
   user-select: none;
 }
 .tl-line-numbers span {
@@ -1459,7 +1235,7 @@ const cliCommands = [
   color: #fbbf24;
 }
 
-/* Tabs & Compare Grid */
+/* Tabs */
 .tp-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -1509,7 +1285,7 @@ const cliCommands = [
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .tp-demo-desc {
   margin: 0;
@@ -1526,11 +1302,6 @@ const cliCommands = [
 }
 .tp-demo-link:hover {
   text-decoration: underline;
-}
-.tl-compare-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
 }
 
 /* Bento */
@@ -1830,7 +1601,6 @@ const cliCommands = [
 
 @media (max-width: 1024px) {
   .tp-hero-grid,
-  .tl-compare-grid,
   .tl-quickstart-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
@@ -1878,9 +1648,6 @@ const cliCommands = [
 @media (max-width: 640px) {
   .tp-container {
     padding: 0 16px;
-  }
-  .tl-drift-pill {
-    display: none;
   }
   .tp-tabs {
     flex-wrap: nowrap;
