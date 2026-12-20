@@ -272,7 +272,7 @@ $box2 = clone $box1;
 
 While [`@self-out` / `@this-out`](/docs/generics/mutable-generics-and-typestates) widens a **mutable** object in place, immutable and copy-on-write collections need the opposite: keeping `$this` unchanged while widening **only the cloned copy** returned to the caller.
 
-When a method declares method-level `@template` parameter(s) and returns a generic type that references them (such as `@return self<T|TNew>`, `@return static<...>`, or `@return ImmutableMap<K|NK, V|NV>`), TypePHP **automatically widens the cloned instance's `\WeakMap` bindings** the moment `clone $this` executes inside that method—while leaving the original instance pinned to its narrower type.
+When a method declares method-level `@template` parameter(s) and returns a generic type that references them (such as `@return self<T|TNew>`, `@return static<...>`, or `@return ImmutableMap<K|NK, V|NV>`), TypePHP **automatically widens the cloned instance's `\WeakMap` bindings** the moment `clone $this` executes inside that method while leaving the original instance pinned to its narrower type.
 
 Without clone widening, `$copy = clone $this; $copy->items[] = $item;` would fail immediately inside the method because `$copy` would still be locked to the original type `T` (e.g. `Dog`) and reject `$item` (`Cat`).
 
@@ -404,7 +404,7 @@ print_r(TypePHP::getGenericTypes($widened));
 ### Interaction with `__clone()`, PHP 8.5 `clone()`, and Local `@var`
 
 * **Available inside `__clone()`:** When a clone is triggered inside a widening method, TypePHP widens the bindings during the pending-clone copy before `__clone()` writes to any generic properties.
-* **Works with PHP 8.5 `clone($this, [...])`:** `RuntimeTypeChecker::executeCloneWith()` copies and widens the clone's bindings **before** validating overridden properties—so `return clone($this, ['items' => [...$this->items, $item]]);` validates the new array against the widened `list<T|TNew>` contract automatically.
+* **Works with PHP 8.5 `clone($this, [...])`:** `RuntimeTypeChecker::executeCloneWith()` copies and widens the clone's bindings **before** validating overridden properties so `return clone($this, ['items' => [...$this->items, $item]]);` validates the new array against the widened `list<T|TNew>` contract automatically.
 * **Preserves widened bindings on local `@var` inside the method:** Once widened, assigning the clone to a local variable with a narrower annotation inside the widening method (e.g. `/** @var self<T> $copy */ $copy = clone $this;`) does **not** shrink or reject the clone's widened binding.
 
 ### When Clone Widening Applies (and Limitations)
