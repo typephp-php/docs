@@ -1,6 +1,6 @@
 ---
 title: "Comparison with PHP Supersets, Subsets & Compilers"
-description: "Compare TypePHP Lang (.tphp) with xphp, mrsuh/php-generics, userland-php-generics, Pre/Yay!, Phabel, Swoole TypePHP, elephc, KPHP, PeachPie, Zephir, Hack, and Phel."
+description: "Compare TypePHP Lang (.tphp) with Tyhp, xphp, mrsuh/php-generics, userland-php-generics, Pre/Yay!, Plus, Phabel, PXP, Swoole TypePHP, elephc, KPHP, PeachPie, Zephir, Hack, and Phel."
 ---
 
 # Comparison with PHP Supersets, Subsets & Compilers
@@ -16,10 +16,12 @@ A major practical divide for PHP developers is **workflow**: many PHP transpiler
 | Project | Category | Output / Runtime | Mandatory Dev Build Step? | Full PHP 8.2+ Compat? | Generic Strategy | Dedicated LSP / IDE Support | License |
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
 | **`typephp/lang` (`.tphp`)** | Typed PHP superset | PHP 8.2+ + PHPDoc (Zend Engine) | **No (JIT on the fly)**; AOT `tphp build` optional | **Yes** | Runtime reified (`\WeakMap`) | **Yes** (`tphp lsp`, VS Code, PhpStorm) | MIT |
+| **`Tyhp` (`.tyhp`)** *(beta)* | Typed PHP superset | Readable PHP 8.2 to 8.5 + small runtime pkgs | **Yes** (C#/.NET 9 compiler) | Broad (some PHP features restricted) | Compile-time (opt-in runtime checks) | **Yes** (`tyhp language_server`, VS Code, PhpStorm) | Apache-2.0 |
 | **`xphp`** | Generic superset transpiler | Vanilla PHP (Zend Engine) | **Yes** (generates `var/xphp/`; Symfony hooks `cache:warmup`) | Yes (transpiled) | Compile-time monomorphization | **Yes** (PHAR LSP, VS Code, PhpStorm) | MIT |
 | **`mrsuh/php-generics`** | Generic transpiler | Generated PHP in `cache/` | **Yes** (`composer dump-generics`) | Yes (with build step) | Monomorphization or erasure | No | MIT |
 | **`lisachenko/userland-php-generics`** | FFI / Z-Engine PoC | Zend Engine (`ext-ffi`) | **No** (runtime) | PHP 8.4+ *(experimental)* | Runtime `zend_class_entry` cloning | Stub generator for PHPStan | MIT |
 | **Pre (`preprocess.io`) / Yay!** | Macro preprocessor | Standard PHP (Zend Engine) | **No** (`pre/plugin` stream filter) | Yes | Macro-defined (not built-in) | No *(hard for IDEs)* | Open source |
+| **Plus (`nunomaduro/plus-1`)** *(inactive)* | Runtime syntax sugar | Standard PHP (runtime transform) | **No** (`declare(plus=1);`) | Historical PoC | None | No | MIT |
 | **Phabel** | Version/syntax transpiler | Downleveled PHP | **Install / build-time** (`phabel run` or Composer plugin) | Yes | Not the primary focus | Standard PHP IDEs | Open source |
 | **Swoole TypePHP (`swoole/typephp`)** | AOT compiler | C++17 → native binary / `.so` / WASI | **Yes** (`tpc` AOT) | **No** (static subset) | Compile-time C++ lowering | Standard PHP / stubs | GPL-3.0 |
 | **`elephc`** | AOT compiler | Native assembly (no Zend Engine) | **Yes** (Rust AOT) | **No** (static subset) | Static subset | Standard PHP | MIT |
@@ -28,12 +30,22 @@ A major practical divide for PHP developers is **workflow**: many PHP transpiler
 | **Zephir** | Extension language | C → PHP extension (`.so` / `.dll`) | **Yes** (C extension build) | **No** (PHP-like DSL) | C-extension types | Community tools | MIT |
 | **Hack / HHVM** | Separate language & VM | HHVM bytecode | **No** (native VM) | **No** *(dropped PHP after 3.24)* | Erased + reified generics | Yes (`hh_client`) | MIT |
 | **Phel** | Lisp-to-PHP language | PHP (Zend Engine) | **Optional** (`phel run` / `repl`; `phel build` emits PHP) | Separate Lisp syntax | Dynamic FP + persistent structures | Yes (VS Code ext) | Open source |
+| **PXP** *(archived 2025)* | Superset / Rust suite | Standard PHP | Yes (transpiled) | Discontinued | Planned, never completed | Planned | Open source |
 
 ---
 
 ## 1. PHP Generic Supersets & Transpilers
 
-These projects are the closest philosophical peers to `typephp/lang`: they all bring generic syntax to the standard Zend Engine without forcing you onto a different virtual machine.
+These projects are the closest philosophical peers to `typephp/lang`: they all bring typed or generic syntax to the standard Zend Engine without forcing you onto a different virtual machine.
+
+### `Tyhp` ([`tyhplang.com`](https://tyhplang.com) / [`tyhpproject/tyhp`](https://github.com/tyhpproject/tyhp))
+
+`Tyhp` is an Apache-2.0 typed PHP superset (public beta launched late 2026) written in **C# (.NET 9)**; installing `tyhp/compiler` via Composer downloads standalone binaries so neither developers nor servers need .NET installed. It takes a TypeScript-style, compile-time-first approach: `.tyhp` files (`<?tyhp`) are whole-program type-checked ahead of time and compiled to readable PHP 8.2 to 8.5.
+
+Beyond compile-time generics (with opt-in boundary checks via `build.runtimeGenericChecks`), Tyhp adds non-nullable-by-default types, structural `struct`s (compiled to arrays), `async`/`await` built on Fibers, extension methods, operator and function overloads, `using` disposables, and `.tyhpdef` declaration overlays (`tyhpdef/*` on Packagist) for external Composer packages. It ships `tyhp language_server`, VS Code/Cursor (`Tyhp.tyhp`) and PhpStorm (`com.tyhp.lang`) plugins, `tyhp lint`, sourcemaps, and `tyhp xdebug_proxy`.
+
+* **Where `Tyhp` shines:** Whole-program compile-time type safety ahead of execution, readable generated PHP with minimal runtime overhead when boundary checks are off, plus broader language features like `async`/`await` on Fibers, `struct`s, and extension methods.
+* **How `typephp/lang` differs:** `typephp/lang` is **100% pure PHP** with **no mandatory dev build step** (JIT transpilation as you edit or add files; `tphp build` is optional), preserves **exact 1-to-1 line numbers** without an Xdebug proxy, works directly with existing PHPDocs and `.stub` files (no `.tyhpdef` overlays to maintain), enforces **runtime-first `\WeakMap` reified generics**, shapes, refinements, `mutates` typestates, and `out` parameters by default, and stays close to standard PHP rather than adding `async`/`await` or operator overloading.
 
 ### `xphp` ([`xphp-lang/xphp`](https://github.com/xphp-lang/xphp))
 
@@ -70,6 +82,12 @@ An older autoloading preprocessor using `.generic.php` files and `__TYPE__` magi
 
 * **Where they shine:** Maximum freedom to prototype arbitrary language macros or DSLs in pure PHP without a manual build command.
 * **How `typephp/lang` differs:** Open-ended macro systems are notoriously difficult to support in IDEs (autocomplete, go-to-definition, hover, and formatting break easily). `typephp/lang` keeps its grammar tightly focused on typed PHP syntax, preserving exact 1-to-1 line numbers and shipping a dedicated LSP proxy (`tphp lsp`), formatter (`tphp fmt`), and VS Code / PhpStorm plugins.
+
+### Plus ([`nunomaduro/plus-1`](https://github.com/nunomaduro/plus-1)) *(inactive)*
+
+An unfinished MIT-licensed runtime compiler by Christopher Pitt, Nuno Maduro, and Oliver Nybroe that hooked into Composer autoloading and activated per file via `<?php declare(plus=1);`. It focused on syntactic sugar (such as pre-PHP 8.1 `readonly` properties, omitting the `function` keyword on methods, and arrow methods) rather than a full type system.
+
+* **Historical significance:** Plus (alongside `Pre`) proved early interest in zero-build-step runtime PHP transformations via Composer. However, it remained an unfinished experiment with no generics, refinement type checking, `\WeakMap` reification, formatter, or LSP proxy.
 
 ### Phabel ([`phabelio/phabel`](https://github.com/phabelio/phabel))
 
@@ -139,8 +157,9 @@ A functional, Clojure/Janet-inspired **Lisp dialect** that compiles to PHP, brin
 
 ---
 
-## 5. Language-Level Proposals (Historical Context)
+## 5. Archived Projects & Language-Level Proposals
 
+* **PXP (`pxp-lang/pxp` / `ryangjchandler/pxp`, archived March 2025):** Originally started by Ryan Chandler as a Rust-based PHP superset, parser, formatter, static analyzer, and LSP. It temporarily pivoted in May 2023 to a `nikic/php-parser` transpiler (shipping multi-line short closures as its first feature) before being archived in March 2025, with Chandler concluding that improvements belong in core PHP and existing static analyzers.
 * **`P++` (Zeev Suraski, 2019):** Proposed shipping a strict, BC-break-free sister dialect inside the Zend Engine alongside legacy PHP. It was never adopted.
 * **PHP RFC: Bound-Erased Generic Types (2026):** Proposed adding erased `<T>` generic syntax to PHP core (similar to TypeScript and Java), leaving array generics and runtime generic enforcement out of core. It was declined, leaving PHP without native generics.
 
@@ -152,6 +171,7 @@ A functional, Clojure/Janet-inspired **Lisp dialect** that compiles to PHP, brin
 | :--- | :--- |
 | **Concise generics, shapes, callables, short closures, typestates, and IDE support on PHP 8.2+ with no dev build step** | **`typephp/lang` (`.tphp`)** |
 | **Runtime type checking without changing `.php` syntax at all** | **[`typephp/typephp`](/docs/getting-started/installation)** *(DocBlock-only mode)* |
+| **TypeScript-style whole-program compile-time checking plus `async`/`await` & `struct`s (build step)** | **`Tyhp`** *(beta)* |
 | **Build-time monomorphized concrete classes with zero runtime validator dependency** | **`xphp`** |
 | **Standalone native binaries or C++ / assembly speed on a strict PHP subset** | **`swoole/typephp`**, **`elephc`**, or **`KPHP`** |
 | **Writing compiled PHP extensions (`.so` / `.dll`) without raw C** | **`Zephir`** |
