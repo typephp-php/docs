@@ -1,37 +1,43 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
+import { useRoute } from 'vitepress'
 
+const route = useRoute()
+const isLang = computed(() => route.path === '/lang' || route.path.startsWith('/lang/'))
+const repo = computed(() => (isLang.value ? 'typephp-php/lang' : 'typephp-php/typephp'))
 const version = ref<string>('v0.14')
 
-onMounted(async () => {
-  const cached = sessionStorage.getItem('typephp_latest_release')
+async function loadVersion(targetRepo: string, langMode: boolean) {
+  const cacheKey = langMode ? 'typephp_lang_latest_release' : 'typephp_latest_release'
+  version.value = langMode ? 'v0.1' : 'v0.14'
+  const cached = sessionStorage.getItem(cacheKey)
   if (cached) {
     version.value = cached
     return
   }
-
   try {
-    const res = await fetch('https://api.github.com/repos/typephp-php/typephp/releases/latest')
+    const res = await fetch(`https://api.github.com/repos/${targetRepo}/releases/latest`)
     if (res.ok) {
       const data = await res.json()
       if (data?.tag_name && typeof data.tag_name === 'string') {
         version.value = data.tag_name
-        sessionStorage.setItem('typephp_latest_release', data.tag_name)
+        sessionStorage.setItem(cacheKey, data.tag_name)
       }
     }
-  } catch {
-    // Keep default fallback tag
-  }
-})
-</script>
+  } catch {}
+}
 
+watch(repo, (nextRepo) => {
+  if (typeof window !== 'undefined') loadVersion(nextRepo, isLang.value)
+}, { immediate: true })
+</script>
 <template>
   <a
     class="tp-version-pill"
-    href="https://github.com/typephp-php/typephp/releases"
+    :href="`https://github.com/${repo}/releases`"
     target="_blank"
     rel="noopener noreferrer"
-    title="View TypePHP releases on GitHub"
+    :title="`View ${repo} releases on GitHub`"
   >
     {{ version }}
   </a>

@@ -159,6 +159,8 @@ export default withMermaid(
       const isBlogIndex = routePath === 'blog/' || routePath === 'blog' || isBlogPage
       const isBlogArticle = routePath.startsWith('blog/') && !isBlogIndex
       const isDocPage = routePath.startsWith('docs/')
+      const isLangHome = routePath === 'lang/' || routePath === 'lang'
+      const isLangDoc = routePath.startsWith('lang/') && !isLangHome
       const isoDate = toIsoDate(pageData.frontmatter.date)
 
       const headTags: HeadConfig[] = [
@@ -250,6 +252,60 @@ export default withMermaid(
             license: 'https://opensource.org/licenses/MIT',
             targetProduct: { '@id': `${SITE_URL}#software` },
             author: AUTHOR_ENTITY,
+          }
+        )
+      } else if (isLangHome) {
+        jsonLdGraph.push(
+          {
+            '@type': 'SoftwareApplication',
+            '@id': `${SITE_URL}lang/#software`,
+            name: 'TypePHP Lang (.tphp)',
+            alternateName: ['typephp/lang', 'tphp'],
+            operatingSystem: 'Linux, macOS, Windows',
+            applicationCategory: 'DeveloperApplication',
+            softwareRequirements: 'PHP 8.2+, typephp/typephp',
+            description:
+              'Structural .tphp to PHP 8.2+ transpiler, Composer autoloader, AOT builder, PSR-12 formatter, and stdio LSP proxy powered by typephp/typephp.',
+            url: canonicalUrl,
+            downloadUrl: 'https://packagist.org/packages/typephp/lang',
+            installUrl: 'https://packagist.org/packages/typephp/lang',
+            image: `${SITE_URL}og-default.png`,
+            license: 'https://opensource.org/licenses/MIT',
+            isAccessibleForFree: true,
+            isPartOf: { '@id': `${SITE_URL}#website` },
+            author: AUTHOR_ENTITY,
+            offers: {
+              '@type': 'Offer',
+              price: '0',
+              priceCurrency: 'USD',
+            },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+              { '@type': 'ListItem', position: 2, name: 'TypePHP Lang (.tphp)', item: canonicalUrl },
+            ],
+          }
+        )
+      } else if (isLangDoc) {
+        jsonLdGraph.push(
+          {
+            '@type': 'TechArticle',
+            headline: rawTitle,
+            description: pageDescription,
+            url: canonicalUrl,
+            mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
+            author: AUTHOR_ENTITY,
+            about: { '@id': `${SITE_URL}lang/#software` },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+              { '@type': 'ListItem', position: 2, name: 'TypePHP Lang', item: `${SITE_URL}lang/` },
+              { '@type': 'ListItem', position: 3, name: rawTitle, item: canonicalUrl },
+            ],
           }
         )
       } else if (isPlayground) {
@@ -476,6 +532,7 @@ export default withMermaid(
       nav: [
         { text: 'Home', link: '/' },
         { text: 'Documentation', link: '/docs/getting-started/installation' },
+        { text: 'Lang (.tphp)', link: '/lang/' },
         { text: 'Playground', link: '/playground' },
         { text: 'Generics', link: '/docs/generics/class-generics-and-upper-bounds' },
         { text: 'Blog', link: '/blog/' },
