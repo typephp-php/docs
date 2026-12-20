@@ -124,10 +124,10 @@
             <h3 class="tp-first-title">Built Directly on \PhpToken</h3>
             <p class="tp-first-desc">
               Patches only <code>.tphp</code> syntax using non-overlapping byte offsets via
-              <code>PatchSet</code>, injects <code>declare(strict_types=1);</code>, lowers
-              multi-line <code>fn (...) { ... }</code> closures with auto-capture, splits
-              <code>&gt;&gt;</code> virtually for nested generics, and leaves untouched PHP
-              byte-for-byte intact.
+              <code>PatchSet</code>, enforces <code>declare(strict_types=1);</code> (no weak-mode
+              type juggling), lowers multi-line <code>fn (...) { ... }</code> closures with
+              auto-capture, splits <code>&gt;&gt;</code> virtually for nested generics, and leaves
+              untouched PHP byte-for-byte intact.
             </p>
           </article>
           <article class="tp-first-card">

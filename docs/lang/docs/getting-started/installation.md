@@ -88,6 +88,10 @@ Requiring Composer's `vendor/autoload.php` loads `src/bootstrap.php`, which dete
 
 You can freely mix `.php` and `.tphp` files inside the same Composer package. If a compiled `.php` file sits beside a `.tphp` file with the same base name, Composer autoloading symmetrically defers to the `.php` file for both PSR-4 and classmap entries.
 
+::: warning Migrating Existing `.php` Files
+All `.tphp` files automatically enforce `declare(strict_types=1);` and forbid `strict_types=0`. If an existing `.php` file relies on PHP's default weak typing and type juggling (for example, passing numeric strings to `int` parameters), keep it as `.php` until you add explicit casts or clean up those call sites.
+:::
+
 See [Composer Autoloading & Testing](/lang/docs/toolchain/autoloading-and-testing) for details.
 
 ## Next Steps

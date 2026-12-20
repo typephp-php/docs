@@ -119,6 +119,21 @@ All `.tphp` files are strictly typed by default. You do not need to write `decla
 * **Mixed HTML templates / short echo (`<?=`):** Auto-injection is skipped whenever non-shebang HTML precedes `<?php`.
 * **Forbidden declarations:** `declare(strict_types=0);` or invalid values like `declare(strict_types=2);` or `declare(strict_types='1');` raise a `TranspileError` (collected as a diagnostic in tolerant LSP mode).
 
+::: warning Main Divergence from Standard PHP (No Type Juggling)
+Unlike standard `.php` files (which default to weak, coercive typing), every `.tphp` file is strictly typed via `declare(strict_types=1);`. **This is the single biggest behavioral difference when moving code from `.php` to `.tphp`.**
+
+Existing code that relies on PHP's implicit type juggling will throw a `TypeError` once renamed to `.tphp`, including calls to plain PHP built-ins made from inside that file:
+
+```tphp:line-numbers
+// Works in weak-typed .php, throws TypeError in .tphp:
+strlen(12345);           // int given where string expected
+takesInt('42');          // string given where int expected
+takesBool(1);            // int given where bool expected
+```
+
+The only widening PHP's strict mode permits is whole `int` to `float`. Keep legacy code that relies on coercion in `.php` files and adopt `.tphp` incrementally (or add explicit casts like `(string) $id` / `(int) $raw`).
+:::
+
 ## `.tphp` vs. DocBlock-Only `.php`
 
 Because Phase 1 outputs ordinary PHP 8.2+ plus standard PHPDocs, both styles share the exact same runtime behavior:

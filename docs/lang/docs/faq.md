@@ -35,9 +35,11 @@ Yes. In runtime (JIT) and AOT (`tphp build`) modes, every patch preserves the ex
 
 ## Syntax & Type Rules
 
-### Why is `declare(strict_types=0);` forbidden in `.tphp`?
+### Why is `declare(strict_types=0);` forbidden in `.tphp`? Can it break existing PHP code?
 
-`.tphp` files are strictly typed by default. `StrictTypesEnforcer` automatically injects `declare(strict_types=1);` right after `<?php` on line 1 (or below a CLI shebang), strips a leading UTF-8 BOM on pure PHP files, and rejects `declare(strict_types=0);` or invalid `strict_types` values with a `TranspileError`. Mixed HTML templates and short echo (`<?=`) files skip auto-injection.
+Yes, that is the main behavioral divergence from standard PHP. Every `.tphp` file enforces `declare(strict_types=1);` automatically via `StrictTypesEnforcer` (right after `<?php` or below a CLI shebang, stripping a leading UTF-8 BOM on pure PHP files) and rejects `declare(strict_types=0);` or invalid `strict_types` values with a `TranspileError`.
+
+Because `strict_types=1` disables PHP's implicit scalar coercion for calls made inside the file, **renaming legacy `.php` code that relies on type juggling (like passing `'42'` to `int`, `1` to `bool`, or `123` to `strlen()`) to `.tphp` will throw a `TypeError`**. Only whole `int` to `float` widening is allowed. If a file depends on weak typing, keep it as `.php` or cast inputs explicitly before migrating it to `.tphp`. *(Mixed HTML templates and short echo `<?=` files skip auto-injection.)*
 
 ### Why does `.tphp` use `of` instead of `:` or `extends` for upper bounds?
 

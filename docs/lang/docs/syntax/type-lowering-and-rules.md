@@ -60,6 +60,10 @@ if ($intBox instanceof $strBox) {
 if ($box instanceof Box < $limit) {}
 ```
 
+::: warning Strict Types Divergence (`declare(strict_types=1);`)
+`.tphp` automatically injects and enforces `declare(strict_types=1);` on every pure PHP file, disabling PHP's default weak-mode type juggling (only whole `int` to `float` widening is allowed). Renaming legacy `.php` code that relies on implicit coercion (such as `'42'` passed to `int`, `1` to `bool`, or `123` to `strlen()`) to `.tphp` will throw a `TypeError`. See [Quick Start](/lang/docs/getting-started/quick-start) for migration notes.
+:::
+
 ## Forbidden Constructs (`TranspileError extends \ParseError`)
 
 | Forbidden Construct | Reason |
