@@ -70,6 +70,7 @@
             :active-file="activeFile"
             :diagnostics="viewMode === 'source' ? diagnostics : []"
             :wasm-symbols="wasmSymbols"
+            :complete-tphp="completeTphp"
             @update:model-value="onCodeUpdate"
             @run="runCode"
             @save="saveDraftNow"
@@ -241,6 +242,20 @@ let lintTimer: ReturnType<typeof setTimeout> | null = null;
 let busyUiTimer: ReturnType<typeof setTimeout> | null = null;
 let minFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 let lintRevision = 0;
+const pendingCompletes = new Map<number, (v: any) => void>();
+let completeSeq = 0;
+
+function completeTphp(code: string, activeFile: string, files: Record<string, string>, line0: number, utf16Col: number) {
+  return new Promise<any>((resolve) => {
+    if (!worker || !isReady.value) {
+      resolve({ from: 0, to: 0, inTypePosition: false, items: [] });
+      return;
+    }
+    const requestId = ++completeSeq;
+    pendingCompletes.set(requestId, resolve);
+    worker.postMessage({ action: 'COMPLETE', code, activeFile, files, line: line0, character: utf16Col, requestId });
+  });
+}
 let runSequence = 0;
 let activeRunId = 0;
 let lastRunTimestamp = 0;
@@ -682,6 +697,20 @@ function spawnWorker(autoRunOnReady: boolean) {
             onCodeUpdate(data.formattedCode);
           }
           break;
+
+        case 'COMPLETE_RESULT': {
+          const resolveComplete = pendingCompletes.get(data.requestId);
+          if (resolveComplete) {
+            pendingCompletes.delete(data.requestId);
+            resolveComplete({
+              from: typeof data.from === 'number' ? data.from : 0,
+              to: typeof data.to === 'number' ? data.to : 0,
+              inTypePosition: Boolean(data.inTypePosition),
+              items: Array.isArray(data.items) ? data.items : [],
+            });
+          }
+          break;
+        }
 
         case 'LINT_RESULT':
           if (data.file === activeFile.value && data.revision === lintRevision) {

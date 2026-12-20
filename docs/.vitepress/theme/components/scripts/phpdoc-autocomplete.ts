@@ -990,7 +990,7 @@ function makeQuotedValueApply(value: string, quote: string, trailing = '') {
 }
 
 export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContextProvider) {
-  function phpdocCompletionSource(context: CompletionContext): CompletionResult | null {
+  async function phpdocCompletionSource(context: CompletionContext): Promise<CompletionResult | null> {
     const { state, pos, explicit } = context;
     const zone = getCursorZone(state.doc, pos);
 
@@ -1813,6 +1813,50 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       }
     }
 
+    let tphpExtraOptions: Completion[] = [];
+
+    const isActiveTphp = activeFile.toLowerCase().endsWith('.tphp');
+    const isMemberOrVar = /(?:->|\?->|::|\$)[a-zA-Z0-9_]*$/.test(lineBeforeCursor);
+
+    if (zone === 'code' && isActiveTphp && !isMemberOrVar && projectCtx?.completeTphp) {
+      const filesMap = projectCtx.files ?? { [activeFile]: state.doc.toString() };
+      const tphpRes = await projectCtx.completeTphp(
+        state.doc.toString(),
+        activeFile,
+        filesMap,
+        currentLine - 1,
+        pos - lineObj.from
+      );
+      if (tphpRes.items.length > 0) {
+        const mapped: Completion[] = tphpRes.items.map((item) => ({
+          label: item.label,
+          type: item.kind === 25 ? 'type' : 'keyword',
+          detail: item.detail,
+          boost: item.additionalEdits.length > 0 ? 4 : 5,
+          apply: (view, _comp, from, to) => {
+            const changes: ChangeSpec[] = [];
+            let shift = 0;
+            for (const edit of item.additionalEdits) {
+              changes.push(edit);
+              if (edit.from <= from) shift += edit.insert.length - (edit.to - edit.from);
+            }
+            changes.push({ from, to, insert: item.insertText });
+            view.dispatch({
+              changes,
+              selection: { anchor: from + shift + item.insertText.length },
+            });
+          },
+        }));
+        // In `import type` or strict type positions with no word prefix, return directly
+        const isImportLine = /\bimport\s+type\b/.test(lineBeforeCursor);
+        if (isImportLine || (tphpRes.inTypePosition && (explicit || /[<,|&(:\s]$/.test(lineBeforeCursor)))) {
+          return { from: tphpRes.from, options: mapped, validFor: /^[a-zA-Z0-9_-]*$/ };
+        }
+        // Otherwise stash `mapped` and merge with local JS class/function/variable options below
+        tphpExtraOptions = mapped;
+      }
+    }
+
     const callCtx = findEnclosingCallContext(
       state.doc,
       pos,
@@ -1956,6 +2000,8 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
         ...PHP_MAGIC_CONSTANTS,
         ...PHP_KEYWORDS
       );
+
+      options.push(...tphpExtraOptions);
 
       return {
         from: wordMatch.from,

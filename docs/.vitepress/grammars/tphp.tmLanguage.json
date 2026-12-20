@@ -1,0 +1,63 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "tphp",
+  "scopeName": "source.php",
+  "fileTypes": ["tphp"],
+  "patterns": [
+    {
+      "name": "keyword.control.tphp",
+      "match": "\\b(mutates)(?=\\s*(?:<|\\())",
+      "captures": {
+        "1": { "name": "keyword.control.tphp" }
+      }
+    },
+    {
+      "name": "keyword.operator.tphp.out",
+      "match": "\\b(out)(?=\\s+[A-Z\\\\[{(?])"
+    },
+    {
+      "match": "\\b(import)\\s+(type)\\b",
+      "name": "meta.import-type.tphp",
+      "captures": {
+        "1": { "name": "keyword.control.import.tphp" },
+        "2": { "name": "keyword.control.type.tphp" }
+      }
+    },
+    {
+      "match": "\\b(from)\\s+([A-Za-z_\\\\\\\\][A-Za-z0-9_\\\\\\\\]*)",
+      "name": "meta.import-from.tphp",
+      "captures": {
+        "1": { "name": "keyword.control.from.tphp" },
+        "2": { "name": "support.class.tphp" }
+      }
+    },
+    {
+      "match": "^\\s*(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "name": "meta.type-alias.tphp",
+      "captures": {
+        "1": { "name": "keyword.declaration.type.tphp" },
+        "2": { "name": "entity.name.type.alias.tphp" }
+      }
+    },
+    {
+      "name": "keyword.operator.tphp.variance",
+      "match": "\\b(covariant|contravariant)\\b"
+    },
+    {
+      "name": "keyword.operator.tphp.bounds",
+      "match": "\\b(of)\\b(?=[^;{}]*>)"
+    },
+    {
+      "name": "support.type.tphp.refinement",
+      "match": "\\b(?:positive-int|negative-int|non-positive-int|non-negative-int|non-zero-int|unsigned-int|int-mask-of|int-mask|non-empty-lowercase-string|non-empty-uppercase-string|non-empty-string|numeric-string|lowercase-string|uppercase-string|literal-string|truthy-string|non-falsy-string|class-string-map|class-string|interface-string|trait-string|enum-string|callable-string|positive-float|negative-float|non-positive-float|non-negative-float|non-zero-float|finite-float|non-empty-array-list|non-empty-array|non-empty-list|array-key|never-returns|never-return|no-return|pure-callable|static-pure-closure|static-closure|open-resource|closed-resource|key-of|value-of)\\b"
+    },
+    {
+      "name": "punctuation.definition.generic.tphp",
+      "match": ">>|(?<![<>=!])<(?![=>])|(?<![<>=!])>(?![>=])",
+      "captures": {
+        "0": { "name": "punctuation.definition.generic.tphp" }
+      }
+    },
+    { "include": "source.php" }
+  ]
+}

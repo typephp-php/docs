@@ -657,6 +657,129 @@ if (
 echo $code;
 `;
 
+const COMPLETER_PHP = `<?php
+declare(strict_types=1);
+ini_set('html_errors', '0');
+ini_set('display_errors', '0');
+require_once '/typephp/vendor/autoload.php';
+
+function utf8ToUtf16LenC(string $str): int {
+    $len = strlen($str);
+    $utf16 = 0;
+    for ($i = 0; $i < $len; $i++) {
+        $b = ord($str[$i]);
+        if ($b < 0x80) $utf16 += 1;
+        elseif (($b & 0xE0) === 0xC0) { $utf16 += 1; $i += 1; }
+        elseif (($b & 0xF0) === 0xE0) { $utf16 += 1; $i += 2; }
+        elseif (($b & 0xF8) === 0xF0) { $utf16 += 2; $i += 3; }
+    }
+    return $utf16;
+}
+
+function lspPosToUtf16OffsetC(string $text, int $line, int $utf16Char): int {
+    $lines = explode("\\n", $text);
+    $target = max(0, min(count($lines) - 1, $line));
+    $offset = 0;
+    for ($i = 0; $i < $target; $i++) {
+        $offset += utf8ToUtf16LenC($lines[$i]) + 1;
+    }
+    return $offset + max(0, min(utf8ToUtf16LenC($lines[$target] ?? ''), $utf16Char));
+}
+
+$raw = file_exists('/workspace/complete_payload.json') ? file_get_contents('/workspace/complete_payload.json') : false;
+$payload = is_string($raw) ? json_decode($raw, true) : null;
+if (!is_array($payload) || !class_exists(\\TypePHP\\Lang\\Internal\\Lsp\\CompletionEnricher::class)) {
+    echo json_encode(['inTypePosition' => false, 'items' => []]);
+    exit(0);
+}
+
+$activeFile = (string) ($payload['activeFile'] ?? 'playground.tphp');
+$source = str_replace(["\\r\\n", "\\r"], "\\n", (string) ($payload['code'] ?? ''));
+$line = max(0, (int) ($payload['line'] ?? 0));
+$col = max(0, (int) ($payload['character'] ?? 0));
+$filesMap = is_array($payload['files'] ?? null) ? $payload['files'] : [];
+$openBuffers = [];
+foreach ($filesMap as $fName => $fContent) {
+    if (is_string($fContent)) {
+        $openBuffers['/workspace/files/' . ltrim(str_replace('\\\\', '/', $fName), '/')] = str_replace(["\\r\\n", "\\r"], "\\n", $fContent);
+    }
+}
+$absActive = '/workspace/files/' . ltrim(str_replace('\\\\', '/', $activeFile), '/');
+$openBuffers[$absActive] = $source;
+
+\\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::reset();
+\\TypePHP\\Lang\\Internal\\Lsp\\CompletionEnricher::reset();
+\\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::setProjectRoot('/workspace/files');
+\\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::addClassMapPath('/workspace/files');
+
+use TypePHP\\Lang\\Internal\\Lsp\\CompletionEnricher;
+
+$prep = CompletionEnricher::prepareForCompletion($source, $line, $col);
+$cursor = (int) $prep['cursorOffset'];
+$prefix = CompletionEnricher::extractTypePrefix($source, $cursor);
+$fromUtf16 = lspPosToUtf16OffsetC($source, $line, max(0, $col - strlen($prefix)));
+$toUtf16 = lspPosToUtf16OffsetC($source, $line, $col);
+
+$convertEdits = static function (array $item) use ($source): array {
+    $out = [];
+    foreach ($item['additionalTextEdits'] ?? [] as $edit) {
+        if (!isset($edit['range']['start'], $edit['range']['end'])) continue;
+        $out[] = [
+            'from' => lspPosToUtf16OffsetC($source, (int) $edit['range']['start']['line'], (int) $edit['range']['start']['character']),
+            'to' => lspPosToUtf16OffsetC($source, (int) $edit['range']['end']['line'], (int) $edit['range']['end']['character']),
+            'insert' => (string) ($edit['newText'] ?? ''),
+        ];
+    }
+    return [
+        'label' => (string) ($item['label'] ?? ''),
+        'kind' => (int) ($item['kind'] ?? 14),
+        'detail' => (string) ($item['detail'] ?? ''),
+        'insertText' => (string) ($item['insertText'] ?? $item['label'] ?? ''),
+        'additionalEdits' => $out,
+    ];
+};
+
+$importRes = CompletionEnricher::importTypeCompletions($source, $cursor, $absActive, null, $openBuffers);
+if (!empty($importRes['matched'])) {
+    echo json_encode([
+        'from' => $fromUtf16,
+        'to' => $toUtf16,
+        'inTypePosition' => true,
+        'items' => array_map($convertEdits, $importRes['items']),
+    ], JSON_INVALID_UTF8_SUBSTITUTE);
+    exit(0);
+}
+
+$items = [];
+$seen = [];
+$push = static function (array $raw) use (&$items, &$seen, $convertEdits): void {
+    $label = (string) ($raw['label'] ?? '');
+    if ($label === '' || isset($seen[$label])) return;
+    $seen[$label] = true;
+    $items[] = $convertEdits($raw);
+};
+
+if ($prep['inTypePosition'] || $prep['includeLocalSymbols']) {
+    foreach (CompletionEnricher::localTypeSymbolCompletions($source, $cursor, $prefix) as $it) $push($it);
+}
+if ($prep['inTypePosition']) {
+    foreach (CompletionEnricher::builtinTypeCompletionItems($prefix) as $it) $push($it);
+}
+if ($prep['inTypePosition'] || $prep['includeLocalSymbols']) {
+    foreach (CompletionEnricher::unimportedAliasCompletions($source, $cursor, $prefix, $seen, $absActive, null, $openBuffers) as $it) $push($it);
+}
+if (!$prep['inTypePosition']) {
+    foreach (CompletionEnricher::contextualKeywordCompletions($source, $cursor, $prefix) as $it) $push($it);
+}
+
+echo json_encode([
+    'from' => $fromUtf16,
+    'to' => $toUtf16,
+    'inTypePosition' => (bool) $prep['inTypePosition'],
+    'items' => $items,
+], JSON_INVALID_UTF8_SUBSTITUTE);
+`;
+
 const LINTER_PHP = `<?php
 declare(strict_types=1);
 
@@ -684,6 +807,76 @@ function utf8ToUtf16Len(string $str): int {
         }
     }
     return $utf16;
+}
+
+function lspPosToUtf16Offset(string $text, int $line, int $utf16Char): int {
+    $lines = explode("\\n", $text);
+    $lineCount = count($lines);
+    if ($lineCount === 0) return 0;
+    $target = max(0, min($lineCount - 1, $line));
+    $offset = 0;
+    for ($i = 0; $i < $target; $i++) {
+        $offset += utf8ToUtf16Len($lines[$i]) + 1;
+    }
+    $lineLen = utf8ToUtf16Len($lines[$target] ?? '');
+    return $offset + max(0, min($lineLen, $utf16Char));
+}
+
+function remapSourceEntriesForFile(
+    string $fileName,
+    $sourceMap,
+    array &$classMeta,
+    array &$workspaceFunctions,
+    array &$workspaceConstants,
+    array &$workspaceTypeAliases
+): void {
+    if ($sourceMap === null) return;
+    $mapLine = static fn(int $line): int => $line > 0
+        ? $sourceMap->toSourcePosition($line - 1, 0, utf16: false)['line'] + 1
+        : $line;
+
+    foreach ($classMeta as &$m) {
+        if (($m['file'] ?? '') === $fileName) {
+            $m['line'] = $mapLine((int) ($m['line'] ?? 1));
+        }
+        foreach (['methodDetails', 'staticMethodDetails', 'propertyDetails', 'staticPropertyDetails', 'constDetails', 'caseDetails'] as $bucket) {
+            if (empty($m[$bucket])) continue;
+            foreach ($m[$bucket] as &$item) {
+                if (($item['file'] ?? '') === $fileName) {
+                    $item['line'] = $mapLine((int) ($item['line'] ?? 1));
+                }
+            }
+            unset($item);
+        }
+    }
+    unset($m);
+
+    foreach ($workspaceFunctions as &$fn) {
+        if (($fn['file'] ?? '') === $fileName) {
+            $fn['line'] = $mapLine((int) ($fn['line'] ?? 1));
+        }
+    }
+    unset($fn);
+
+    foreach ($workspaceConstants as &$c) {
+        if (($c['file'] ?? '') === $fileName) {
+            $c['line'] = $mapLine((int) ($c['line'] ?? 1));
+        }
+    }
+    unset($c);
+
+    foreach ($workspaceTypeAliases as &$a) {
+        if (($a['file'] ?? '') === $fileName) {
+            $a['line'] = $mapLine((int) ($a['line'] ?? 1));
+            if (isset($a['scopeStartLine'])) {
+                $a['scopeStartLine'] = $mapLine((int) $a['scopeStartLine']);
+            }
+            if (isset($a['scopeEndLine'])) {
+                $a['scopeEndLine'] = $mapLine((int) $a['scopeEndLine']);
+            }
+        }
+    }
+    unset($a);
 }
 
 function lineBoundsByte(string $source, int $targetLine): array {
@@ -3721,6 +3914,74 @@ if (trim($source) === '') {
 }
 
 $source = str_replace(["\\r\\n", "\\r"], "\\n", $source);
+$originalSource = $source;
+$originalTotalUtf16 = utf8ToUtf16Len($originalSource);
+$activeIsTphp = str_ends_with(strtolower($activeFile), '.tphp');
+$activeSourceMap = null;
+$hasTphpSyntaxError = false;
+$prefixedOpenBuffers = [];
+foreach ($allFiles as $fName => $fContent) {
+    if (is_string($fContent)) {
+        $prefixedOpenBuffers['/workspace/files/' . ltrim(str_replace('\\\\', '/', $fName), '/')] = str_replace(["\\r\\n", "\\r"], "\\n", $fContent);
+    }
+}
+$absActiveFile = '/workspace/files/' . ltrim(str_replace('\\\\', '/', $activeFile), '/');
+$prefixedOpenBuffers[$absActiveFile] = $originalSource;
+
+if (class_exists(\\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::class)) {
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::reset();
+    \\TypePHP\\Lang\\Internal\\Transpiler\\HierarchySymbolScanner::reset();
+    \\TypePHP\\Lang\\Internal\\Lsp\\GenericArityChecker::reset();
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::setProjectRoot('/workspace/files');
+    \\TypePHP\\Lang\\Internal\\Autoload\\TphpAutoloader::addClassMapPath('/workspace/files');
+}
+
+if ($activeIsTphp && class_exists(\\TypePHP\\Lang\\Lang::class)) {
+    $tphpResult = \\TypePHP\\Lang\\Lang::transpileWithMap($originalSource, $absActiveFile, tolerant: true, lspMode: true);
+    $activeSourceMap = $tphpResult->sourceMap;
+    $source = $tphpResult->code;
+    $totalUtf16 = utf8ToUtf16Len($source);
+    if ($tphpResult->hasErrors()) {
+        $hasTphpSyntaxError = true;
+        foreach ($tphpResult->diagnostics as $tphpErr) {
+            $errLine = $tphpErr->sourceLine > 0 ? $tphpErr->sourceLine : max(1, $tphpErr->getLine());
+            [$sb, $eb] = lineBoundsByte($originalSource, $errLine);
+            $from = utf8ToUtf16Len(substr($originalSource, 0, $sb));
+            $to = utf8ToUtf16Len(substr($originalSource, 0, $eb));
+            if ($to <= $from) $to = min($originalTotalUtf16, $from + 1);
+            $diagnostics[] = [
+                'from' => $from,
+                'to' => $to,
+                'severity' => 'error',
+                'source' => 'tphp',
+                'message' => $tphpErr->getMessage(),
+            ];
+        }
+    }
+}
+
+$mapByteRangeToOriginal = function (int $startByte, int $endByteExclusive) use ($originalSource, $originalTotalUtf16, $activeSourceMap): array {
+    if ($activeSourceMap !== null) {
+        $origStart = $activeSourceMap->toSourceOffset(max(0, $startByte), isRangeEnd: false);
+        $origEnd = $activeSourceMap->toSourceOffset(max($startByte, $endByteExclusive), isRangeEnd: $endByteExclusive > $startByte);
+        if ($origEnd < $origStart) $origEnd = $origStart;
+    } else {
+        $origStart = max(0, $startByte);
+        $origEnd = max($origStart, $endByteExclusive);
+    }
+    $from = utf8ToUtf16Len(substr($originalSource, 0, min(strlen($originalSource), $origStart)));
+    $to = utf8ToUtf16Len(substr($originalSource, 0, min(strlen($originalSource), $origEnd)));
+    if ($to <= $from) {
+        $to = min($originalTotalUtf16, $from + 1);
+        if ($to <= $from && $from > 0) $from = $from - 1;
+    }
+    return [$from, $to];
+};
+
+$mapGenLineToOrig = static fn(int $line): int => ($activeSourceMap !== null && $line > 0)
+    ? $activeSourceMap->toSourcePosition($line - 1, 0, utf16: false)['line'] + 1
+    : max(1, $line);
+
 $totalUtf16 = utf8ToUtf16Len($source);
 $isStubFile = str_ends_with($activeFile, '.stub') || str_ends_with($activeFile, '.stub.php');
 $diagnostics = [];
@@ -3749,36 +4010,28 @@ try {
     $errorHandler = new \\PhpParser\\ErrorHandler\\Collecting();
     $ast = $parser->parse($source, $errorHandler);
 
-    foreach ($errorHandler->getErrors() as $err) {
-        $hasSyntaxError = true;
-        $attrs = $err->getAttributes();
-        $startByte = isset($attrs['startFilePos']) && is_int($attrs['startFilePos']) ? $attrs['startFilePos'] : -1;
-        $endByte = isset($attrs['endFilePos']) && is_int($attrs['endFilePos']) ? $attrs['endFilePos'] : -1;
-
-        if ($startByte >= 0) {
-            $from = utf8ToUtf16Len(substr($source, 0, $startByte));
-            $endInclusive = $endByte >= $startByte ? $endByte + 1 : $startByte + 1;
-            $to = utf8ToUtf16Len(substr($source, 0, min(strlen($source), $endInclusive)));
-        } else {
-            [$sb, $eb] = lineBoundsByte($source, max(1, $err->getStartLine()));
-            $from = utf8ToUtf16Len(substr($source, 0, $sb));
-            $to = utf8ToUtf16Len(substr($source, 0, $eb));
-        }
-
-        if ($to <= $from) {
-            $to = min($totalUtf16, $from + 1);
-            if ($to <= $from && $from > 0) {
-                $from = $from - 1;
+    if (!$hasTphpSyntaxError) {
+        foreach ($errorHandler->getErrors() as $err) {
+            $hasSyntaxError = true;
+            $attrs = $err->getAttributes();
+            $startByte = isset($attrs['startFilePos']) && is_int($attrs['startFilePos']) ? $attrs['startFilePos'] : -1;
+            $endByte = isset($attrs['endFilePos']) && is_int($attrs['endFilePos']) ? $attrs['endFilePos'] : -1;
+            if ($startByte >= 0) {
+                $endInclusive = $endByte >= $startByte ? $endByte + 1 : $startByte + 1;
+                [$from, $to] = $mapByteRangeToOriginal($startByte, $endInclusive);
+            } else {
+                [$sb, $eb] = lineBoundsByte($originalSource, $mapGenLineToOrig(max(1, $err->getStartLine())));
+                $from = utf8ToUtf16Len(substr($originalSource, 0, $sb));
+                $to = utf8ToUtf16Len(substr($originalSource, 0, $eb));
             }
+            $diagnostics[] = [
+                'from' => $from,
+                'to' => $to,
+                'severity' => 'error',
+                'source' => $activeIsTphp ? 'tphp-php-syntax' : 'PHP 8.5',
+                'message' => formatSyntaxErrorMessage($err->getRawMessage(), $source, $startByte, $endByte),
+            ];
         }
-
-        $diagnostics[] = [
-            'from' => $from,
-            'to' => $to,
-            'severity' => 'error',
-            'source' => 'PHP 8.5',
-            'message' => formatSyntaxErrorMessage($err->getRawMessage(), $source, $startByte, $endByte),
-        ];
     }
 } catch (\\Throwable $e) {
 }
@@ -3792,11 +4045,25 @@ foreach ($allFiles as $fileName => $fileContent) {
         $stubFilesToIndex[$fileName] = $fileContent;
         continue;
     }
+    $sibRaw = str_replace(["\\r\\n", "\\r"], "\\n", $fileContent);
+    $sibSourceMap = null;
+    if (str_ends_with(strtolower($fileName), '.tphp') && class_exists(\\TypePHP\\Lang\\Lang::class)) {
+        try {
+            $sibRes = \\TypePHP\\Lang\\Lang::transpileWithMap($sibRaw, '/workspace/files/' . $fileName, tolerant: true, lspMode: true);
+            $sibRaw = $sibRes->code;
+            $sibSourceMap = $sibRes->sourceMap;
+        } catch (\\Throwable $e) {
+            continue;
+        }
+    }
     try {
         $eh = new \\PhpParser\\ErrorHandler\\Collecting();
-        $sibAst = $parser->parse(str_replace(["\\r\\n", "\\r"], "\\n", $fileContent), $eh);
+        $sibAst = $parser->parse($sibRaw, $eh);
         if ($sibAst !== null) {
             indexAstIntoWorkspace($sibAst, false, $fileName, $docLexer, $phpDocParser, $workspaceClasses, $workspaceByShort, $classMeta, $workspaceFunctions, $workspaceFnByShort, $workspaceConstants, $workspaceTypeAliases);
+            if ($sibSourceMap !== null) {
+                remapSourceEntriesForFile($fileName, $sibSourceMap, $classMeta, $workspaceFunctions, $workspaceConstants, $workspaceTypeAliases);
+            }
         }
     } catch (\\Throwable $e) {
     }
@@ -3806,6 +4073,9 @@ if ($ast !== null) {
     try {
         indexAstIntoWorkspace($ast, $isStubFile, $activeFile, $docLexer, $phpDocParser, $workspaceClasses, $workspaceByShort, $classMeta, $workspaceFunctions, $workspaceFnByShort, $workspaceConstants, $workspaceTypeAliases);
     } catch (\\Throwable $e) {
+    }
+    if ($activeSourceMap !== null) {
+        remapSourceEntriesForFile($activeFile, $activeSourceMap, $classMeta, $workspaceFunctions, $workspaceConstants, $workspaceTypeAliases);
     }
 }
 
@@ -4004,16 +4274,14 @@ if ($ast !== null) {
                 string $severity,
                 string $message,
                 ?array $quickFix = null
-            ) use ($source, $totalUtf16, &$diagnostics): void {
+            ) use ($mapByteRangeToOriginal, $mapGenLineToOrig, $hasTphpSyntaxError, &$diagnostics): void {
+                if ($hasTphpSyntaxError) return;
                 $attrs = $node->getAttributes();
                 $startByte = isset($attrs['startFilePos']) ? (int) $attrs['startFilePos'] : -1;
                 $endByte = isset($attrs['endFilePos']) ? (int) $attrs['endFilePos'] : -1;
                 if ($startByte < 0) return;
-
-                $from = utf8ToUtf16Len(substr($source, 0, $startByte));
-                $to = utf8ToUtf16Len(substr($source, 0, min(strlen($source), $endByte + 1)));
-                if ($to <= $from) $to = min($totalUtf16, $from + 1);
-
+                $endExcl = $endByte >= $startByte ? $endByte + 1 : $startByte + 1;
+                [$from, $to] = $mapByteRangeToOriginal($startByte, $endExcl);
                 $entry = [
                     'from' => $from,
                     'to' => $to,
@@ -4022,6 +4290,9 @@ if ($ast !== null) {
                     'message' => $message,
                 ];
                 if ($quickFix !== null) {
+                    if (isset($quickFix['line'])) {
+                        $quickFix['line'] = $mapGenLineToOrig((int) $quickFix['line']);
+                    }
                     $entry['quickFix'] = $quickFix;
                 }
                 $diagnostics[] = $entry;
@@ -5301,6 +5572,12 @@ $builtinDocTypes = [
     'list' => true, 'non-empty-list' => true, 'non-empty-array' => true,
     'key-of' => true, 'value-of' => true, 'new' => true, 'stdclass' => true,
     'covariant' => true, 'contravariant' => true,
+    'non-falsy-string' => true,
+    'never-return' => true,
+    'never-returns' => true,
+    'no-return' => true,
+    'static-pure-closure' => true,
+    'non-empty-array-list' => true,
 ];
 
 try {
@@ -5349,6 +5626,7 @@ try {
 
     $tokens = \\PhpToken::tokenize($source);
     foreach ($tokens as $tok) {
+        if ($hasTphpSyntaxError) break;
         if ($tok->id !== T_DOC_COMMENT) {
             continue;
         }
@@ -5458,9 +5736,10 @@ try {
                                 $parts = explode('\\\\', $cleanTarget);
                                 $shortFn = end($parts);
                                 $suggestion = findImportSuggestion($shortFn, $resolvedFn, $workspaceFnByShort, true);
+                                [$from, $to] = $mapByteRangeToOriginal($bStart, $bEnd);
                                 $entry = [
-                                    'from' => utf8ToUtf16Len(substr($source, 0, $bStart)),
-                                    'to' => utf8ToUtf16Len(substr($source, 0, min(strlen($source), $bEnd))),
+                                    'from' => $from,
+                                    'to' => $to,
                                     'severity' => 'warning',
                                     'source' => 'PHPDoc',
                                     'message' => $suggestion !== null
@@ -5472,7 +5751,7 @@ try {
                                         'kind' => 'import-function',
                                         'fqcn' => $suggestion,
                                         'shortName' => $shortFn,
-                                        'line' => $fileLine,
+                                        'line' => $mapGenLineToOrig($fileLine),
                                     ];
                                 }
                                 $diagnostics[] = $entry;
@@ -5506,9 +5785,10 @@ try {
                             $parts = explode('\\\\', $cleanRaw);
                             $shortName = end($parts);
                             $suggestion = findImportSuggestion($shortName, $resolvedCls, $workspaceByShort, false);
+                            [$from, $to] = $mapByteRangeToOriginal($bStart, $bEnd);
                             $entry = [
-                                'from' => utf8ToUtf16Len(substr($source, 0, $bStart)),
-                                'to' => utf8ToUtf16Len(substr($source, 0, min(strlen($source), $bEnd))),
+                                'from' => $from,
+                                'to' => $to,
                                 'severity' => 'warning',
                                 'source' => 'PHPDoc',
                                 'message' => $suggestion !== null
@@ -5520,7 +5800,7 @@ try {
                                     'kind' => 'import',
                                     'fqcn' => $suggestion,
                                     'shortName' => $shortName,
-                                    'line' => $fileLine,
+                                    'line' => $mapGenLineToOrig($fileLine),
                                 ];
                             }
                             $diagnostics[] = $entry;
@@ -5540,9 +5820,10 @@ try {
                             if (preg_match($mPattern, $docLines[$relIdx], $mm, PREG_OFFSET_CAPTURE, $mSearchStart)) {
                                 $bStart = $lineByteOffset + $mm[0][1];
                                 $bEnd = $bStart + strlen($mm[0][0]);
+                                [$from, $to] = $mapByteRangeToOriginal($bStart, $bEnd);
                                 $diagnostics[] = [
-                                    'from' => utf8ToUtf16Len(substr($source, 0, $bStart)),
-                                    'to' => utf8ToUtf16Len(substr($source, 0, min(strlen($source), $bEnd))),
+                                    'from' => $from,
+                                    'to' => $to,
                                     'severity' => 'warning',
                                     'source' => 'PHPDoc',
                                     'message' => "Undefined method {$resolvedCls}::{$imp['fromMethod']}()",
@@ -5722,11 +6003,7 @@ try {
                     continue;
                 }
 
-                $from = utf8ToUtf16Len(substr($source, 0, $foundByteStart));
-                $to = utf8ToUtf16Len(substr($source, 0, min(strlen($source), $foundByteEnd)));
-                if ($to <= $from) {
-                    $to = min($totalUtf16, $from + 1);
-                }
+                [$from, $to] = $mapByteRangeToOriginal($foundByteStart, $foundByteEnd);
 
                 $parts = explode('\\\\', $cleanRaw);
                 $shortName = end($parts);
@@ -5747,7 +6024,7 @@ try {
                         'kind' => 'import',
                         'fqcn' => $suggestion,
                         'shortName' => $shortName,
-                        'line' => $foundLine,
+                        'line' => $mapGenLineToOrig($foundLine),
                     ];
                 }
 
@@ -5845,6 +6122,48 @@ foreach ($referencedBuiltinConstants ?? [] as $bcName) {
             'isBuiltin' => true,
         ];
     }
+}
+
+if ($activeIsTphp && !$hasTphpSyntaxError && class_exists(\\TypePHP\\Lang\\Internal\\Lsp\\GenericArityChecker::class)) {
+    try {
+        foreach (\\TypePHP\\Lang\\Internal\\Lsp\\GenericArityChecker::check($originalSource, $absActiveFile, null, $prefixedOpenBuffers) as $warn) {
+            $r = $warn['range'];
+            $diagnostics[] = [
+                'from' => lspPosToUtf16Offset($originalSource, (int) $r['start']['line'], (int) $r['start']['character']),
+                'to' => lspPosToUtf16Offset($originalSource, (int) $r['end']['line'], (int) $r['end']['character']),
+                'severity' => 'warning',
+                'source' => 'tphp',
+                'message' => (string) $warn['message'],
+            ];
+        }
+    } catch (\\Throwable $e) {
+    }
+    try {
+        foreach (\\TypePHP\\Lang\\Internal\\Lsp\\UnusedTemplateChecker::check($originalSource) as $warn) {
+            $r = $warn['range'];
+            $diagnostics[] = [
+                'from' => lspPosToUtf16Offset($originalSource, (int) $r['start']['line'], (int) $r['start']['character']),
+                'to' => lspPosToUtf16Offset($originalSource, (int) $r['end']['line'], (int) $r['end']['character']),
+                'severity' => 'warning',
+                'source' => 'tphp',
+                'message' => (string) $warn['message'],
+            ];
+        }
+    } catch (\\Throwable $e) {
+    }
+}
+
+if ($activeSourceMap !== null) {
+    foreach ($activeFileScopes as &$sc) {
+        $sc['startLine'] = $mapGenLineToOrig((int) $sc['startLine']);
+        $sc['endLine'] = $mapGenLineToOrig((int) $sc['endLine']);
+    }
+    unset($sc);
+    foreach ($serializedActiveImports as &$imp) {
+        $imp['startLine'] = $mapGenLineToOrig((int) $imp['startLine']);
+        $imp['endLine'] = $mapGenLineToOrig((int) $imp['endLine']);
+    }
+    unset($imp);
 }
 
 echo json_encode([
@@ -5949,6 +6268,21 @@ function normalizeRelPath(name: string): string {
     .replace(/^\/+/, '')
     .replace(/\.\.\//g, '')
     .replace(/\/+/g, '/');
+}
+
+function syncWorkspaceSourceFiles(targetPhp: PHP, filesMap: Record<string, string>) {
+  removeDirectoryRecursive(targetPhp, '/workspace/files');
+  makeDirectory(targetPhp, '/workspace/files');
+  for (const [rawName, content] of Object.entries(filesMap)) {
+    const cleanName = normalizeRelPath(rawName);
+    if (!cleanName) continue;
+    const fullPath = `/workspace/files/${cleanName}`;
+    const lastSlash = fullPath.lastIndexOf('/');
+    if (lastSlash > 0) {
+      makeDirectory(targetPhp, fullPath.slice(0, lastSlash));
+    }
+    targetPhp.writeFile(fullPath, content ?? '');
+  }
 }
 
 function mountWorkspaceFiles(
@@ -6226,6 +6560,7 @@ async function initRuntime(baseUrl: string) {
     php.writeFile('/workspace/transformer.php', TRANSFORMER_PHP);
     php.writeFile('/workspace/linter.php', LINTER_PHP);
     php.writeFile('/workspace/formatter.php', FORMATTER_PHP);
+    php.writeFile('/workspace/completer.php', COMPLETER_PHP);
 
     mountRatio = 1;
     emitProgress('Ready (PHP 8.5 WebAssembly)', true);
@@ -6380,6 +6715,39 @@ async function formatCode(code: string, activeFile: string) {
   }
 }
 
+async function completeCode(
+  code: string,
+  activeFile: string,
+  files: Record<string, string> | undefined,
+  line: number,
+  character: number,
+  requestId: number
+) {
+  if (!php || !isReady) return;
+  try {
+    const resolvedActive = activeFile || 'playground.tphp';
+    const filesMap = files && typeof files === 'object' ? files : { [resolvedActive]: code || '' };
+    syncWorkspaceSourceFiles(php, filesMap);
+    php.writeFile(
+      '/workspace/complete_payload.json',
+      JSON.stringify({ code, activeFile: resolvedActive, files: filesMap, line, character })
+    );
+    const runResult = await php.runStream({ scriptPath: '/workspace/completer.php' });
+    const raw = await runResult.stdoutText;
+    const parsed = JSON.parse(raw || '{}');
+    self.postMessage({
+      type: 'COMPLETE_RESULT',
+      requestId,
+      from: typeof parsed.from === 'number' ? parsed.from : 0,
+      to: typeof parsed.to === 'number' ? parsed.to : 0,
+      inTypePosition: Boolean(parsed.inTypePosition),
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+    });
+  } catch {
+    self.postMessage({ type: 'COMPLETE_RESULT', requestId, from: 0, to: 0, inTypePosition: false, items: [] });
+  }
+}
+
 async function clearReport() {
   if (!php || !isReady) return;
 
@@ -6417,6 +6785,7 @@ async function lintCode(
         files: filesMap,
       })
     );
+    syncWorkspaceSourceFiles(php, filesMap);
     const runResult = await php.runStream({
       scriptPath: '/workspace/linter.php',
     });
@@ -6474,6 +6843,9 @@ self.onmessage = async (event: MessageEvent) => {
       break;
     case 'FORMAT':
       await formatCode(code || '', activeFile || 'playground.tphp');
+      break;
+    case 'COMPLETE':
+      await completeCode(code || '', activeFile || 'playground.tphp', files, event.data.line ?? 0, event.data.character ?? 0, event.data.requestId ?? 0);
       break;
     case 'LINT':
       await lintCode(code || '', activeFile || 'index.php', revision ?? 0, files);

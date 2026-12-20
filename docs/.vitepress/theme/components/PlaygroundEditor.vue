@@ -18,9 +18,11 @@ import { oneLight } from './scripts/theme-one-light';
 import { keymap, tooltips } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
+import { tphpSyntaxHighlighter } from './scripts/tphp-highlighter';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
 import {
   buildImportChangeForLine,
+  type TphpCompletionPayload,
   type WasmProjectSymbols,
 } from './scripts/php-symbol-index';
 import { createPhpdocAutocomplete } from './scripts/phpdoc-autocomplete';
@@ -57,6 +59,13 @@ const props = withDefaults(defineProps<{
   activeFile?: string;
   diagnostics?: EditorDiagnostic[];
   wasmSymbols?: WasmProjectSymbols | null;
+  completeTphp?: (
+    code: string,
+    activeFile: string,
+    files: Record<string, string>,
+    line0: number,
+    utf16Col: number
+  ) => Promise<TphpCompletionPayload>;
 }>(), {
   readOnly: false,
   readOnlyBadge: 'Zero Line-Drift Optimized Transform Code (Read-Only)',
@@ -79,6 +88,8 @@ let view: EditorView | null = null;
 let flashTimer: ReturnType<typeof setTimeout> | null = null;
 const themeCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
+const highlighterCompartment = new Compartment();
+const isActiveTphp = () => Boolean(props.activeFile?.toLowerCase().endsWith('.tphp'));
 const { isDark } = useData();
 
 const baseTheme = EditorView.theme({
@@ -153,11 +164,12 @@ onMounted(() => {
       }),
       linter(null),
       php(),
-      phpdocHighlighter,
+      highlighterCompartment.of(isActiveTphp() ? [phpdocHighlighter, tphpSyntaxHighlighter] : phpdocHighlighter),
       createPhpdocAutocomplete(() => ({
         files: props.projectFiles,
         activeFile: props.activeFile,
         wasmSymbols: props.wasmSymbols,
+        completeTphp: props.completeTphp,
       })),
       createPhpdocGotoDefinition(
         () => ({
@@ -202,6 +214,16 @@ watch(isDark, (newDark) => {
 watch(() => props.fontSize, () => {
   if (view) {
     view.requestMeasure();
+  }
+});
+
+watch(() => props.activeFile, () => {
+  if (view) {
+    view.dispatch({
+      effects: highlighterCompartment.reconfigure(
+        isActiveTphp() ? [phpdocHighlighter, tphpSyntaxHighlighter] : phpdocHighlighter
+      ),
+    });
   }
 });
 

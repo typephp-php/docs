@@ -1,5 +1,19 @@
 import { defineConfig, type HeadConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const configDir = path.dirname(fileURLToPath(import.meta.url))
+const rawTphpGrammar = JSON.parse(
+  fs.readFileSync(path.resolve(configDir, 'grammars/tphp.tmLanguage.json'), 'utf8')
+)
+const tphpLanguage = {
+  ...rawTphpGrammar,
+  name: 'tphp',
+  aliases: ['typephp'],
+  embeddedLangs: ['php', 'html', 'html-derivative'],
+}
 
 const SITE_URL = 'https://typephp.dev/'
 
@@ -489,6 +503,16 @@ export default withMermaid(
 
     markdown: {
       math: true,
+      // Optional: silences the existing `phpstan.neon` fallback warning
+      languageAlias: {
+        neon: 'yaml',
+      },
+      async shikiSetup(shiki) {
+        await shiki.loadLanguage('html')
+        await shiki.loadLanguage('html-derivative')
+        await shiki.loadLanguage('php')
+        await shiki.loadLanguage(tphpLanguage)
+      },
     },
 
     vite: {

@@ -139,6 +139,7 @@
           :active-file="activeFile"
           :diagnostics="diagnostics"
           :wasm-symbols="wasmSymbols"
+          :complete-tphp="(c, f, fs, l, ch) => getTypePHPEngine(site.base || '/').complete(c, f, fs, l, ch)"
           @run="runSnippet"
           @update:model-value="onCodeEdited"
           @navigate="onNavigateToDefinition"
@@ -215,6 +216,7 @@ import {
   type AuditReportDocument
 } from '../presets';
 import { highlightPhp } from '../utils/docblock-highlighter';
+import { highlightTphp } from '../utils/tphp-highlighter';
 import type { WasmProjectSymbols } from './scripts/php-symbol-index';
 import type { DefinitionTarget } from './scripts/phpdoc-goto-definition';
 import PlaygroundConfigPopover from './PlaygroundConfigPopover.vue';
@@ -560,7 +562,7 @@ const sourceLineCount = computed(() => {
 
 const highlightedSourceCode = computed(() => {
   if (!sourceCode.value) return '';
-  return highlightPhp(sourceCode.value);
+  return isActiveTphp.value ? highlightTphp(sourceCode.value) : highlightPhp(sourceCode.value);
 });
 
 const transformedLineCount = computed(() => {

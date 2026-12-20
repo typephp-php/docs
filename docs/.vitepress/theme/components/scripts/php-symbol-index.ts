@@ -350,10 +350,30 @@ export interface WasmProjectSymbols {
   activeFileScopes?: WasmActiveFileScope[];
 }
 
+export interface TphpCompletionPayload {
+  from: number;
+  to: number;
+  inTypePosition: boolean;
+  items: Array<{
+    label: string;
+    kind: number;
+    detail: string;
+    insertText: string;
+    additionalEdits: Array<{ from: number; to: number; insert: string }>;
+  }>;
+}
+
 export interface ProjectContextProvider {
   files?: Record<string, string>;
   activeFile?: string;
   wasmSymbols?: WasmProjectSymbols | null;
+  completeTphp?: (
+    code: string,
+    activeFile: string,
+    files: Record<string, string>,
+    line0: number,
+    utf16Col: number
+  ) => Promise<TphpCompletionPayload>;
 }
 
 export interface ProjectIndex {

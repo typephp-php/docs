@@ -588,6 +588,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { highlightPhp } from '../utils/docblock-highlighter';
+import { highlightTphp } from '../utils/tphp-highlighter';
 
 const installCmd = 'composer require --dev typephp/lang';
 
@@ -664,7 +665,9 @@ $users->add(new Product()); // Throws TypeError on line 21!`;
 const heroView = ref<'source' | 'compiled'>('source');
 const heroActiveCode = computed(() => (heroView.value === 'source' ? heroSource : heroCompiled));
 const heroLineCount = computed(() => heroActiveCode.value.split('\n').length);
-const heroHighlighted = computed(() => highlightPhp(heroActiveCode.value));
+const heroHighlighted = computed(() =>
+  heroView.value === 'source' ? highlightTphp(heroActiveCode.value) : highlightPhp(heroActiveCode.value)
+);
 
 interface SyntaxExample {
   id: string;
@@ -898,7 +901,7 @@ const activeExampleId = ref<string>(examples[0].id);
 const activeExample = computed(() => examples.find((e) => e.id === activeExampleId.value) ?? examples[0]);
 const activeSourceLineCount = computed(() => activeExample.value.source.split('\n').length);
 const activeCompiledLineCount = computed(() => activeExample.value.compiled.split('\n').length);
-const activeSourceHtml = computed(() => highlightPhp(activeExample.value.source));
+const activeSourceHtml = computed(() => highlightTphp(activeExample.value.source));
 const activeCompiledHtml = computed(() => highlightPhp(activeExample.value.compiled));
 
 const configSnippet = `<?php
