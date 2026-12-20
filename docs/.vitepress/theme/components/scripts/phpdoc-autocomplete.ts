@@ -989,6 +989,98 @@ function makeQuotedValueApply(value: string, quote: string, trailing = '') {
   };
 }
 
+function isInsideUnclosedTphpAngle(lineBeforeCursor: string): boolean {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < lineBeforeCursor.length; i++) {
+    const ch = lineBeforeCursor[i];
+    const prev = i > 0 ? lineBeforeCursor[i - 1] : '';
+    const next = lineBeforeCursor[i + 1] ?? '';
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '<' && next !== '=' && next !== '<' && next !== '>' && next !== '?') {
+      if (i === 0 || /[A-Za-z0-9_\]\)\s=(,:\[]/.test(prev)) {
+        depth++;
+      }
+    } else if (ch === '>' && depth > 0 && prev !== '-' && prev !== '=') {
+      depth--;
+    }
+  }
+  return depth > 0;
+}
+
+function buildAllTphpTypeOptions(
+  project: ProjectIndex,
+  localSymbols: FileSymbolIndex,
+  activeBlock: NamespaceBlock,
+  activeFile: string,
+  enclosingClass: IndexedClass | null,
+  currentLine: number
+): Completion[] {
+  const options: Completion[] = [];
+
+  // 1. All project classes/interfaces/traits/enums WITH automatic `use ...;` insertion!
+  for (const cls of project.allClassesByFqcn.values()) {
+    if (cls.isBuiltin) continue;
+    options.push({
+      label: cls.name,
+      type: cls.kind === 'interface' ? 'interface' : 'class',
+      detail: cls.namespace || (cls.sourceFile === activeFile ? cls.kind : cls.sourceFile),
+      boost: 4,
+      apply: makeAutoImportApply(
+        localSymbols,
+        activeBlock,
+        'class',
+        cls.name,
+        cls.fqcn,
+        cls.namespace,
+        false
+      ),
+    });
+  }
+
+  // 2. Active class/file templates & visible type aliases
+  if (enclosingClass) {
+    for (const t of enclosingClass.templateParams) {
+      options.push({ label: t, type: 'type', detail: 'template', boost: 5 });
+    }
+  }
+  for (const t of localSymbols.templates) {
+    options.push({ label: t, type: 'type', detail: 'template', boost: 4 });
+  }
+  for (const [name, alias] of getVisibleTypeAliases(project, activeFile, currentLine)) {
+    options.push({ label: name, type: 'type', detail: alias.signature, boost: 5 });
+  }
+
+  // 3. Built-in PHP classes (TypePHP auto-imported!) + TypePHP refinements + native types
+  options.push(
+    {
+      label: 'TypePHP',
+      type: 'class',
+      detail: 'TypePHP\\TypePHP',
+      boost: 3,
+      apply: makeAutoImportApply(
+        localSymbols,
+        activeBlock,
+        'class',
+        'TypePHP',
+        'TypePHP\\TypePHP',
+        'TypePHP',
+        false
+      ),
+    },
+    ...BUILTIN_CLASSES.filter((c) => c.label !== 'TypePHP'),
+    ...PHPDOC_TYPE_COMPLETIONS,
+    ...NATIVE_RETURN_TYPES
+  );
+
+  return dedupeCompletions(options);
+}
+
 export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContextProvider) {
   async function phpdocCompletionSource(context: CompletionContext): Promise<CompletionResult | null> {
     const { state, pos, explicit } = context;
@@ -1792,42 +1884,33 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
       };
     }
 
-    const inClassDirectBody =
-      enclosingClass !== null && activeScope.kind === 'global';
-    const typeCtx = detectTypeContext(lineBeforeCursor, enclosingClass, inClassDirectBody);
-    if (typeCtx && (explicit || typeCtx.typed.length >= 1)) {
-      const options = buildTypeContextCompletions(
-        typeCtx.kind,
-        project,
-        localSymbols,
-        activeBlock,
-        activeFile,
-        enclosingClass
-      );
-      if (options.length > 0) {
-        return {
-          from: pos - typeCtx.typed.length,
-          options,
-          validFor: /^[a-zA-Z0-9_]*$/,
-        };
-      }
-    }
-
-    let tphpExtraOptions: Completion[] = [];
-
     const isActiveTphp = activeFile.toLowerCase().endsWith('.tphp');
     const isMemberOrVar = /(?:->|\?->|::|\$)[a-zA-Z0-9_]*$/.test(lineBeforeCursor);
+    const isUseImportLine = /^\s*use\s+(?:function\s+|const\s+)?/.test(lineBeforeCursor);
+    const isImportTypeLine = /\bimport\s+type\b/.test(lineBeforeCursor);
+    let tphpExtraOptions: Completion[] = [];
+    let tphpInTypePos =
+      isActiveTphp &&
+      !isMemberOrVar &&
+      !isUseImportLine &&
+      (isInsideUnclosedTphpAngle(lineBeforeCursor) ||
+        /\bmutates\s+[<a-zA-Z0-9_-]*$/.test(lineBeforeCursor) ||
+        /\bof\s+[a-zA-Z0-9_\\-]*$/.test(lineBeforeCursor) ||
+        /\bout\s+[a-zA-Z0-9_\\-]*$/.test(lineBeforeCursor) ||
+        /\btype\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^>]*>)?\s*=\s*[a-zA-Z0-9_\\-]*$/.test(lineBeforeCursor) ||
+        /\)\s*:\s*\??[a-zA-Z0-9_\\|&-]*$/.test(lineBeforeCursor));
 
-    if (zone === 'code' && isActiveTphp && !isMemberOrVar && projectCtx?.completeTphp) {
-      const filesMap = projectCtx.files ?? { [activeFile]: state.doc.toString() };
-      const tphpRes = await projectCtx.completeTphp(
-        state.doc.toString(),
-        activeFile,
-        filesMap,
-        currentLine - 1,
-        pos - lineObj.from
-      );
-      if (tphpRes.items.length > 0) {
+    if (zone === 'code' && isActiveTphp && !isMemberOrVar && !isUseImportLine && projectCtx?.completeTphp) {
+      try {
+        const filesMap = projectCtx.files ?? { [activeFile]: state.doc.toString() };
+        const tphpRes = await projectCtx.completeTphp(
+          state.doc.toString(),
+          activeFile,
+          filesMap,
+          currentLine - 1,
+          pos - lineObj.from
+        );
+        if (tphpRes.inTypePosition) tphpInTypePos = true;
         const mapped: Completion[] = tphpRes.items.map((item) => ({
           label: item.label,
           type: item.kind === 25 ? 'type' : 'keyword',
@@ -1847,13 +1930,45 @@ export function createPhpdocAutocomplete(getProjectContext?: () => ProjectContex
             });
           },
         }));
-        // In `import type` or strict type positions with no word prefix, return directly
-        const isImportLine = /\bimport\s+type\b/.test(lineBeforeCursor);
-        if (isImportLine || (tphpRes.inTypePosition && (explicit || /[<,|&(:\s]$/.test(lineBeforeCursor)))) {
+
+        // ONLY early-return for `import type` lines (where CompletionEnricher handles `from Source;`)
+        if (isImportTypeLine && mapped.length > 0) {
           return { from: tphpRes.from, options: mapped, validFor: /^[a-zA-Z0-9_-]*$/ };
         }
-        // Otherwise stash `mapped` and merge with local JS class/function/variable options below
         tphpExtraOptions = mapped;
+      } catch {}
+    }
+
+    if (zone === 'code' && isActiveTphp && tphpInTypePos) {
+      const typeWord = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_-]*/);
+      const from = typeWord ? typeWord.from : pos;
+      const merged = dedupeCompletions([
+        ...tphpExtraOptions,
+        ...buildAllTphpTypeOptions(project, localSymbols, activeBlock, activeFile, enclosingClass, currentLine),
+      ]);
+      if (merged.length > 0) {
+        return { from, options: merged, validFor: /^[a-zA-Z0-9_-]*$/ };
+      }
+    }
+
+    const inClassDirectBody =
+      enclosingClass !== null && activeScope.kind === 'global';
+    const typeCtx = detectTypeContext(lineBeforeCursor, enclosingClass, inClassDirectBody);
+    if (typeCtx && (explicit || typeCtx.typed.length >= 1)) {
+      const options = buildTypeContextCompletions(
+        typeCtx.kind,
+        project,
+        localSymbols,
+        activeBlock,
+        activeFile,
+        enclosingClass
+      );
+      if (options.length > 0) {
+        return {
+          from: pos - typeCtx.typed.length,
+          options,
+          validFor: /^[a-zA-Z0-9_]*$/,
+        };
       }
     }
 

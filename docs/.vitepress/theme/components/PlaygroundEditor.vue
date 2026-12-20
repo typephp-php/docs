@@ -18,7 +18,7 @@ import { oneLight } from './scripts/theme-one-light';
 import { keymap, tooltips } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
-import { tphpSyntaxHighlighter } from './scripts/tphp-highlighter';
+import { tphpFullHighlighter } from './scripts/tphp-highlighter';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
 import {
   buildImportChangeForLine,
@@ -59,7 +59,7 @@ const props = withDefaults(defineProps<{
   activeFile?: string;
   diagnostics?: EditorDiagnostic[];
   wasmSymbols?: WasmProjectSymbols | null;
-  completeTphp?: (
+  tphpComplete?: (
     code: string,
     activeFile: string,
     files: Record<string, string>,
@@ -74,6 +74,7 @@ const props = withDefaults(defineProps<{
   activeFile: undefined,
   diagnostics: () => [],
   wasmSymbols: null,
+  tphpComplete: undefined,
 });
 
 const emit = defineEmits<{
@@ -88,8 +89,12 @@ let view: EditorView | null = null;
 let flashTimer: ReturnType<typeof setTimeout> | null = null;
 const themeCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
+const languageCompartment = new Compartment();
 const highlighterCompartment = new Compartment();
 const isActiveTphp = () => Boolean(props.activeFile?.toLowerCase().endsWith('.tphp'));
+const tphpLanguageSupport = EditorState.languageData.of(() => [
+  { commentTokens: { line: '//', block: { open: '/*', close: '*/' } } },
+]);
 const { isDark } = useData();
 
 const baseTheme = EditorView.theme({
@@ -120,6 +125,8 @@ const baseTheme = EditorView.theme({
   '.cm-php-property, .cm-php-property *': { color: '#cbd3dd !important', fontWeight: '500 !important' },
   '.cm-phpdoc-primitive, .cm-phpdoc-primitive *': { color: '#56b6c2 !important', fontWeight: '600 !important', fontStyle: 'normal !important' },
   '.cm-php-keyword, .cm-php-keyword *': { color: '#c678dd !important', fontWeight: '600 !important' },
+  '.cm-php-comment, .cm-php-comment *': { color: '#5c6370 !important', fontStyle: 'italic !important' },
+  '.cm-php-const, .cm-php-const *': { color: '#d19a66 !important', fontWeight: '600 !important' },
 });
 
 onMounted(() => {
@@ -163,13 +170,13 @@ onMounted(() => {
         },
       }),
       linter(null),
-      php(),
-      highlighterCompartment.of(isActiveTphp() ? [phpdocHighlighter, tphpSyntaxHighlighter] : phpdocHighlighter),
+      languageCompartment.of(isActiveTphp() ? tphpLanguageSupport : php()),
+      highlighterCompartment.of(isActiveTphp() ? tphpFullHighlighter : phpdocHighlighter),
       createPhpdocAutocomplete(() => ({
         files: props.projectFiles,
         activeFile: props.activeFile,
         wasmSymbols: props.wasmSymbols,
-        completeTphp: props.completeTphp,
+        completeTphp: props.tphpComplete,
       })),
       createPhpdocGotoDefinition(
         () => ({
@@ -219,10 +226,12 @@ watch(() => props.fontSize, () => {
 
 watch(() => props.activeFile, () => {
   if (view) {
+    const tphp = isActiveTphp();
     view.dispatch({
-      effects: highlighterCompartment.reconfigure(
-        isActiveTphp() ? [phpdocHighlighter, tphpSyntaxHighlighter] : phpdocHighlighter
-      ),
+      effects: [
+        languageCompartment.reconfigure(tphp ? tphpLanguageSupport : php()),
+        highlighterCompartment.reconfigure(tphp ? tphpFullHighlighter : phpdocHighlighter),
+      ],
     });
   }
 });
@@ -524,6 +533,17 @@ defineExpose({
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-primitive),
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-primitive) * {
   color: #0184bc !important;
+  font-weight: 600 !important;
+}
+
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-comment),
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-comment) * {
+  color: #a0a1a7 !important;
+  font-style: italic !important;
+}
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-const),
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-const) * {
+  color: #986801 !important;
   font-weight: 600 !important;
 }
 

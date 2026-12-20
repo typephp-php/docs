@@ -3916,6 +3916,10 @@ if (trim($source) === '') {
 $source = str_replace(["\\r\\n", "\\r"], "\\n", $source);
 $originalSource = $source;
 $originalTotalUtf16 = utf8ToUtf16Len($originalSource);
+$totalUtf16 = $originalTotalUtf16;
+$isStubFile = str_ends_with($activeFile, '.stub') || str_ends_with($activeFile, '.stub.php');
+$diagnostics = []; // <-- MUST come BEFORE $activeIsTphp appends errors!
+
 $activeIsTphp = str_ends_with(strtolower($activeFile), '.tphp');
 $activeSourceMap = null;
 $hasTphpSyntaxError = false;
@@ -3983,8 +3987,6 @@ $mapGenLineToOrig = static fn(int $line): int => ($activeSourceMap !== null && $
     : max(1, $line);
 
 $totalUtf16 = utf8ToUtf16Len($source);
-$isStubFile = str_ends_with($activeFile, '.stub') || str_ends_with($activeFile, '.stub.php');
-$diagnostics = [];
 
 [$docLexer, $phpDocParser, $docTypeParser] = createDocParser();
 $parser = createPhpParser();
@@ -5626,7 +5628,9 @@ try {
 
     $tokens = \\PhpToken::tokenize($source);
     foreach ($tokens as $tok) {
-        if ($hasTphpSyntaxError) break;
+        if ($isStubFile || $hasTphpSyntaxError) {
+            continue;
+        }
         if ($tok->id !== T_DOC_COMMENT) {
             continue;
         }
@@ -6796,7 +6800,10 @@ async function lintCode(
       scriptPath: '/workspace/linter.php',
     });
 
-    const rawJson = await runResult.stdoutText;
+    const [rawJson, lintStderr] = await Promise.all([
+      runResult.stdoutText,
+      runResult.stderrText,
+    ]);
     let diagnostics: any[] = [];
     let symbols: any = null;
     try {
@@ -6814,7 +6821,12 @@ async function lintCode(
           symbols = parsed.symbols;
         }
       }
-    } catch {}
+    } catch (err) {
+      console.error('[tphp LINT_PHP invalid JSON]', { activeFile, lintStderr, rawJson, err });
+    }
+    if (lintStderr && lintStderr.trim()) {
+      console.warn('[tphp LINT_PHP stderr]', lintStderr);
+    }
 
     self.postMessage({
       type: 'LINT_RESULT',
@@ -6835,7 +6847,7 @@ async function lintCode(
 }
 
 self.onmessage = async (event: MessageEvent) => {
-  const { action, code, files, activeFile, entryFile, revision, runId, baseUrl, config } = event.data;
+  const { action, code, files, activeFile, entryFile, revision, requestId, line, character, runId, baseUrl, config } = event.data;
 
   switch (action) {
     case 'INIT':
@@ -6851,7 +6863,7 @@ self.onmessage = async (event: MessageEvent) => {
       await formatCode(code || '', activeFile || 'playground.tphp');
       break;
     case 'COMPLETE':
-      await completeCode(code || '', activeFile || 'playground.tphp', files, event.data.line ?? 0, event.data.character ?? 0, event.data.requestId ?? 0);
+      await completeCode(code || '', activeFile || 'playground.tphp', files, line ?? 0, character ?? 0, requestId ?? 0);
       break;
     case 'LINT':
       await lintCode(code || '', activeFile || 'index.php', revision ?? 0, files);

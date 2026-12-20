@@ -70,7 +70,7 @@
             :active-file="activeFile"
             :diagnostics="viewMode === 'source' ? diagnostics : []"
             :wasm-symbols="wasmSymbols"
-            :complete-tphp="completeTphp"
+            :tphp-complete="requestTphpCompletion"
             @update:model-value="onCodeUpdate"
             @run="runCode"
             @save="saveDraftNow"
@@ -237,18 +237,39 @@ let lintTimer: ReturnType<typeof setTimeout> | null = null;
 let busyUiTimer: ReturnType<typeof setTimeout> | null = null;
 let minFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 let lintRevision = 0;
-const pendingCompletes = new Map<number, (v: any) => void>();
 let completeSeq = 0;
+const pendingCompletes = new Map<number, (val: any) => void>();
 
-function completeTphp(code: string, activeFile: string, files: Record<string, string>, line0: number, utf16Col: number) {
-  return new Promise<any>((resolve) => {
-    if (!worker || !isReady.value) {
-      resolve({ from: 0, to: 0, inTypePosition: false, items: [] });
-      return;
-    }
-    const requestId = ++completeSeq;
+function clearPendingCompletes() {
+  for (const resolve of pendingCompletes.values()) {
+    resolve({ from: 0, to: 0, inTypePosition: false, items: [] });
+  }
+  pendingCompletes.clear();
+}
+
+function requestTphpCompletion(
+  code: string,
+  file: string,
+  projectFiles: Record<string, string>,
+  line: number,
+  character: number
+): Promise<any> {
+  const activeWorker = worker;
+  if (!activeWorker || !isReady.value) {
+    return Promise.resolve({ from: 0, to: 0, inTypePosition: false, items: [] });
+  }
+  const requestId = ++completeSeq;
+  return new Promise((resolve) => {
     pendingCompletes.set(requestId, resolve);
-    worker.postMessage({ action: 'COMPLETE', code, activeFile, files, line: line0, character: utf16Col, requestId });
+    activeWorker.postMessage({
+      action: 'COMPLETE',
+      requestId,
+      code,
+      activeFile: file,
+      files: JSON.parse(JSON.stringify(projectFiles)),
+      line,
+      character,
+    });
   });
 }
 let runSequence = 0;
@@ -680,12 +701,12 @@ function spawnWorker(autoRunOnReady: boolean) {
           break;
 
         case 'COMPLETE_RESULT': {
-          const resolveComplete = pendingCompletes.get(data.requestId);
-          if (resolveComplete) {
+          const resolver = pendingCompletes.get(data.requestId);
+          if (resolver) {
             pendingCompletes.delete(data.requestId);
-            resolveComplete({
-              from: typeof data.from === 'number' ? data.from : 0,
-              to: typeof data.to === 'number' ? data.to : 0,
+            resolver({
+              from: data.from ?? 0,
+              to: data.to ?? 0,
               inTypePosition: Boolean(data.inTypePosition),
               items: Array.isArray(data.items) ? data.items : [],
             });
@@ -727,6 +748,7 @@ function stopExecution() {
     clearTimeout(minFeedbackTimer);
     minFeedbackTimer = null;
   }
+  clearPendingCompletes();
   if (worker) {
     worker.terminate();
     worker = null;
@@ -1220,6 +1242,7 @@ async function shareSnippet() {
 }
 
 onUnmounted(() => {
+  clearPendingCompletes();
   if (typeof document !== 'undefined') {
     document.documentElement.classList.remove('playground-active');
   }

@@ -139,7 +139,7 @@
           :active-file="activeFile"
           :diagnostics="diagnostics"
           :wasm-symbols="wasmSymbols"
-          :complete-tphp="(c, f, fs, l, ch) => getTypePHPEngine(site.base || '/').complete(c, f, fs, l, ch)"
+          :tphp-complete="(c, f, fs, l, ch) => getTypePHPEngine(site.base || '/').complete(c, f, fs, l, ch)"
           @run="runSnippet"
           @update:model-value="onCodeEdited"
           @navigate="onNavigateToDefinition"
