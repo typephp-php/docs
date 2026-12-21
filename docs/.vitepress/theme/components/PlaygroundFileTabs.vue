@@ -1,9 +1,28 @@
 <template>
   <div class="file-tabs-bar" role="tablist" aria-label="Workspace files">
-    <div class="file-tabs-scroll">
+    <button
+      v-if="canScrollLeft"
+      type="button"
+      class="file-tabs-nav prev"
+      title="Scroll file tabs left"
+      aria-label="Scroll file tabs left"
+      @click="scrollTabs(-1)"
+    >
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+        <polyline points="15 18 9 12 15 6" />
+      </svg>
+    </button>
+
+    <div
+      ref="scrollRef"
+      class="file-tabs-scroll"
+      @scroll="updateScrollState"
+      @wheel="onTabsWheel"
+    >
       <div
         v-for="fileName in fileNames"
         :key="fileName"
+        :data-file="fileName"
         role="tab"
         :aria-selected="activeFile === fileName"
         :draggable="editingFile !== fileName"
@@ -62,7 +81,7 @@
       <button
         type="button"
         class="add-file-btn"
-        title="Add new PHP, .tphp or .stub file"
+        title="Add new .tphp, .php, or .stub file"
         @click="$emit('add')"
       >
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -72,11 +91,24 @@
         <span class="add-file-label">New File</span>
       </button>
     </div>
+
+    <button
+      v-if="canScrollRight"
+      type="button"
+      class="file-tabs-nav next"
+      title="Scroll file tabs right"
+      aria-label="Scroll file tabs right"
+      @click="scrollTabs(1)"
+    >
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+        <polyline points="9 18 15 12 9 6" />
+      </svg>
+    </button>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick } from 'vue';
+import { ref, nextTick, watch, onMounted, onUnmounted } from 'vue';
 
 const props = withDefaults(defineProps<{
   fileNames: string[];
@@ -101,6 +133,79 @@ const renameInputRef = ref<HTMLInputElement[] | null>(null);
 const draggedFile = ref<string | null>(null);
 const dropTarget = ref<string | null>(null);
 const dropSide = ref<'before' | 'after' | null>(null);
+
+const scrollRef = ref<HTMLDivElement | null>(null);
+const canScrollLeft = ref(false);
+const canScrollRight = ref(false);
+let resizeObserver: ResizeObserver | null = null;
+
+function updateScrollState() {
+  const el = scrollRef.value;
+  if (!el) {
+    canScrollLeft.value = false;
+    canScrollRight.value = false;
+    return;
+  }
+  canScrollLeft.value = el.scrollLeft > 2;
+  canScrollRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+}
+
+function scrollTabIntoView(container: HTMLElement, tabEl: HTMLElement) {
+  const cRect = container.getBoundingClientRect();
+  const tRect = tabEl.getBoundingClientRect();
+  if (tRect.left < cRect.left) {
+    container.scrollBy({ left: tRect.left - cRect.left - 8, behavior: 'smooth' });
+  } else if (tRect.right > cRect.right) {
+    container.scrollBy({ left: tRect.right - cRect.right + 8, behavior: 'smooth' });
+  }
+}
+
+function scrollTabs(direction: -1 | 1) {
+  const el = scrollRef.value;
+  if (!el) return;
+  const step = Math.max(160, Math.round(el.clientWidth * 0.6));
+  el.scrollBy({ left: direction * step, behavior: 'smooth' });
+}
+
+function onTabsWheel(e: WheelEvent) {
+  const el = scrollRef.value;
+  if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  if (delta === 0) return;
+  e.preventDefault();
+  el.scrollLeft += delta;
+  updateScrollState();
+}
+
+watch(() => props.fileNames, () => nextTick(updateScrollState), { deep: true });
+watch(() => props.activeFile, (active) => {
+  nextTick(() => {
+    const el = scrollRef.value;
+    if (!el) return;
+    for (const tab of el.querySelectorAll<HTMLElement>('.file-tab')) {
+      if (tab.dataset.file === active) {
+        scrollTabIntoView(el, tab);
+        break;
+      }
+    }
+    updateScrollState();
+  });
+});
+
+onMounted(() => {
+  nextTick(updateScrollState);
+  window.addEventListener('resize', updateScrollState);
+  if (scrollRef.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(updateScrollState);
+    resizeObserver.observe(scrollRef.value);
+  }
+});
+
+onUnmounted(() => {
+  window.removeEventListener('resize', updateScrollState);
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
 
 const isRunnableFile = (name: string) =>
   !name.endsWith('.stub') && !name.endsWith('.stub.php') && !name.startsWith('vendor/');
@@ -250,8 +355,51 @@ defineExpose({ startRename });
   align-items: stretch;
   gap: 2px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
+}
+
+.file-tabs-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 26px;
+  padding: 0;
+  border: none;
+  background: var(--vp-c-bg-mute);
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  z-index: 2;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.file-tabs-nav.prev {
+  border-right: 1px solid var(--vp-c-divider);
+  box-shadow: 4px 0 8px -4px rgba(0, 0, 0, 0.18);
+}
+
+.file-tabs-nav.next {
+  border-left: 1px solid var(--vp-c-divider);
+  box-shadow: -4px 0 8px -4px rgba(0, 0, 0, 0.18);
+}
+
+@media (hover: hover) {
+  .file-tabs-nav:hover {
+    color: var(--vp-c-brand-1);
+    background: var(--vp-c-bg-soft);
+  }
+}
+
+@media (max-width: 640px) {
+  .file-tabs-nav {
+    width: 30px;
+  }
 }
 
 .file-tabs-scroll::-webkit-scrollbar {

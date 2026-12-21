@@ -93,21 +93,57 @@
       </div>
     </div>
 
-    <div v-if="isMultiFile" class="snippet-file-tabs" role="tablist" aria-label="Snippet files">
+    <div v-if="isMultiFile" class="snippet-file-tabs-wrap">
       <button
-        v-for="fileName in fileNames"
-        :key="fileName"
+        v-if="canScrollTabsLeft"
         type="button"
-        role="tab"
-        :aria-selected="activeFile === fileName"
-        :class="['snippet-file-tab', { active: activeFile === fileName }]"
-        @click="selectFile(fileName)"
+        class="snippet-tabs-nav prev"
+        title="Scroll file tabs left"
+        aria-label="Scroll file tabs left"
+        @click="scrollTabs(-1)"
       >
-        <span :class="['snippet-file-dot', getFileKind(fileName)]"></span>
-        <span>{{ fileName }}</span>
-        <span v-if="isTphpFile(fileName)" class="snippet-file-badge tphp">tphp</span>
-        <span v-else-if="isStubFile(fileName)" class="snippet-file-badge stub">stub</span>
-        <span v-else-if="isVendorFile(fileName)" class="snippet-file-badge vendor">vendor</span>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="15 18 9 12 15 6" />
+        </svg>
+      </button>
+
+      <div
+        ref="fileTabsRef"
+        class="snippet-file-tabs"
+        role="tablist"
+        aria-label="Snippet files"
+        @scroll="updateTabsScrollState"
+        @wheel="onTabsWheel"
+      >
+        <button
+          v-for="fileName in fileNames"
+          :key="fileName"
+          :data-file="fileName"
+          type="button"
+          role="tab"
+          :aria-selected="activeFile === fileName"
+          :class="['snippet-file-tab', { active: activeFile === fileName }]"
+          @click="selectFile(fileName)"
+        >
+          <span :class="['snippet-file-dot', getFileKind(fileName)]"></span>
+          <span>{{ fileName }}</span>
+          <span v-if="isTphpFile(fileName)" class="snippet-file-badge tphp">tphp</span>
+          <span v-else-if="isStubFile(fileName)" class="snippet-file-badge stub">stub</span>
+          <span v-else-if="isVendorFile(fileName)" class="snippet-file-badge vendor">vendor</span>
+        </button>
+      </div>
+
+      <button
+        v-if="canScrollTabsRight"
+        type="button"
+        class="snippet-tabs-nav next"
+        title="Scroll file tabs right"
+        aria-label="Scroll file tabs right"
+        @click="scrollTabs(1)"
+      >
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
       </button>
     </div>
 
@@ -309,6 +345,76 @@ const fileNames = computed<string[]>(() => {
 });
 
 const isMultiFile = computed<boolean>(() => fileNames.value.length > 1);
+
+const fileTabsRef = ref<HTMLDivElement | null>(null);
+const canScrollTabsLeft = ref<boolean>(false);
+const canScrollTabsRight = ref<boolean>(false);
+let tabsResizeObserver: ResizeObserver | null = null;
+
+function updateTabsScrollState() {
+  const el = fileTabsRef.value;
+  if (!el) {
+    canScrollTabsLeft.value = false;
+    canScrollTabsRight.value = false;
+    return;
+  }
+  canScrollTabsLeft.value = el.scrollLeft > 2;
+  canScrollTabsRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+}
+
+function scrollTabIntoView(container: HTMLElement, tabEl: HTMLElement) {
+  const cRect = container.getBoundingClientRect();
+  const tRect = tabEl.getBoundingClientRect();
+  if (tRect.left < cRect.left) {
+    container.scrollBy({ left: tRect.left - cRect.left - 8, behavior: 'smooth' });
+  } else if (tRect.right > cRect.right) {
+    container.scrollBy({ left: tRect.right - cRect.right + 8, behavior: 'smooth' });
+  }
+}
+
+function scrollTabs(direction: -1 | 1) {
+  const el = fileTabsRef.value;
+  if (!el) return;
+  const step = Math.max(140, Math.round(el.clientWidth * 0.6));
+  el.scrollBy({ left: direction * step, behavior: 'smooth' });
+}
+
+function onTabsWheel(e: WheelEvent) {
+  const el = fileTabsRef.value;
+  if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  if (delta === 0) return;
+  e.preventDefault();
+  el.scrollLeft += delta;
+  updateTabsScrollState();
+}
+
+watch(
+  fileTabsRef,
+  (el) => {
+    if (tabsResizeObserver) {
+      tabsResizeObserver.disconnect();
+      tabsResizeObserver = null;
+    }
+    if (!el) {
+      canScrollTabsLeft.value = false;
+      canScrollTabsRight.value = false;
+      return;
+    }
+    nextTick(updateTabsScrollState);
+    if (typeof ResizeObserver !== 'undefined') {
+      tabsResizeObserver = new ResizeObserver(() => {
+        updateTabsScrollState();
+      });
+      tabsResizeObserver.observe(el);
+    }
+  },
+  { flush: 'post' }
+);
+
+watch(fileNames, () => {
+  nextTick(updateTabsScrollState);
+});
 
 const isTphpMode = computed<boolean>(() =>
   props.lang === 'tphp' ||
@@ -550,6 +656,9 @@ onMounted(() => {
   if (props.defaultView === 'transformed' || props.defaultView === 'compiled') {
     loadTransformOutput(props.defaultView);
   }
+
+  window.addEventListener('resize', updateTabsScrollState);
+  nextTick(updateTabsScrollState);
 });
 
 onUnmounted(() => {
@@ -563,6 +672,11 @@ onUnmounted(() => {
   if (unsubscribeStatus) {
     unsubscribeStatus();
     unsubscribeStatus = null;
+  }
+  window.removeEventListener('resize', updateTabsScrollState);
+  if (tabsResizeObserver) {
+    tabsResizeObserver.disconnect();
+    tabsResizeObserver = null;
   }
 });
 
@@ -610,6 +724,17 @@ function selectFile(fileName: string) {
   if (currentView.value === 'transformed' || currentView.value === 'compiled') {
     loadTransformOutput(currentView.value);
   }
+  nextTick(() => {
+    const container = fileTabsRef.value;
+    if (!container) return;
+    for (const btn of container.querySelectorAll<HTMLButtonElement>('.snippet-file-tab')) {
+      if (btn.dataset.file === fileName) {
+        scrollTabIntoView(container, btn);
+        break;
+      }
+    }
+    updateTabsScrollState();
+  });
 }
 
 function toggleEditView() {
@@ -975,18 +1100,68 @@ function copyCode() {
   box-sizing: border-box;
 }
 
+.snippet-file-tabs-wrap {
+  display: flex;
+  align-items: stretch;
+  background: var(--vp-c-bg-alt);
+  border-bottom: 1px solid var(--vp-c-divider);
+  min-width: 0;
+  overflow: hidden;
+}
+
 .snippet-file-tabs {
   display: flex;
   align-items: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
-  background: var(--vp-c-bg-alt);
-  border-bottom: 1px solid var(--vp-c-divider);
   padding: 0 6px;
 }
 
 .snippet-file-tabs::-webkit-scrollbar {
   display: none;
+}
+
+.snippet-tabs-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 26px;
+  padding: 0;
+  border: none;
+  background: var(--vp-c-bg-alt);
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  z-index: 2;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.snippet-tabs-nav.prev {
+  border-right: 1px solid var(--vp-c-divider);
+  box-shadow: 4px 0 8px -4px rgba(0, 0, 0, 0.18);
+}
+
+.snippet-tabs-nav.next {
+  border-left: 1px solid var(--vp-c-divider);
+  box-shadow: -4px 0 8px -4px rgba(0, 0, 0, 0.18);
+}
+
+@media (hover: hover) {
+  .snippet-tabs-nav:hover {
+    color: var(--vp-c-brand-1);
+    background: var(--vp-c-bg-soft);
+  }
+}
+
+@media (max-width: 640px) {
+  .snippet-tabs-nav {
+    width: 30px;
+  }
 }
 
 .snippet-file-tab {
