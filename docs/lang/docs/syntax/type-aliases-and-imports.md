@@ -3,6 +3,55 @@ title: "Type Aliases & Imports (type / import type)"
 description: "Declare declaration-scoped, file-scoped, generic, and recursive type aliases in .tphp and import them from classes, functions, or methods."
 ---
 
+<script setup>
+const callableImportFiles = {
+  'index.tphp': `<?php
+
+use function App\\Pricing\\defaultPrice;
+
+import type MoneyAmount from function defaultPrice;
+
+function formatTotal(MoneyAmount $amount): string
+{
+    return "{$amount['cents']} {$amount['currency']}";
+}
+
+class CartService
+{
+    import type MoneyAmount from function defaultPrice;
+    type CartItem = array{sku: non-empty-string, price: MoneyAmount};
+
+    public function addItem(CartItem $item): void
+    {
+        echo "✓ Added {$item['sku']} (" . formatTotal($item['price']) . ")\\n";
+    }
+}
+
+$cart = new CartService();
+$cart->addItem([
+    'sku' => 'BOOK-01',
+    'price' => defaultPrice(),
+]);
+
+echo "\\nPassing negative cents...\\n";
+$cart->addItem([
+    'sku' => 'BOOK-01',
+    'price' => ['cents' => -500, 'currency' => 'USD'],
+]);`,
+
+  'src/Pricing/helpers.tphp': `<?php
+
+namespace App\\Pricing;
+
+type MoneyAmount = array{cents: positive-int, currency: 'USD'|'EUR'};
+
+function defaultPrice(): MoneyAmount
+{
+    return ['cents' => 1000, 'currency' => 'USD'];
+}`,
+}
+</script>
+
 # Type Aliases & Imports (`type` / `import type`)
 
 `.tphp` brings TypeScript-style `type` and `import type` declarations to PHP, hoisting them cleanly to `@phpstan-type` and `@phpstan-import-type` tags while keeping exact 1-to-1 line numbers.
@@ -55,6 +104,10 @@ class OrderService
 
 Top-level aliases work at both file scope and namespace scope, and stay strictly isolated across braced `namespace A { ... } namespace B { ... }` blocks. Forward references and transitive dependencies are resolved via fixed-point prescanning.
 
+::: tip Keep Declaration Bodies Clean
+Place `type` and `import type` above standalone functions and classes at file or namespace scope for clean bodies, and reserve in-body `type` declarations inside methods for method-specific shadowing or closures.
+:::
+
 ### On-Demand Hoisting
 
 When top-level aliases are referenced by a class, anonymous class, function, closure, or arrow function, `.tphp` hoists **only the aliases actually referenced** (plus their transitive dependencies) onto that declaration's docblock:
@@ -104,50 +157,7 @@ Switch to **Compiled** to verify that `Unused` is completely omitted while `User
 
 `import type` works across classes, standalone functions (`from function ...`), and methods (`from Class::method`, `from self::method`, `from parent::method`), with grouped imports and `as` renaming:
 
-<TypePHPSnippet title="CallableImports.tphp" lang="tphp" default-view="source">
-
-```tphp:line-numbers
-<?php
-
-function defaultPrice(): MoneyAmount
-{
-    type MoneyAmount = array{cents: positive-int, currency: 'USD'|'EUR'};
-
-    return ['cents' => 1000, 'currency' => 'USD'];
-}
-
-class CartService
-{
-    public function addItem(CartItem $item): void
-    {
-        import type MoneyAmount from function defaultPrice;
-        type CartItem = array{sku: non-empty-string, price: MoneyAmount};
-
-        echo "✓ Added {$item['sku']} ({$item['price']['cents']} {$item['price']['currency']})\n";
-    }
-
-    public function checkout(list<CartItem> $items): void
-    {
-        import type CartItem from self::addItem;
-
-        foreach ($items as $item) {
-            $this->addItem($item);
-        }
-    }
-}
-
-$cart = new CartService();
-$cart->checkout([
-    ['sku' => 'BOOK-01', 'price' => ['cents' => 2500, 'currency' => 'USD']],
-]);
-
-echo "\nPassing negative cents...\n";
-$cart->checkout([
-    ['sku' => 'BOOK-01', 'price' => ['cents' => -500, 'currency' => 'USD']],
-]);
-```
-
-</TypePHPSnippet>
+<TypePHPSnippet title="CallableImports.tphp" :files="callableImportFiles" />
 
 ## Recursive Type Aliases
 

@@ -59,9 +59,10 @@ use App\Collections\Box;
 use App\Models\User;
 use App\Types\Pricing;
 use function App\firstItem;
-import type Money from Pricing;
 
 class VipBox extends Box<User> {}
+
+import type Money from Pricing;
 
 function charge(Money $amount): void
 {

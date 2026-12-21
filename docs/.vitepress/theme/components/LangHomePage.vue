@@ -730,10 +730,11 @@ use App\\Models\\Product;
 use App\\Models\\User;
 use App\\Types\\Pricing;
 use function App\\firstItem;
-import type Money from Pricing;
 
 // 1. Subclass a standard PSR-4 .php @template class using .tphp syntax
 class VipBox extends Box<User> {}
+
+import type Money from Pricing;
 
 // 2. Import a @phpstan-type alias straight from a standard .php class
 function charge(Money $amount): void
