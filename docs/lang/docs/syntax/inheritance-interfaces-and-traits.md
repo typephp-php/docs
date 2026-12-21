@@ -1,6 +1,6 @@
 ---
 title: "Inheritance, Interfaces & Traits"
-description: "Inherit generic and refined contracts across extends, implements, and use in .tphp without repeating types on concrete child or implementing classes."
+description: "Inherit generic and refined contracts across extends, implements, and use in .tphp without repeating types on concrete child or implementing classes, plus F-bounds, generic traits, and edge cases."
 ---
 
 # Inheritance, Interfaces & Traits
@@ -187,11 +187,11 @@ $a->compareTo(new Cat());
 
 Switch to **Compiled** to verify that `DogCompetitor::compareTo()` emits `/** @param RankedDog $other */ public function compareTo(mixed $other): int`.
 
-::: info Constructors Are Exempt
-`HierarchySymbolScanner` applies contravariance lowering only to non-constructor methods. Constructors always keep their native PHP parameter hints.
+::: info Constructors Are Exempt (Except Promoted Properties)
+`HierarchySymbolScanner` applies parameter contravariance lowering only to non-constructor methods; constructor parameters keep their native PHP hints. However, **promoted constructor properties** (`public int $value`) still follow PHP's property invariance rules automatically when overriding `mixed`/template or untyped ancestor properties.
 :::
 
-## Generic Traits, Aliasing & Conflict Resolution
+## Generic Traits, Aliasing & Interface Fusion
 
 Use `use TraitName<Type>;` directly inside a class or another trait to bind template arguments. Inherited trait contracts stay active across trait method aliasing (`as`), conflict resolution (`insteadof`), and trait-plus-interface fusion:
 
@@ -244,6 +244,110 @@ $service->logItem(new Car());
 
 </TypePHPSnippet>
 
+Generic traits can also share type parameters with interfaces (`implements CacheContract<Dog>` + `use ArrayCacheTrait<Dog>;`) and carry generic property contracts (`private list<T> $entries = []`):
+
+<TypePHPSnippet title="GenericTraitFusion.tphp" lang="tphp" default-view="source">
+
+```tphp:line-numbers
+<?php
+
+class Dog
+{
+    public function __construct(public string $name) {}
+}
+
+class Cat
+{
+    public function __construct(public string $name) {}
+}
+
+interface CacheContract<T>
+{
+    public function store(T $item): void;
+
+    public function latest(): ?T;
+}
+
+trait ArrayCacheTrait<T>
+{
+    private list<T> $entries = [];
+
+    public function store(T $item): void
+    {
+        $this->entries[] = $item;
+    }
+
+    public function latest(): ?T
+    {
+        return $this->entries !== [] ? $this->entries[array_key_last($this->entries)] : null;
+    }
+}
+
+class DogCache implements CacheContract<Dog>
+{
+    use ArrayCacheTrait<Dog>;
+}
+
+$cache = new DogCache();
+$cache->store(new Dog('Rex'));
+echo "✓ Latest cached dog: " . ($cache->latest()?->name ?? 'none') . "\n\n";
+
+echo "Attempting to store Cat into DogCache...\n";
+$cache->store(new Cat('Mittens'));
+```
+
+</TypePHPSnippet>
+
+## F-Bounded Polymorphism & Late Static Binding
+
+`.tphp` supports self-referential **F-bounded generic constraints** (`class FluentEntity<T of FluentEntity<T>>`) combined with PHP's late static binding (`static`) and object cloning (`clone $this`).
+
+Each concrete subclass binds `T` to itself (`Order extends FluentEntity<Order>`), and TypePHP preserves that concrete identity across `static` factory returns, fluent `$this` chains, and cloned instances:
+
+<TypePHPSnippet title="FBoundedFluentEntity.tphp" lang="tphp" default-view="source">
+
+```tphp:line-numbers
+<?php
+
+abstract class FluentEntity<T of FluentEntity<T>>
+{
+    public list<T> $related = [];
+
+    public static function create(): static
+    {
+        return new static();
+    }
+
+    public function link(T $peer): static
+    {
+        $this->related[] = $peer;
+
+        return $this;
+    }
+
+    public function duplicate(): static
+    {
+        return clone $this;
+    }
+}
+
+final class Order extends FluentEntity<Order> {}
+final class Invoice extends FluentEntity<Invoice> {}
+
+$clonedOrder = Order::create()
+    ->link(Order::create())
+    ->duplicate();
+
+echo "✓ Cloned class: " . get_class($clonedOrder) . ", linked orders: " . count($clonedOrder->related) . "\n\n";
+
+echo "Attempting to link an Invoice onto cloned Order...\n";
+$clonedOrder->link(Invoice::create());
+```
+
+</TypePHPSnippet>
+
+Notice how `Order::create()`, `->link(...)`, and `->duplicate()` (`clone $this`) keep `Order`'s `FluentEntity<Order>` binding intact so linking an `Invoice` throws a `\TypeError` immediately.
+
 ## Additional Inheritance Behaviors
 
 Because `.tphp` compiles directly to standard PHP + PHPDoc, you get all of TypePHP's Liskov inheritance features out of the box:
@@ -259,6 +363,28 @@ Because `.tphp` compiles directly to standard PHP + PHPDoc, you get all of TypeP
 | **Anonymous classes** | `new class extends Box<Dog> {}` emits docblocks directly before `class` / `#[Attr]` / `readonly` so `ReflectionClass::getDocComment()` and `nikic/php-parser` inherit `@extends` and `@implements`. |
 | **Method-scoped `import type`** | `import type Out from parent::accept as LocalOut;` walks parents, interfaces, and aliased traits across files. |
 | **Vendor isolation** | Ancestors inside excluded directories (such as `vendor/`) have their inherited DocBlocks ignored unless you opt them in via `include` or override them with `.stub` files. |
+
+## Subtle Edge Cases & Limitations
+
+Keep these PHP and two-phase transpilation boundaries in mind when designing deep hierarchies:
+
+1. **No static Liskov subtype solver during Phase 1 transpilation:**
+   `Transpiler` does not run a whole-program subtype solver on refined or generic types during transpilation. Native PHP checks native LSP (`int`, `Animal`, `\Closure`, property invariance), while TypePHP enforces PHPDoc contracts at runtime.
+   * For example, if `class User implements Comparable<User>` accidentally writes `public function compareTo(Cat $other): int`, `HierarchySymbolScanner` still lowers `Cat` to `mixed` with `@param Cat $other`. Phase 1 will not reject `Cat` vs. `User`; Phase 2 catches mismatches when `compareTo()` runs, and PHPStan (`vendor/bin/phpstan analyse dist/`) catches them statically if you run static analysis on AOT output.
+   * Likewise, narrowing a refined parameter in a child (parent `int $x` -> child `positive-int $x`) compiles natively in PHP (both lower to `int`) and enforces `positive-int` whenever the child method is invoked at runtime.
+
+2. **Template return (`T` -> `mixed`) vs. concrete interface return (`int`):**
+   When a generic trait or base class declares `public function get(): T`, Phase 1 lowers `T` natively to `mixed`. If a concrete class inherits `get(): mixed` directly while implementing a non-generic interface like `interface IntGetter { public function get(): int; }`, **PHP itself throws a fatal compatibility error** because `mixed` is wider than `int` (violating return covariance). Fix this by overriding `public function get(): int` explicitly in the concrete class or returning `mixed` (`/** @return int */`) on `IntGetter`.
+
+3. **Arrow callable (`\Closure`) vs. `callable` on parameter overrides:**
+   `(int) => void` lowers natively to `\Closure`, whereas `callable(int): void` lowers to `callable`. Because `\Closure` is narrower than `callable` in PHP, a child method cannot override a `callable(...)` parameter with `(int) => void` (that narrows the parameter and violates PHP contravariance). Use `(int) => void` on the parent (or `callable(...)` on the child).
+
+4. **Property & hook variance nuances:**
+   * Mutable unhooked properties, `static` properties, multi-property declarations, promoted constructor properties, and PHP 8.4 `{ get; set; }` / `{ set; }` properties are **invariant**: overriding a `mixed` or template `T` ancestor erases the child property (and `set(...)` hook parameter) to `mixed`, and overriding an untyped ancestor (`public $x;`) strips the native hint completely.
+   * Covariant `{ get; }` (get-only) PHP 8.4 hooks preserve narrowed native hints (such as `int` overriding `T`).
+
+5. **Non-autoloaded ancestors:**
+   `HierarchySymbolScanner` locates external ancestors via loaded Reflection, `TphpAutoloader`, and Composer PSR-4 / `classmap` without executing autoloaders. If a child `.tphp` file extends a parent in a non-autoloaded path (loaded only via manual `require` at runtime), `HierarchySymbolScanner` cannot inspect the parent during Phase 1, leaving native parameter hints un-erased. Keep cross-file hierarchies inside Composer PSR-4 or `classmap` paths.
 
 ## Related Documentation
 

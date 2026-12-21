@@ -161,6 +161,52 @@ $dogBox->put(new Cat('Mittens'));
 * **No generic `instanceof`:** Writing `$box instanceof Box<Dog>` throws `TranspileError`. Check `$box instanceof Box` alongside `TypePHP::getGenericType($box)`.
 * **No dynamic class instantiations with `<...>`:** `new $className<int>()` is not supported; use a named class or `new static<T>()`.
 
+## Gradual Adoption: Calling Existing `@template` PHPDoc Code from `.tphp`
+
+You do **not** have to convert existing `.php` classes, functions, or libraries to `.tphp` syntax before calling them with `<...>` generics.
+
+`.tphp` syntax works seamlessly on top of standard `@template`, `@phpstan-template`, and `@psalm-template` PHPDocs:
+
+<TypePHPSnippet title="DocBlockBoxInterop.tphp" lang="tphp" default-view="source">
+
+```tphp:line-numbers
+<?php
+
+/**
+ * Existing PHP class written with standard PHPDoc @template tags.
+ * No conversion to .tphp required!
+ *
+ * @template T
+ */
+class Box
+{
+    /**
+     * @var list<T>
+     */
+    public array $items = [];
+}
+
+$box = new Box<int>();
+$box->items[] = 42;
+echo "✓ Stored int in DocBlock Box<int>: {$box->items[0]}\n\n";
+
+echo "Assigning 'not_an_int' into \$box->items[0]...\n";
+$box->items[0] = 'not_an_int';
+```
+
+</TypePHPSnippet>
+
+Everything in the `.tphp` toolchain interoperates with existing PHPDoc code in both directions:
+
+* **Instantiations & calls:** `new DocBlockBox<int>()`, `docBlockHelper<User>(...)`, and `$collection->map<non-empty-string>(...)` bind `T` in `\WeakMap` memory on plain `.php` `@template` targets.
+* **Inheritance:** `class DogBox extends DocBlockBox<Dog>` and `implements DocBlockRepo<User>` inherit and specialize `.php` `@template` contracts automatically.
+* **Type aliases:** `import type Money from VendorTypes;` imports `@phpstan-type` and `@psalm-type` aliases directly from `.php` files.
+* **IDE & arity linting (`tphp lsp`):** `HoverEnricher` renders `.tphp`-style `<T>` signatures for `.php` vendor classes (such as `MutableArrayList<E>`), `CompletionEnricher` resolves `import type` from `vendor/`, and `GenericArityChecker` validates `<...>` argument counts against `@template` / `@psalm-template` / `@phpstan-template` annotations.
+
+::: info Scope for `vendor/` Packages vs. Project `src/`
+Your own `.php` files under `src/` or `app/` are covered by `'include'` in `typephp.php`, so property writes and internal checks on `@template` `.php` classes are enforced immediately. Third-party packages inside `vendor/` follow TypePHP's `vendor_boundary_only` / stub rules unless you opt them into `'include'` (or use an extension).
+:::
+
 ## Related Documentation
 
 * Runtime reification & `\WeakMap` memory: [Class Generics & Upper Bounds](/docs/generics/class-generics-and-upper-bounds)

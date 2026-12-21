@@ -37,6 +37,11 @@ When `vendor/autoload.php` loads `src/bootstrap.php`, TypePHP Lang detects the a
 `ClassMapScanner` matches only real PHP 8.3+ `namespace` declarations (`namespace Foo;`, `namespace Foo {`, `namespace {`), ignoring relative calls such as `namespace\foo()` and semi-reserved member names (`function namespace()`, `$this->namespace`, `self::namespace`).
 :::
 
+### Bidirectional `.php` and `.tphp` Generics Interop
+
+* **`.tphp` calling `.php`:** `.tphp` files can instantiate (`new Box<int>()`), invoke (`fn<Dog>()`), extend (`extends Box<Dog>`), and `import type` from plain `.php` classes and functions annotated with `@template`, `@phpstan-template`, `@psalm-template`, `@phpstan-type`, and `@psalm-type`.
+* **`.php` calling `.tphp`:** Plain `.php` files can instantiate and pass `.tphp` generic classes using standard `/** @var Box<Dog> */` and `/** @template-bind <Dog> */` docblocks, with full Phase 2 runtime enforcement.
+
 ## Production Autoloading (AOT Without `typephp/lang`)
 
 All PSR-4, `classmap`, and `files` mappings are persisted at build time as static PHP, so there is **zero directory scanning or `.tphp` tokenizing at runtime in production**:

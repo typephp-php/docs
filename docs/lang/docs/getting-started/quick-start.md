@@ -150,6 +150,27 @@ Because Phase 1 outputs ordinary PHP 8.3+ plus standard PHPDocs, both styles sha
 | **Out parameter** | `/** @param-out positive-int $id */ mixed &$id` | `out positive-int &$id` |
 | **Runtime engine** | `typephp/typephp` | `typephp/typephp` *(identical)* |
 
+## Gradual Adoption: `.tphp` Syntax on Existing `@template` PHP Code
+
+You can adopt `.tphp` one file at a time. Existing `.php` classes and functions documented with standard `@template` PHPDocs work immediately with `.tphp` call-site syntax:
+
+```tphp:line-numbers
+<?php
+
+/** @template T */
+class Box
+{
+    /** @var list<T> */
+    public array $items = [];
+}
+
+// Written in .tphp against an ordinary PHPDoc class:
+$box = new Box<int>();
+$box->items[0] = 'not_an_int'; // Throws TypeError: Property Box::$items[0] must be of type int
+```
+
+See [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance) for full `.php` and `.tphp` interop examples.
+
 ## Common Next Commands
 
 ```bash
