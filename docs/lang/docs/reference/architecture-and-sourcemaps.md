@@ -52,6 +52,7 @@ When `tolerant: true`, `Transpiler` uses `PatchSet::checkpoint()` and `rollback(
 * **Multi-line docblock:** Splices tags onto the last `@tag` line (or closing `*/` line when no closing prose follows), or demotes prose-only blocks (`/* ... */ /** @tags */`) cleanly even when prose contains `@` (such as email addresses), with zero added newlines.
 * **Multi-line type bodies:** Collapses internal newlines outside quoted string literals before hoisting, padding original spans inside bodies with exact `\n` / `\r\n` counts.
 * **AOT artifact stamping (`Builder`):** During `tphp build`, pure-PHP compiled outputs are additionally stamped inline right after `declare(strict_types=1);` with `/* @tphp-generated */` (zero line drift; mixed-HTML templates are skipped).
+* **Static-analyzer limitation on squished multi-tag lines:** Because PHPStan, Psalm, and Mago do not currently parse multiple `@tags` placed on the same line (`/** @template T @param T $x @return T */`), use `Lang::transpileWithMap(..., lspMode: true)` when generating temporary files for static analysis tools until multi-tag single-line parsing or a built-in `--multiline-docs` build mode is available.
 
 ### LSP Mode (`expandMultiline: true` via `lspMode: true`)
 
@@ -87,5 +88,9 @@ src/
     └── Cli/                  # CommandRunner, ConfigInitCommand, BuildCommand, CleanCommand,
                               # FmtCommand, RunCommand, LspCommand, ShimInstaller, ShimUninstallCommand
 ```
+
+## Post-v0.1 Roadmap
+
+* `tphp watch` / `tphp build --watch` and a built-in `--multiline-docs` / `SourceMap`-mapped static analysis mode (`phpstan`, `psalm`, `mago` via `lspMode: true`)
 
 

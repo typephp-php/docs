@@ -193,6 +193,57 @@ final class GenerateManifestHook implements AfterBuildHook
 }
 ```
 
+### Running Static Analysis (PHPStan / Psalm / Mago) via `AfterBuildHook`
+
+Because `tphp build` compiles `.tphp` files into standard PHP 8.3+ with PHPDoc annotations, you can run PHPStan, Psalm, or Mago automatically after Phase 1 builds using an `AfterBuildHook` (if the hook throws a `RuntimeException`, `tphp build` exits with code `1`):
+
+```php:line-numbers
+<?php
+
+declare(strict_types=1);
+
+namespace App\Build;
+
+use RuntimeException;
+use TypePHP\Lang\Build\AfterBuildHook;
+
+final class RunPhpStanHook implements AfterBuildHook
+{
+    /**
+     * @param list<string> $emittedFiles
+     */
+    public function afterBuild(array $emittedFiles, ?string $outDir): void
+    {
+        if ($emittedFiles === []) {
+            return;
+        }
+
+        $target = $outDir ?? 'src';
+        $cmd = escapeshellarg(\PHP_BINARY)
+            . ' vendor/bin/phpstan analyse --no-progress '
+            . escapeshellarg($target);
+
+        passthru($cmd, $exitCode);
+
+        if ($exitCode !== 0) {
+            throw new RuntimeException("PHPStan failed on '{$target}' with exit code {$exitCode}.");
+        }
+    }
+}
+```
+
+::: warning Current Limitation: Squished One-Line Multi-Tag DocBlocks
+To preserve exact 1-to-1 line numbers with `.tphp` sources, Phase 1 runtime and AOT output (`tphp build`) squishes multiple generated tags onto a single line:
+
+```php
+/** @template T @param T $x @return T */ function id(mixed $x): mixed
+```
+
+**Static analysis tools (PHPStan, Psalm, and Mago) do not currently support multiple `@tags` squished onto one line**: their PHPDoc parsers treat everything after the first tag as part of the first tag's description text. Native PHP 8.3+ hints and single-tag declarations (`/** @var positive-int */`, `/** @param non-empty-string $s */`) work out of the box, while multi-tag declarations require either future static-analyzer support or expanded multi-line PHPDocs.
+
+**Workaround today / Future roadmap:** You can use the public `Lang::transpileWithMap($source, $file, lspMode: true)` API inside a custom `AfterBuildHook` to emit expanded multi-line PHPDoc files into a separate scratch folder (such as `build/phpstan/`) for static analysis, and map any reported lines back via `SourceMap`. Built-in `--multiline-docs` support for static analysis is planned on the post-v0.1 roadmap.
+:::
+
 ## Proxied TypePHP Runtime Commands
 
 `tphp` proxies TypePHP's `cache:*` and `report:*` commands with `tphp` usage formatting:
