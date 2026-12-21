@@ -110,51 +110,48 @@
         <div class="tp-section-head">
           <span class="tp-kicker">Philosophy</span>
           <h2 class="tp-section-title">
-            Doesn't pretend PHP is a compiled language. Makes PHP stronger on its own terms.
+            Doesn't pretend PHP is a compiled language. Leans into what PHP is actually good at.
           </h2>
           <p class="tp-section-sub">
-            PHP is a dynamic runtime built for the Zend Engine, Composer autoloading, magic
-            methods, and instant edit-and-run iteration.. not an ahead-of-time static binary.
-            <code>typephp/lang</code> does not try to turn PHP into TypeScript, Rust, or C++.
-            It elevates PHP's own capabilities while staying 100% consistent with how PHP's
-            native type system already works.
+            <code>typephp/lang</code> does not apologize for lacking a built-in static type checker
+            or try to turn PHP into TypeScript, Rust, or C++. PHP shines at dynamic runtime
+            behavior, instant iteration, Composer ecosystems, and live boundary enforcement..
+            so <code>.tphp</code> builds straight on those strengths instead of fighting them.
           </p>
         </div>
 
         <div class="tp-first-grid">
           <article class="tp-first-card">
-            <span class="tp-first-index">01 · Still 100% PHP</span>
-            <h3 class="tp-first-title">Not Trying to Be Another Language</h3>
+            <span class="tp-first-index">01 · Unapologetically PHP</span>
+            <h3 class="tp-first-title">Dynamic First, Not a Static Subset</h3>
             <p class="tp-first-desc">
-              No crippled static subset, no forced <code>main()</code> entrypoint, no external
-              C#/Rust/C++ toolchain, and no mandatory dev build watcher. Generators, magic methods,
-              dynamic dispatch, existing <code>.php</code> PHPDocs, and Composer libraries all
-              keep working natively.
+              No crippled static dialect, no forced <code>main()</code> entrypoint, and no static
+              type-checker blocking valid dynamic PHP. Generators, magic methods, dynamic dispatch,
+              and <code>tphp lsp</code> (which intentionally suppresses static mismatch noise) keep
+              expressive PHP working naturally.
             </p>
           </article>
 
           <article class="tp-first-card">
             <span class="tp-first-index">02 · Consistent Runtime Truth</span>
-            <h3 class="tp-first-title">Matches PHP's Own Type System</h3>
+            <h3 class="tp-first-title">Matches PHP's Native Type Model</h3>
             <p class="tp-first-desc">
-              Native PHP enforces parameter, return, and property types <strong>at runtime</strong>
-              when values cross boundaries. Type-erased supersets break that contract:
-              <code>int</code> throws on bad data while <code>Box&lt;int&gt;</code> silently lies.
-              <code>typephp/lang</code> enforces <code>&lt;T&gt;</code>, shapes, refinements,
-              <code>mutates</code>, and <code>out</code> at runtime too, failing with a standard
-              <code>TypeError</code> on the exact 1-to-1 line.
+              Native PHP validates <code>int</code> and <code>User</code> <strong>at runtime</strong>
+              when values cross boundaries. <code>.tphp</code> extends that exact promise to
+              <code>&lt;T&gt;</code> generics, shapes, refinements, <code>mutates</code>, and
+              <code>out</code> params.. guarding live JSON, DB rows, and DI containers with standard
+              <code>TypeError</code>s on exact 1-to-1 lines.
             </p>
           </article>
 
           <article class="tp-first-card">
-            <span class="tp-first-index">03 · Instant PHP Workflow</span>
-            <h3 class="tp-first-title">Edit, Save, Run (Plus Real Interop)</h3>
+            <span class="tp-first-index">03 · Runtime Superpowers</span>
+            <h3 class="tp-first-title">Things Static Languages Struggle With</h3>
             <p class="tp-first-desc">
-              Runs Just-In-Time through PHP's stream wrapper with zero dev compile loop, calls
-              standard <code>@template</code> <code>.php</code> files directly with
-              <code>&lt;T&gt;</code> syntax without <code>.d.ts</code> overlays, and keeps
-              <code>tphp build</code> strictly optional for production (or pairing with PHPStan /
-              Psalm / Mago when you also want offline checks).
+              Leaning into PHP's live heap unlocks in-place <code>mutates</code> typestates across
+              shared aliases, <code>\WeakMap</code> generics surviving untyped <code>mixed</code>
+              boundaries, covariant inspection without variance dogma, instant edit-and-run JIT,
+              and direct <code>&lt;T&gt;</code> calls onto standard <code>.php</code> PHPDocs.
             </p>
           </article>
         </div>

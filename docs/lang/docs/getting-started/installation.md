@@ -39,14 +39,14 @@ When `typephp/lang` is installed in `require-dev` and removed in production (`co
 
 ## Design Philosophy
 
-`typephp/lang` is built around three core principles:
+`typephp/lang` does not apologize for lacking a static ahead-of-time type checker, and it does not pretend PHP is a statically compiled language. Instead, it leans directly into what PHP is actually good at:
 
-1. **Do not pretend PHP is a statically compiled language:**
-   PHP is a dynamic, interpreted language built for the Zend Engine, Composer autoloading, dynamic dispatch, magic methods, and rapid iteration. Rather than forcing your codebase into a restricted static subset or bolting on an external compiler toolchain, `.tphp` stays 100% pure PHP and compiles structurally to standard PHP 8.3+ with PHPDoc annotations.
-2. **Follow PHP's own runtime type consistency:**
-   Native PHP validates parameter, return, and property type declarations **at runtime** when values cross boundaries. `typephp/lang` extends that exact mental model to generics (`\WeakMap` reification), refinements (`positive-int`), array shapes, callables, `mutates` typestates, and `out` parameters. Every violation fails consistently at runtime with a standard `TypeError` pointing to the exact 1-to-1 `.tphp` line number, while `tphp lsp` intentionally suppresses static type-inference noise so you can write expressive dynamic PHP without fighting a static checker.
-3. **Zero mandatory build step during development and prototyping:**
-   Just like plain PHP, you can create, edit, and execute `.tphp` files immediately via JIT transpilation (`StreamWrapper` + `TphpAutoloader`). There is no mandatory compile loop, daemon, or file watcher slowing down prototyping or Pest/PHPUnit runs. Ahead-of-time compilation (`tphp build`) is strictly for production deployment (for example, when keeping `typephp/lang` in `require-dev`).
+1. **Embrace PHP's dynamic runtime instead of replacing it:**
+   PHP is built for the Zend Engine, Composer autoloading, dynamic dispatch, magic methods, and rapid iteration. Rather than trapping your codebase in a static subset or bolting on an external C#/Rust/C++ compiler toolchain, `.tphp` stays 100% PHP and lowers structurally to standard PHP 8.3+ with PHPDoc annotations.
+2. **Stay consistent with how PHP's native type system works:**
+   Native PHP enforces parameter, return, and property types **at runtime** when values cross boundaries. `typephp/lang` extends that exact contract to generics (`\WeakMap` reification), refinements (`positive-int`), array shapes, callables, `mutates` typestates, and `out` parameters. Every violation fails consistently with a standard `TypeError` on the exact 1-to-1 `.tphp` line, while `tphp lsp` intentionally suppresses static type-inference noise so you can write expressive dynamic PHP without fighting a linter.
+3. **Turn PHP's live heap and JIT workflow into an advantage:**
+   Because types live at runtime alongside PHP's garbage-collected objects, you get capabilities static compilers struggle to express cleanly: in-place `mutates` typestates visible across shared aliases, generic bindings that survive untyped `mixed` layers, direct `<T>` calls on standard `@template` `.php` libraries without `.d.ts` overlays, and instant edit-and-run execution via JIT (`StreamWrapper` + `TphpAutoloader`) with `tphp build` kept strictly optional for production.
 
 ## The Two-Phase Pipeline
 
