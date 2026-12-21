@@ -90,14 +90,7 @@ Click **Compiled** in the snippet above and look at `RankedDog::compareTo()` and
 
 ## Multi-Level Override Safety (`HierarchySymbolScanner`)
 
-In PHP, overriding a method whose ancestor parameter is `mixed` or untyped with a narrower native class hint causes a fatal compatibility error.
-
-`HierarchySymbolScanner` solves this automatically with **zero regexes**:
-
-* Pre-scans all declarations in the current file (including **forward-declared** parent classes or interfaces declared below their subclasses).
-* Inspects loaded PHP Reflection and external `.tphp` / `.php` files across the full inheritance chain (`extends`, `implements`, and `use` traits).
-* When a non-constructor method on a named or anonymous class (top-level or nested inside functions, methods, closures, arrows, hooks, or defaults) overrides an ancestor parameter that is natively `mixed` or untyped, the overriding parameter lowers to `mixed` while keeping its full `@param <Type>` PHPDoc contract.
-* Non-overriding methods and constructors keep their native PHP hints.
+`HierarchySymbolScanner` automatically lowers narrowing overridden parameters that would otherwise cause a fatal compatibility error against a `mixed` or untyped ancestor parameter, while preserving the full `@param <Type>` PHPDoc contract. For the full multi-level override rules (forward-declared parents, external `.tphp` / `.php` files, anonymous classes, and constructor exemptions), see [Inheritance, Interfaces & Traits](/lang/docs/syntax/inheritance-interfaces-and-traits).
 
 ::: info Namespace Tracking Safety
 `HierarchySymbolScanner`, `ClassMapScanner`, and `Transpiler` match only real PHP 8.3+ `namespace` declarations (`namespace Foo;`, `namespace Foo {`, `namespace {`). Relative calls like `namespace\foo()` and semi-reserved member names (`function namespace()`, `$this->namespace`, `self::namespace`) never disrupt namespace or `use` resolution.
@@ -161,52 +154,11 @@ $dogBox->put(new Cat('Mittens'));
 * **No generic `instanceof`:** Writing `$box instanceof Box<Dog>` throws `TranspileError`. Check `$box instanceof Box` alongside `TypePHP::getGenericType($box)`.
 * **No dynamic class instantiations with `<...>`:** `new $className<int>()` is not supported; use a named class or `new static<T>()`.
 
-## Gradual Adoption: Calling Existing `@template` PHPDoc Code from `.tphp`
+## Gradual Adoption: Standard PHPDoc `.php` Interop
 
-You do **not** have to convert existing `.php` classes, functions, or libraries to `.tphp` syntax before calling them with `<...>` generics.
+You do **not** have to convert existing `.php` classes, functions, or libraries to `.tphp` before calling them with `<...>` generics. `new DocBlockBox<int>()`, `extends DocBlockBox<Dog>`, `docBlockHelper<User>(...)`, and `import type Money from VendorTypes;` work directly against plain `.php` `@template` and `@phpstan-type` files, and `tphp lsp` renders `.tphp`-style `<T>` hovers for `.php` vendor libraries automatically.
 
-`.tphp` syntax works seamlessly on top of standard `@template`, `@phpstan-template`, and `@psalm-template` PHPDocs:
-
-<TypePHPSnippet title="DocBlockBoxInterop.tphp" lang="tphp" default-view="source">
-
-```tphp:line-numbers
-<?php
-
-/**
- * Existing PHP class written with standard PHPDoc @template tags.
- * No conversion to .tphp required!
- *
- * @template T
- */
-class Box
-{
-    /**
-     * @var list<T>
-     */
-    public array $items = [];
-}
-
-$box = new Box<int>();
-$box->items[] = 42;
-echo "✓ Stored int in DocBlock Box<int>: {$box->items[0]}\n\n";
-
-echo "Assigning 'not_an_int' into \$box->items[0]...\n";
-$box->items[0] = 'not_an_int';
-```
-
-</TypePHPSnippet>
-
-Everything in the `.tphp` toolchain interoperates with existing PHPDoc code in both directions:
-
-* **Instantiations & calls:** `new DocBlockBox<int>()`, `docBlockHelper<User>(...)`, and `$collection->map<non-empty-string>(...)` bind `T` in `\WeakMap` memory on plain `.php` `@template` targets.
-* **Inheritance:** `class DogBox extends DocBlockBox<Dog>` and `implements DocBlockRepo<User>` inherit and specialize `.php` `@template` contracts automatically.
-* **Type aliases:** `import type Money from VendorTypes;` imports `@phpstan-type` and `@psalm-type` aliases directly from `.php` files.
-* **IDE & arity linting (`tphp lsp`):** `HoverEnricher` renders `.tphp`-style `<T>` signatures for `.php` vendor classes (such as `MutableArrayList<E>`), `CompletionEnricher` resolves `import type` from `vendor/`, and `GenericArityChecker` validates `<...>` argument counts against `@template` / `@psalm-template` / `@phpstan-template` annotations.
-* **Built-in PHP & C extensions (`.stub`):** Add standard `.stub` files under `'stubs'` in `typephp.php` to reify and enforce `new ArrayObject<string, Dog>()`, `class DogBox extends \ArrayObject<string, Dog>`, `usort()`, `array_map<...>()`, and C extensions such as `ext-json` or `ext-pdo` directly from `.tphp`.
-
-::: info Scope for `vendor/` Packages vs. Project `src/`
-Your own `.php` files under `src/` or `app/` are covered by `'include'` in `typephp.php`, so property writes and internal checks on `@template` `.php` classes are enforced immediately. Third-party packages inside `vendor/` follow TypePHP's `vendor_boundary_only` / stub rules unless you opt them into `'include'` (or use an extension).
-:::
+See [PHP & PHPDoc Interop](/lang/docs/toolchain/php-interop) for interactive two-way `.php` <-> `.tphp` sandboxes, `strict_types=1` boundary rules, and gradual adoption tips.
 
 ## Related Documentation
 
@@ -216,3 +168,4 @@ Your own `.php` files under `src/` or `app/` are covered by `'include'` in `type
 * Forbidden generic constructs (like `instanceof Box<T>`): [Type Lowering & Forbidden Rules](/lang/docs/syntax/type-lowering-and-rules)
 * How contracts flow down `extends`/`implements`/`use` hierarchies: [Inheritance, Interfaces & Traits](/lang/docs/syntax/inheritance-interfaces-and-traits)
 * Reifying built-in PHP classes, functions & C extensions via `.stub` files: [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs)
+* Two-way .php <-> .tphp interop: [PHP & PHPDoc Interop](/lang/docs/toolchain/php-interop)

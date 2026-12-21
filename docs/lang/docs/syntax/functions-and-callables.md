@@ -117,5 +117,5 @@ $double<positive-int>(-5);
 
 * Multi-line auto-capturing closures: [Multi-Line Short Closures](/lang/docs/syntax/multi-line-short-closures)
 * By-reference & `out` parameters: [Typestates & Out Parameters](/lang/docs/syntax/typestates-and-out-params)
-* Call-site generics & FCCs: [Expressions, Locals & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)
+* Call-site generics & FCCs: [Call-Site Generics, FCCs & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)
 * Runtime callable enforcement: [Callables & Closures](/docs/supported-types/callables-and-closures)

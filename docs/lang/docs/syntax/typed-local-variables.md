@@ -153,6 +153,6 @@ Limitations to keep in mind:
 ## Related Documentation
 
 * Full runtime `@var` behavior: [Inline Variables & Destructuring](/docs/core-concepts/inline-variables)
-* Generic `new`, call-site bindings, FCCs & pipes: [Expressions, Locals & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)
+* Generic `new`, call-site bindings, FCCs & pipes: [Call-Site Generics, FCCs & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)
 * Alias hoisting rules: [Type Aliases & Imports](/lang/docs/syntax/type-aliases-and-imports)
 * Forbidden syntax (`Box<> $b = ...`, unknown hyphenated types): [Type Lowering & Forbidden Rules](/lang/docs/syntax/type-lowering-and-rules)

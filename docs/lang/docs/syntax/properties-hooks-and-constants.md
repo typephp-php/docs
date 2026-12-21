@@ -134,4 +134,4 @@ Click **Compiled** to verify that `StrictNode::$untyped` omits its native hint w
 
 * Runtime property & hook validation: [Class Property Validation & Hooks](/docs/core-concepts/property-validation)
 * Runtime constant contracts & PHP 8.5 static closures: [Constant Contracts](/docs/core-concepts/constant-contracts)
-* Array shape syntax & rest variants: [Expressions, Locals & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)
+* Array shape syntax & rest variants: [Call-Site Generics, FCCs & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)

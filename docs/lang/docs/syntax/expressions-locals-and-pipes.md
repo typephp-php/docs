@@ -1,15 +1,13 @@
 ---
-title: "Expressions, Typed Locals, FCCs & Pipes"
-description: "Typed local variables, cast disambiguation, generic new/call-site expressions, generic first-class callables, PHP 8.5 pipe pipelines, array shapes, and wildcard constants in .tphp."
+title: "Call-Site Generics, FCCs & Pipes"
+description: "Generic new/call-site expressions, generic first-class callables, PHP 8.5 pipe pipelines, array shapes, and wildcard constants in .tphp."
 ---
 
-# Expressions, Typed Locals, FCCs & Pipes
+# Call-Site Generics, FCCs & Pipes
 
 `.tphp` uses direct angle brackets (`<...>`) everywhere: on declarations, `new` expressions, call sites, and first-class callables. There is no turbofish (`::<...>`) syntax and no generic `instanceof`.
 
-## Typed Local Variables
-
-See [Typed Local Variables](/lang/docs/syntax/typed-local-variables) for initialized, uninitialized, and multi-variable typed locals, parenthesized types, cast disambiguation, and control-structure support.
+For statement-start typed locals and cast disambiguation, see [Typed Local Variables](/lang/docs/syntax/typed-local-variables).
 
 ## Generic `new` & Dereferenced Chains
 

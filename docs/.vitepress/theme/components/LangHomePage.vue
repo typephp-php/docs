@@ -242,7 +242,7 @@
               <li>Bind <code>@template</code> <code>.php</code> functions via <code>firstItem&lt;positive-int&gt;(...)</code></li>
               <li><code>import type</code> aliases straight from <code>@phpstan-type</code> / <code>@psalm-type</code></li>
             </ul>
-            <a href="/lang/docs/syntax/generics-and-variance" class="tp-bento-link tl-interop-link">
+            <a href="/lang/docs/toolchain/php-interop" class="tp-bento-link tl-interop-link">
               See PHPDoc interop guide →
             </a>
           </div>
@@ -721,7 +721,7 @@ const demos: DemoItem[] = [
     filename: 'index.tphp + src/ (PSR-4)',
     description:
       'Call standard PSR-4 `.php` classes, functions, and `@phpstan-type` aliases directly from `.tphp` using `<...>` superset syntax (every file under `src/` uses plain PHP + PHPDoc).',
-    docLink: '/lang/docs/syntax/generics-and-variance',
+    docLink: '/lang/docs/toolchain/php-interop',
     files: {
       'index.tphp': `<?php
 
