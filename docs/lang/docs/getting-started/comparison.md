@@ -13,9 +13,9 @@ A major practical divide for PHP developers is **workflow**: many PHP transpiler
 
 ## At a Glance
 
-| Project | Category | Output / Runtime | Mandatory Dev Build Step? | Full PHP 8.2+ Compat? | Generic Strategy | Dedicated LSP / IDE Support | License |
+| Project | Category | Output / Runtime | Mandatory Dev Build Step? | Modern PHP Compat? | Generic Strategy | Dedicated LSP / IDE Support | License |
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
-| **`typephp/lang` (`.tphp`)** | Typed PHP superset | PHP 8.3+ + PHPDoc (Zend Engine) | **No (JIT on the fly)**; AOT `tphp build` optional | **Yes** | Runtime reified (`\WeakMap`) | **Yes** (`tphp lsp`, VS Code, PhpStorm) | MIT |
+| **`typephp/lang` (`.tphp`)** | Typed PHP superset | PHP 8.3+ + PHPDoc (Zend Engine) | **No (JIT on the fly)**; AOT `tphp build` optional | **Yes (PHP 8.3+)** | Runtime reified (`\WeakMap`) | **Yes** (`tphp lsp`, VS Code, PhpStorm) | MIT |
 | **`Tyhp` (`.tyhp`)** *(beta)* | Typed PHP superset | Readable PHP 8.2 to 8.5 + small runtime pkgs | **Yes** (C#/.NET 9 compiler) | Broad (some PHP features restricted) | Compile-time (opt-in runtime checks) | **Yes** (`tyhp language_server`, VS Code, PhpStorm) | Apache-2.0 |
 | **`xphp`** | Generic superset transpiler | Vanilla PHP (Zend Engine) | **Yes** (generates `var/xphp/`; Symfony hooks `cache:warmup`) | Yes (transpiled) | Compile-time monomorphization | **Yes** (PHAR LSP, VS Code, PhpStorm) | MIT |
 | **`mrsuh/php-generics`** | Generic transpiler | Generated PHP in `cache/` | **Yes** (`composer dump-generics`) | Yes (with build step) | Monomorphization or erasure | No | MIT |

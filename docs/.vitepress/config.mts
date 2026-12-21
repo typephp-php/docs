@@ -322,6 +322,37 @@ export default withMermaid(
             ],
           }
         )
+        if (routePath === 'lang/docs/faq') {
+          jsonLdGraph.push({
+            '@type': 'FAQPage',
+            mainEntity: [
+              {
+                '@type': 'Question',
+                name: 'Why is declare(strict_types=0); forbidden in .tphp? Can it break existing PHP code?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Every .tphp file enforces declare(strict_types=1); automatically via StrictTypesEnforcer and rejects strict_types=0 with a TranspileError. Renaming legacy .php code that relies on type juggling (like passing \'42\' to int or 123 to strlen()) to .tphp will throw a TypeError; keep weak-typing-dependent files as .php or cast explicitly.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'Can I install typephp/lang as a require-dev dependency like TypeScript?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Yes. Put typephp/lang in require-dev and run vendor/bin/tphp build --force --strict before uninstalling it (composer install --no-dev). Optionally also require typephp/typephp directly to keep Phase 2 runtime enforcement in production.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'Should I set out_dir to dist or null?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'dist (the default) writes an isolated AOT build tree and emits dist/autoload.php, while null compiles side-by-side .php files next to each .tphp file, ideal for Packagist libraries. Run tphp clean --side-by-side before resuming JIT edits locally.',
+                },
+              },
+            ],
+          })
+        }
       } else if (isPlayground) {
         jsonLdGraph.push(
           {
@@ -693,7 +724,7 @@ export default withMermaid(
             text: 'Integration & Toolchain',
             items: [
               { text: 'Composer Autoloading & Testing', link: '/lang/docs/toolchain/autoloading-and-testing' },
-              { text: 'CLI Commands, Builds & Hooks', link: '/lang/docs/toolchain/cli-and-builds' },
+              { text: 'CLI, AOT Builds & Deployments', link: '/lang/docs/toolchain/cli-and-builds' },
               { text: 'Formatter (tphp fmt)', link: '/lang/docs/toolchain/formatter' },
               { text: 'Extensions (lang.paths)', link: '/lang/docs/toolchain/extensions' },
             ],
@@ -701,13 +732,13 @@ export default withMermaid(
           {
             text: 'IDE & Language Server',
             items: [
-              { text: 'LSP Proxy & Editor Setup', link: '/lang/docs/ide/lsp-and-editors' },
+              { text: 'Editor Plugins & LSP', link: '/lang/docs/ide/lsp-and-editors' },
             ],
           },
           {
             text: 'Reference',
             items: [
-              { text: 'Architecture, Source Maps & Roadmap', link: '/lang/docs/reference/architecture-and-sourcemaps' },
+              { text: 'Architecture & Source Maps', link: '/lang/docs/reference/architecture-and-sourcemaps' },
               { text: 'FAQ', link: '/lang/docs/faq' },
             ],
           },

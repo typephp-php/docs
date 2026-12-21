@@ -76,7 +76,7 @@
         <button
           v-if="isTphpActive"
           :class="['mode-btn', { active: viewMode === 'compiled' }]"
-          title="Inspect Phase 1 transpiled PHP 8.2+ output (1:1 line numbers)"
+          title="Inspect Phase 1 transpiled PHP 8.3+ output (1:1 line numbers)"
           @click="$emit('update:viewMode', 'compiled')"
         >
           <span class="mode-label-desktop">Compiled PHP</span>

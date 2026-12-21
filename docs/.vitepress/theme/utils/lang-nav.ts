@@ -17,7 +17,12 @@ export const LANG_NAV_ITEMS: CustomNavItem[] = [
   {
     text: 'Docs',
     link: '/lang/docs/getting-started/installation',
-    activeMatch: '^/lang/docs/(?!faq(?:/|$))',
+    activeMatch: '^/lang/docs/(?!faq(?:/|$)|toolchain/cli-and-builds(?:/|$))',
+  },
+  {
+    text: 'CLI',
+    link: '/lang/docs/toolchain/cli-and-builds',
+    activeMatch: '^/lang/docs/toolchain/cli-and-builds(?:/|$)',
   },
   {
     text: 'FAQ',
@@ -28,6 +33,11 @@ export const LANG_NAV_ITEMS: CustomNavItem[] = [
     text: 'Playground',
     link: '/playground',
     activeMatch: '^/playground',
+  },
+  {
+    text: 'Blog',
+    link: '/blog/',
+    activeMatch: '^/blog(?:/|$)',
   },
 ];
 

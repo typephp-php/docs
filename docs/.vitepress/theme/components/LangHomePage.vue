@@ -9,19 +9,21 @@
             <span class="tp-eyebrow-dot violet"></span>
             <span>PHP 8.3+</span>
             <span class="tp-eyebrow-sep">·</span>
-            <span>No Dev Build Step</span>
+            <span>PHPDoc Interop</span>
             <span class="tp-eyebrow-sep">·</span>
-            <span>1:1 Line Numbers</span>
+            <span>No Dev Build Step</span>
           </div>
           <h1 class="tp-hero-title">
             <span class="tp-hero-brand">TypePHP Lang</span>
             Typed Syntax for PHP.<br />
-            <span class="tp-gradient-text">Compiled to Strict Runtime Safety.</span>
+            <span class="tp-gradient-text">Native PHPDoc Interop &amp; Runtime Safety.</span>
           </h1>
           <p class="tp-hero-lead">
             Write concise generics, upper bounds, shapes, arrow callables, multi-line
             auto-capturing closures, scoped type aliases, typestates, and <code>out</code>
-            parameters in <code>.tphp</code> files. <strong>No mandatory build step or watcher
+            parameters in <code>.tphp</code> files, and call standard <code>@template</code>
+            or <code>@phpstan-type</code> <code>.php</code> code directly with superset
+            <code>&lt;T&gt;</code> syntax. <strong>No mandatory build step or watcher
             during development..</strong> edit or add a file and run it immediately via
             just-in-time transpilation to standard PHP 8.3+ with exact 1-to-1 line numbers,
             powered by <code>typephp/typephp</code> at runtime and a built-in LSP proxy in your
@@ -71,7 +73,7 @@
             <span class="tp-live-dot violet"></span>
             <span>
               Live PHP 8.5 WebAssembly · Click <strong>Run</strong>, <strong>Edit</strong>,
-              <strong>Compiled</strong>, or inspect <strong>AST</strong>
+              <strong>Compiled</strong>, or inspect <strong>Transformed</strong> AST
             </span>
           </div>
         </div>
@@ -83,12 +85,12 @@
       <div class="tp-container">
         <div class="tp-metrics-grid">
           <div class="tp-metric-cell">
-            <span class="tp-metric-value">1:1</span>
-            <span class="tp-metric-label">exact line numbers in JIT &amp; AOT output</span>
+            <span class="tp-metric-value">2-Way</span>
+            <span class="tp-metric-label">PHPDoc .php and .tphp interoperability</span>
           </div>
           <div class="tp-metric-cell">
-            <span class="tp-metric-value">PHP 8.3+</span>
-            <span class="tp-metric-label">DNF lowering, 8.4 hooks &amp; 8.5 pipe interop</span>
+            <span class="tp-metric-value">1:1</span>
+            <span class="tp-metric-label">exact line numbers in JIT &amp; AOT output</span>
           </div>
           <div class="tp-metric-cell">
             <span class="tp-metric-value">0</span>
@@ -108,26 +110,26 @@
         <div class="tp-section-head">
           <span class="tp-kicker">Why .tphp</span>
           <h2 class="tp-section-title">
-            Ergonomic syntax without giving up pure PHP or runtime truth.
+            Drop-in superset ergonomics built directly on standard PHP and PHPDoc.
           </h2>
           <p class="tp-section-sub">
-            <code>typephp/lang</code> runs Just-In-Time through PHP's stream wrapper, so there is
-            no mandatory build step or file watcher while coding. Edit, rename, or add a
-            <code>.tphp</code> file and immediately refresh your browser or re-run Pest. When
-            you're ready to deploy, AOT <code>tphp build</code> is completely optional, and
-            disabling runtime checks still leaves valid native PHP 8.3+ types running.
+            <code>typephp/lang</code> runs Just-In-Time through PHP's stream wrapper with zero
+            mandatory build step or file watcher, and interoperates natively with your existing
+            <code>.php</code> codebase and Composer libraries. Call standard
+            <code>@template</code> PHP classes and functions with <code>.tphp</code> syntax on day
+            one, or compile AOT with <code>tphp build</code> when deploying.
           </p>
         </div>
         <div class="tp-first-grid">
           <article class="tp-first-card">
-            <span class="tp-first-index">01 · Byte-Offset Transpiler</span>
-            <h3 class="tp-first-title">Built Directly on \PhpToken</h3>
+            <span class="tp-first-index">01 · PHPDoc to Superset Interop</span>
+            <h3 class="tp-first-title">Call Standard PHP Without Rewrites</h3>
             <p class="tp-first-desc">
-              Patches only <code>.tphp</code> syntax using non-overlapping byte offsets via
-              <code>PatchSet</code>, enforces <code>declare(strict_types=1);</code> (no weak-mode
-              type juggling), lowers multi-line <code>fn (...) { ... }</code> closures with
-              auto-capture, splits <code>&gt;&gt;</code> virtually for nested generics, and leaves
-              untouched PHP byte-for-byte intact.
+              Instantiate <code>@template</code> <code>.php</code> classes with
+              <code>new Box&lt;User&gt;()</code>, call generic <code>.php</code> functions with
+              <code>firstItem&lt;positive-int&gt;()</code>, extend them with <code>extends</code>,
+              and <code>import type</code> directly from <code>@phpstan-type</code> classes.. no
+              wrapper boilerplate or declaration overlays required.
             </p>
           </article>
           <article class="tp-first-card">
@@ -140,28 +142,29 @@
             </p>
           </article>
           <article class="tp-first-card">
-            <span class="tp-first-index">03 · Complete Toolchain</span>
-            <h3 class="tp-first-title">Autoload, Build, Format &amp; LSP</h3>
+            <span class="tp-first-index">03 · Byte-Offset Transpiler &amp; Toolchain</span>
+            <h3 class="tp-first-title">Pure \PhpToken + Full Tooling</h3>
             <p class="tp-first-desc">
-              Integrates with Composer PSR-4, classmap, and <code>files</code> (including parallel
-              Pest/ParaTest discovery), ships AOT <code>tphp build</code> with hooks,
-              <code>tphp fmt</code>, and zero-config <code>tphp lsp</code>.
+              Patches only <code>.tphp</code> syntax via non-overlapping byte offsets with exact
+              1-to-1 line numbers and automatic <code>declare(strict_types=1);</code>, paired with
+              Composer PSR-4/classmap autoloading, optional <code>tphp build</code>,
+              <code>tphp fmt</code>, and <code>tphp lsp</code>.
             </p>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- Live Interactive Syntax Showcase -->
+    <!-- Live Interactive Syntax & Interop Showcase -->
     <section id="syntax" class="tp-section tp-section-alt">
       <div class="tp-container">
         <div class="tp-section-head">
           <span class="tp-kicker">Interactive Demo</span>
-          <h2 class="tp-section-title">Run .tphp live and inspect every compilation stage.</h2>
+          <h2 class="tp-section-title">Run .tphp with standard PHP live and inspect every stage.</h2>
           <p class="tp-section-sub">
             Switch tabs below and click <strong>Run</strong>, <strong>Edit</strong>,
-            <strong>Compiled</strong> (Phase 1 PHP 8.3+), or <strong>AST</strong> (Phase 2 runtime
-            guards) directly in your browser.
+            <strong>Compiled</strong> (Phase 1 PHP 8.3+), or <strong>Transformed</strong>
+            (Phase 2 runtime guards) directly in your browser.
           </p>
         </div>
 
@@ -190,24 +193,105 @@
           <TypePHPSnippet
             :key="activeDemo.id"
             :title="activeDemo.filename"
-            lang="tphp"
+            :lang="activeDemo.files ? undefined : 'tphp'"
             :code="activeDemo.code"
+            :files="activeDemo.files"
             default-view="source"
           />
         </div>
       </div>
     </section>
 
+    <!-- Two-Way Native PHP & PHPDoc Interop Spotlight -->
+    <section id="interop" class="tp-section">
+      <div class="tp-container">
+        <div class="tp-section-head">
+          <span class="tp-kicker">Bidirectional Interoperability</span>
+          <h2 class="tp-section-title">Adopt .tphp one file at a time inside any PSR-4 PHP codebase.</h2>
+          <p class="tp-section-sub">
+            No flag-day migration and no walled garden. Standard <code>.php</code> files using
+            PHPDocs and new <code>.tphp</code> files call each other seamlessly in the same
+            Composer package with shared runtime enforcement.
+          </p>
+        </div>
+
+        <div class="tl-interop-grid">
+          <div class="tl-interop-card tl-interop-card-highlight">
+            <div class="tl-interop-head">
+              <span class="tl-interop-pill active">PHPDoc .php → .tphp</span>
+              <span class="tl-interop-tools">Zero Declaration Stubs</span>
+            </div>
+            <h3 class="tl-interop-title">Call Standard PHPDoc Code with Superset Syntax</h3>
+            <p class="tl-interop-desc">
+              Point <code>.tphp</code> directly at ordinary PSR-4 <code>.php</code> classes, helper
+              functions, and Composer packages documented with <code>@template</code>,
+              <code>@phpstan-type</code>, or <code>@psalm-type</code>.
+            </p>
+            <div class="tl-interop-pair">
+              <div class="tl-interop-row">
+                <span class="tl-diff-pill php">Box.php</span>
+                <code>/** @template T */ class Box { ... }</code>
+              </div>
+              <div class="tl-interop-row">
+                <span class="tl-diff-pill tphp">App.tphp</span>
+                <code>$b = new Box&lt;User&gt;(); class VipBox extends Box&lt;User&gt; {}</code>
+              </div>
+            </div>
+            <ul class="tl-interop-list highlight">
+              <li>Instantiate standard <code>.php</code> <code>@template</code> classes with <code>new Box&lt;User&gt;()</code></li>
+              <li>Bind <code>@template</code> <code>.php</code> functions via <code>firstItem&lt;positive-int&gt;(...)</code></li>
+              <li><code>import type</code> aliases straight from <code>@phpstan-type</code> / <code>@psalm-type</code></li>
+            </ul>
+            <a href="/lang/docs/syntax/generics-and-variance" class="tp-bento-link tl-interop-link">
+              See PHPDoc interop guide →
+            </a>
+          </div>
+
+          <div class="tl-interop-plus" aria-hidden="true">⇄</div>
+
+          <div class="tl-interop-card">
+            <div class="tl-interop-head">
+              <span class="tl-interop-pill">.tphp → Native PHP 8.3+</span>
+              <span class="tl-interop-tools">Zend Engine · OPcache</span>
+            </div>
+            <h3 class="tl-interop-title">Consume .tphp from Standard PHP &amp; Frameworks</h3>
+            <p class="tl-interop-desc">
+              Every <code>.tphp</code> file compiles to standard PHP 8.3+ and PHPDoc with 1-to-1
+              line numbers, so existing <code>.php</code> callers, frameworks, and tools work out of
+              the box.
+            </p>
+            <div class="tl-interop-pair">
+              <div class="tl-interop-row">
+                <span class="tl-diff-pill tphp">Repo.tphp</span>
+                <code>class Repo&lt;T&gt; { public function add(T $x): void {} }</code>
+              </div>
+              <div class="tl-interop-row">
+                <span class="tl-diff-pill php">Caller.php</span>
+                <code>/** @var Repo&lt;User&gt; */ $r = new Repo();</code>
+              </div>
+            </div>
+            <ul class="tl-interop-list">
+              <li>Standard <code>.php</code> callers prebind <code>.tphp</code> generics via <code>@var</code> and <code>@template-bind</code></li>
+              <li>Mix <code>.php</code> and <code>.tphp</code> in the same PSR-4, classmap, and Pest/PHPUnit suites</li>
+              <li>Optional <code>require-dev</code> AOT builds run on pure PHP 8.3+ with zero dev tooling in prod</li>
+            </ul>
+            <a href="/lang/docs/toolchain/autoloading-and-testing" class="tp-bento-link tl-interop-link">
+              Explore Composer &amp; testing interop →
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Architecture Bento -->
-    <section id="architecture" class="tp-section">
+    <section id="architecture" class="tp-section tp-section-alt">
       <div class="tp-container">
         <div class="tp-section-head">
           <span class="tp-kicker">Architecture</span>
           <h2 class="tp-section-title">Designed to fit seamlessly into real PHP projects.</h2>
           <p class="tp-section-sub">
-            Zero lock-in and zero build fatigue: mix <code>.php</code> and <code>.tphp</code>
-            freely in the same Composer package, run straight via JIT as you edit or add files,
-            and opt into AOT builds only when deploying.
+            Zero lock-in and zero build fatigue: run straight via JIT as you edit or add files,
+            and opt into isolated AOT builds only when deploying.
           </p>
         </div>
 
@@ -243,10 +327,11 @@
             <div class="tp-bento-tag">Interop</div>
             <h3 class="tp-bento-title">Composer &amp; Parallel Tests</h3>
             <p class="tp-bento-desc">
-              Supports PSR-4, classmap, and <code>autoload.files</code> with automatic
-              side-by-side <code>.php</code> shadowing. Three-mode bootstrap
-              (<code>full</code> / <code>preprocessor</code> / <code>skip</code>) keeps
-              <code>pest --parallel</code> and <code>paratest</code> discovery clean.
+              Supports PSR-4, classmap, and <code>lang.files</code> with automatic side-by-side
+              <code>.php</code> shadowing and persisted <code>dist/autoload.php</code> in prod.
+              Three-mode bootstrap (<code>full</code> / <code>preprocessor</code> /
+              <code>skip</code>) keeps <code>pest --parallel</code> and <code>paratest</code>
+              discovery clean.
             </p>
             <div class="tp-eco-pills">
               <span>PSR-4</span>
@@ -265,10 +350,11 @@
             <div class="tp-bento-tag">Optional AOT Builds</div>
             <h3 class="tp-bento-title">Build Hooks &amp; Extensions</h3>
             <p class="tp-bento-desc">
-              Skip building completely during development.. when deploying, optionally compile
-              incrementally to side-by-side <code>.php</code> or isolated <code>out_dir</code>
-              (e.g. <code>dist</code>). Registered <code>ExtensionInterface</code> packages can
-              whitelist <code>lang.paths</code> safely without touching your exclusions or hooks.
+              Skip building completely during development.. when deploying, compile incrementally to
+              isolated <code>out_dir</code> (<code>'dist'</code>) or side-by-side <code>.php</code>
+              with <code>BuildAuditor</code> checks. Registered <code>ExtensionInterface</code>
+              packages can whitelist <code>lang.paths</code> safely without touching your exclusions
+              or hooks.
             </p>
             <div class="tp-code-chip">
               <code>'out_dir' =&gt; 'dist'</code>
@@ -285,14 +371,15 @@
             <h3 class="tp-bento-title">One Unified <code>tphp</code> CLI for Everything</h3>
             <p class="tp-bento-desc">
               Run scripts via JIT, format with a linear-time regex-free PSR-12 formatter,
-              AOT-build artifacts, launch the stdio LSP server, and proxy TypePHP’s
-              <code>cache:*</code> and <code>report:*</code> commands from one binary.
+              AOT-build artifacts, audit production readiness with <code>--strict</code>, launch
+              the stdio LSP server, and proxy TypePHP's <code>cache:*</code> and
+              <code>report:*</code> commands from one binary.
             </p>
             <div class="tp-terminal-preview" aria-label="tphp CLI preview">
               <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp fmt --check src/</div>
               <div class="tp-term-line">  <span class="tp-term-ok">✓</span> All 18 file(s) already formatted.</div>
-              <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp build --out=dist</div>
-              <div class="tp-term-line">  <span class="tp-term-ok">✓ Build complete</span> <span class="tp-term-dim">•</span> Scanned: 18 <span class="tp-term-dim">•</span> Compiled: 18 <span class="tp-term-dim">•</span> Skipped: 0</div>
+              <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp build --strict</div>
+              <div class="tp-term-line">  <span class="tp-term-ok">✓ Build complete</span> <span class="tp-term-dim">•</span> Scanned: 18 <span class="tp-term-dim">•</span> Compiled: 18 <span class="tp-term-dim">•</span> Emitted: dist/autoload.php</div>
               <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp report</div>
               <div class="tp-term-line tp-term-header">  TYPEPHP Violation Audit Report <span class="tp-term-dim">(0 violations)</span></div>
             </div>
@@ -305,14 +392,14 @@
     </section>
 
     <!-- Quick Start & Config -->
-    <section id="quick-start" class="tp-section tp-section-alt">
+    <section id="quick-start" class="tp-section">
       <div class="tp-container">
         <div class="tp-section-head">
           <span class="tp-kicker">Quick Start</span>
           <h2 class="tp-section-title">Unified config inside your existing <code>typephp.php</code>.</h2>
           <p class="tp-section-sub">
             No separate config file to juggle. Build settings live under the <code>'lang'</code>
-            key in <code>typephp.php</code> and never invalidate TypePHP’s JIT transform cache.
+            key in <code>typephp.php</code> and never invalidate TypePHP's JIT transform cache.
           </p>
           <a href="/lang/docs/getting-started/configuration" class="tp-bento-link tl-section-link">
             Full configuration reference →
@@ -360,12 +447,13 @@
     </section>
 
     <!-- IDE & LSP -->
-    <section id="lsp" class="tp-section">
+    <section id="lsp" class="tp-section tp-section-alt">
       <div class="tp-container">
         <div class="tp-section-head">
           <span class="tp-kicker">IDE &amp; LSP</span>
-          <h2 class="tp-section-title">Zero-config Language Server for .tphp files.</h2>
+          <h2 class="tp-section-title">Zero-config editor plugins for .tphp files.</h2>
           <p class="tp-section-sub">
+            Install the VS Code or PhpStorm extension and open any <code>.tphp</code> file.
             <code>tphp lsp</code> runs a regex-free stdio proxy over <code>phpantom_lsp</code>
             with an isolated shadow workspace, multi-line <code>lspMode</code> docblocks,
             outer-variable completion inside <code>fn (...) { ... }</code>, and bidirectional
@@ -373,7 +461,7 @@
             machine (opt out with <code>TPHP_NO_AUTO_DOWNLOAD=1</code>).
           </p>
           <a href="/lang/docs/ide/lsp-and-editors" class="tp-bento-link tl-section-link">
-            LSP proxy &amp; editor setup guide →
+            Editor plugins &amp; LSP setup guide →
           </a>
         </div>
 
@@ -382,36 +470,58 @@
             <span class="tp-first-index">VS Code Extension</span>
             <h3 class="tp-first-title">typephp-vscode</h3>
             <p class="tp-first-desc">
-              Published on the Marketplace as <code>ReymartCalicdan.typephp-lang</code>. Adds
-              <code>.tphp</code> TextMate highlighting, <code>editor.action.showReferences</code>
-              CodeLens hydration, snippet sanitization, and WSL workspace support.
+              Available on the Visual Studio Marketplace as
+              <code>ReymartCalicdan.typephp-lang</code>. Adds <code>.tphp</code> TextMate
+              highlighting, <code>editor.action.showReferences</code> CodeLens hydration, snippet
+              sanitization, and WSL workspace support.
             </p>
-            <a
-              href="https://github.com/typephp-php/typephp-vscode"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="tp-bento-link tl-card-link"
-            >
-              View repository ↗
-            </a>
+            <div class="tl-card-links">
+              <a
+                href="https://marketplace.visualstudio.com/items?itemName=ReymartCalicdan.typephp-lang"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="tp-bento-link"
+              >
+                Marketplace ↗
+              </a>
+              <a
+                href="https://github.com/typephp-php/typephp-vscode"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="tp-bento-link"
+              >
+                GitHub ↗
+              </a>
+            </div>
           </article>
 
           <article class="tp-first-card">
             <span class="tp-first-index">JetBrains Plugin</span>
             <h3 class="tp-first-title">typephp-phpstorm</h3>
             <p class="tp-first-desc">
-              Built on PhpStorm’s native IntelliJ Platform LSP API (zero LSP4IJ dependency),
-              with synced TextMate grammar, custom <code>.tphp</code> icon,
-              <code>TypePhpDocblockEnterHandler</code>, and automatic WSL command patching.
+              Available on the JetBrains Marketplace built on PhpStorm's native IntelliJ Platform
+              LSP API (zero LSP4IJ dependency), with synced TextMate grammar, custom
+              <code>.tphp</code> icon, <code>TypePhpDocblockEnterHandler</code>, and automatic WSL
+              command patching.
             </p>
-            <a
-              href="https://github.com/typephp-php/typephp-phpstorm"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="tp-bento-link tl-card-link"
-            >
-              View repository ↗
-            </a>
+            <div class="tl-card-links">
+              <a
+                href="https://plugins.jetbrains.com/plugin/37465-typephp--tphp-"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="tp-bento-link"
+              >
+                Marketplace ↗
+              </a>
+              <a
+                href="https://github.com/typephp-php/typephp-phpstorm"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="tp-bento-link"
+              >
+                GitHub ↗
+              </a>
+            </div>
           </article>
 
           <article class="tp-first-card">
@@ -476,7 +586,7 @@
           <a href="/lang/docs/getting-started/quick-start">Quick Start</a>
           <a href="/lang/docs/getting-started/configuration">Configuration</a>
           <a href="/lang/docs/getting-started/comparison">Comparison</a>
-          <a href="/lang/docs/reference/architecture-and-sourcemaps">Architecture &amp; Roadmap</a>
+          <a href="/lang/docs/reference/architecture-and-sourcemaps">Architecture &amp; Source Maps</a>
         </div>
         <div class="tp-footer-col">
           <h4>Syntax &amp; Tooling</h4>
@@ -564,10 +674,130 @@ interface DemoItem {
   filename: string;
   description: string;
   docLink: string;
-  code: string;
+  code?: string;
+  files?: Record<string, string>;
 }
 
 const demos: DemoItem[] = [
+  {
+    id: 'interop',
+    badge: 'Interop',
+    label: 'PHPDoc <-> .tphp',
+    filename: 'index.tphp + src/ (PSR-4)',
+    description:
+      'Call standard PSR-4 `.php` classes, functions, and `@phpstan-type` aliases directly from `.tphp` using `<...>` superset syntax (every file under `src/` uses plain PHP + PHPDoc).',
+    docLink: '/lang/docs/syntax/generics-and-variance',
+    files: {
+      'index.tphp': `<?php
+
+use App\\Collections\\Box;
+use App\\Models\\Product;
+use App\\Models\\User;
+use App\\Types\\Pricing;
+use function App\\firstItem;
+import type Money from Pricing;
+
+// 1. Subclass a standard PSR-4 .php @template class using .tphp syntax
+class VipBox extends Box<User> {}
+
+// 2. Import a @phpstan-type alias straight from a standard .php class
+function charge(Money $amount): void
+{
+    echo "✓ Imported Money from .php: {$amount['cents']} {$amount['currency']}\\n\\n";
+}
+
+// 3. Instantiate a standard .php @template class with <User>
+$users = new Box<User>();
+$users->add(new User('Alice'));
+echo "✓ Standard .php Box<User>: {$users->items[0]->name}\\n";
+
+$vip = new VipBox();
+$vip->add(new User('Bob'));
+echo "✓ Subclassed VipBox extends Box<User>: {$vip->items[0]->name}\\n";
+
+// 4. Bind a standard .php @template function via <positive-int>
+$topScore = firstItem<positive-int>([100, 200]);
+echo "✓ Standard .php firstItem<positive-int>(): {$topScore}\\n";
+
+charge(['cents' => 2500, 'currency' => 'USD']);
+
+// 5. TypePHP enforces T = User on the .php Box instance at runtime!
+echo "Attempting to add Product into .php Box<User>...\\n";
+$users->add(new Product('SKU-100'));`,
+
+      'src/Collections/Box.php': `<?php
+
+declare(strict_types=1);
+
+namespace App\\Collections;
+
+/**
+ * Standard PSR-4 PHP class with PHPDoc @template (zero .tphp syntax)
+ *
+ * @template T
+ */
+class Box
+{
+    /** @var list<T> */
+    public array $items = [];
+
+    /** @param T $item */
+    public function add(mixed $item): void
+    {
+        $this->items[] = $item;
+    }
+}`,
+
+      'src/Models/User.php': `<?php
+
+declare(strict_types=1);
+
+namespace App\\Models;
+
+class User
+{
+    public function __construct(public string $name) {}
+}`,
+
+      'src/Models/Product.php': `<?php
+
+declare(strict_types=1);
+
+namespace App\\Models;
+
+class Product
+{
+    public function __construct(public string $sku) {}
+}`,
+
+      'src/Types/Pricing.php': `<?php
+
+declare(strict_types=1);
+
+namespace App\\Types;
+
+/**
+ * @phpstan-type Money array{cents: positive-int, currency: 'USD'|'EUR'}
+ */
+class Pricing {}`,
+
+      'src/helpers.php': `<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+/**
+ * @template T
+ * @param list<T> $items
+ * @return T
+ */
+function firstItem(array $items): mixed
+{
+    return $items[0];
+}`,
+    },
+  },
   {
     id: 'generics',
     badge: 'Generics',
@@ -616,7 +846,7 @@ echo "✓ Covariant shelter: " . ($anyShelter->resident?->name ?? 'empty') . "\\
 echo "Attempting to pass Cat into Comparable<RankedDog>...\\n";
 $a->compareTo(new Cat('Mittens'));`,
   },
- {
+  {
     id: 'closures',
     badge: 'Closures',
     label: 'Multi-Line Short Closures',
@@ -799,13 +1029,18 @@ declare(strict_types=1);
 
 return [
     // ... existing TypePHP runtime options ...
-    'exclude' => ['vendor/**'],
+    'exclude' => ['vendor/**', 'storage/**', 'var/**', 'cache/**'],
 
     'lang' => [
         'paths' => ['src/**'],
-        // null = side-by-side .php (auto-shadowed)
-        // 'dist' = isolated AOT build output
-        'out_dir' => null,
+        // Omit to inherit top-level 'exclude' above
+        // 'dist' = isolated AOT build output (default; emits dist/autoload.php)
+        // null   = side-by-side .php (for Packagist libraries)
+        'out_dir' => 'dist',
+        'emit_autoload' => true,
+        'copy_php' => false,
+        'files' => [],
+        'rewrite_requires' => true,
         'hooks' => [
             'after_build' => [
                 // AfterBuildHook class-string, instance, or callable
@@ -818,12 +1053,13 @@ const configLineCount = computed(() => configSnippet.split('\n').length);
 const configHtml = computed(() => highlightPhp(configSnippet));
 
 const cliCommands = [
-  { usage: 'tphp config:init', desc: "Create typephp.php or append the 'lang' section (alias: init)" },
+  { usage: 'tphp config:init', desc: "Create typephp.php or append 'lang', and scaffold tphp_autoload.php (alias: init)" },
   { usage: 'tphp run <script.tphp>', desc: 'Execute .tphp/.php via JIT with filtered source traces' },
   { usage: 'tphp fmt [--check] [--tabs]', desc: 'Regex-free PSR-12 + .tphp formatter (CI check supported)' },
-  { usage: 'tphp build [--out=dir] [--force]', desc: 'AOT-compile .tphp → .php and run after_build hooks' },
-  { usage: 'tphp clean [--out=dir]', desc: 'Remove generated .php artifacts safely (keeps handwritten .php)' },
+  { usage: 'tphp build [--strict] [--side-by-side] [--out=dir] [--force]', desc: 'AOT-compile .tphp -> .php, emit autoload.php, audit, and run after_build hooks' },
+  { usage: 'tphp clean [--side-by-side] [--out=dir]', desc: 'Remove generated .php artifacts safely (keeps handwritten .php)' },
   { usage: 'tphp lsp [--install-backend]', desc: 'Start the stdio phpantom_lsp proxy server' },
+  { usage: 'tphp shim:uninstall', desc: 'Remove globally installed tphp / tphp.bat shims safely' },
   { usage: 'tphp cache:warm | clear | rebuild', desc: 'Proxied TypePHP JIT transform cache commands' },
   { usage: 'tphp report | merge | clear', desc: 'Proxied TypePHP violation audit report commands' },
 ];
@@ -941,7 +1177,9 @@ const cliCommands = [
 .tp-first-desc code,
 .tp-bento-desc code,
 .tp-demo-desc :deep(code),
-.tp-footer-tagline code {
+.tp-footer-tagline code,
+.tl-interop-desc code,
+.tl-interop-list code {
   font-family: var(--vp-font-family-mono);
   font-size: 0.88em;
   padding: 1px 5px;
@@ -1062,6 +1300,149 @@ const cliCommands = [
   font-size: 12px;
   color: var(--vp-c-text-3);
   padding-left: 4px;
+}
+
+/* Two-Way Interop Spotlight */
+.tl-interop-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+.tl-interop-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 26px;
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+}
+.tl-interop-card-highlight {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+.tl-interop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.tl-interop-pill {
+  font-family: var(--vp-font-family-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--vp-c-bg-mute);
+  color: var(--vp-c-text-2);
+}
+.tl-interop-pill.active {
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+.tl-interop-tools {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  color: var(--vp-c-text-3);
+}
+.tl-interop-title {
+  margin: 0 0 8px;
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--vp-c-text-1);
+}
+.tl-interop-desc {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+}
+.tl-interop-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--vp-code-block-bg);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  overflow-x: auto;
+  margin-bottom: 16px;
+}
+.tl-interop-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+.tl-diff-pill {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  min-width: 72px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.tl-diff-pill.php {
+  background: var(--vp-c-bg-mute);
+  color: var(--vp-c-text-2);
+}
+.tl-diff-pill.tphp {
+  background: rgba(168, 85, 247, 0.14);
+  color: var(--typephp-violet);
+}
+.tl-interop-list {
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.tl-interop-list li {
+  position: relative;
+  padding-left: 20px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--vp-c-text-2);
+}
+.tl-interop-list li::before {
+  content: '✓';
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-weight: 700;
+  color: var(--vp-c-text-3);
+}
+.tl-interop-list.highlight li::before {
+  color: var(--vp-c-brand-1);
+}
+.tl-interop-plus {
+  align-self: center;
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-family: var(--vp-font-family-mono);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+}
+.tl-interop-link {
+  margin-top: auto;
 }
 
 /* Config Card (Quick Start) */
@@ -1279,8 +1660,14 @@ const cliCommands = [
   line-height: 1.62;
   color: var(--vp-c-text-2);
 }
-.tl-card-link {
+.tl-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
   margin-top: auto;
+}
+.tl-card-links .tp-bento-link {
+  margin-top: 0;
 }
 .tl-lint-pills {
   display: flex;
@@ -1671,9 +2058,13 @@ const cliCommands = [
 
 @media (max-width: 1024px) {
   .tp-hero-grid,
-  .tl-quickstart-grid {
+  .tl-quickstart-grid,
+  .tl-interop-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
+  }
+  .tl-interop-grid {
+    gap: 12px;
   }
   .tp-hero-copy {
     position: static;
@@ -1710,6 +2101,9 @@ const cliCommands = [
   .tp-metric-cell:nth-child(1),
   .tp-metric-cell:nth-child(2) {
     border-bottom: 1px solid var(--vp-c-divider);
+  }
+  .tl-interop-card {
+    padding: 20px 16px;
   }
   .tp-footer-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

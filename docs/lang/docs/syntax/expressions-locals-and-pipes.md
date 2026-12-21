@@ -39,21 +39,18 @@ class Box<T>
     }
 }
 
-positive-int $score = 10;
-(int|string) $mixed = 'ok';
-$casted = (int) '42'; // Standard PHP cast: left untouched
-
-int $pending;
-if ($score > 5) positive-int $bonus = 2;
-
-$pending = $casted + $bonus;
-echo "✓ Pending: {$pending}, mixed: {$mixed}\n";
+function consumeBox(Box<positive-int> $box): void
+{
+    echo "✓ Consumed Box<positive-int> with value {$box->get()}\n";
+}
 
 $val = new Box<non-empty-string>('hello')->get();
-echo "✓ Chained new Box<non-empty-string>()->get(): {$val}\n\n";
+echo "✓ Chained new Box<non-empty-string>()->get(): {$val}\n";
 
-echo "Assigning -1 to positive-int \$score...\n";
-$score = -1;
+consumeBox(new Box<positive-int>(42));
+
+echo "\nChaining new Box<positive-int>(0)->get()...\n";
+new Box<positive-int>(0)->get();
 ```
 
 </TypePHPSnippet>

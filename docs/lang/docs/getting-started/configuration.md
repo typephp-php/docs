@@ -21,7 +21,7 @@ Behavior is intentionally safe and idempotent:
 * **Existing array-returning `typephp.php` without `'lang'`:** Token-safely appends only the `'lang' => [...]` section without modifying your existing options.
 * **Existing `typephp.php` that already defines `'lang'`:** Leaves the file completely untouched.
 * **Dynamic non-literal return expression:** Reports cleanly without rewriting the file.
-* **Automatic bridge setup:** When `composer.json` exists in the project root and an isolated `out_dir` (or `lang.files`) is configured without an existing `out_dir` PSR-4 mapping, `config:init` automatically scaffolds `tphp_autoload.php` and idempotently registers it in `composer.json` `"autoload.files"` (preserving `{}` objects, indentation, and LF/CRLF line endings). Pass `--no-bridge` to skip bridge creation or `--no-composer-update` to skip editing `composer.json` (and `--bridge=path` to customize the bridge location).
+* **Automatic bridge setup:** When `composer.json` exists in the project root and an isolated `out_dir` (or `lang.files`) is configured without an existing `out_dir` PSR-4 mapping, `config:init` automatically scaffolds `tphp_autoload.php` and idempotently registers it in `composer.json` `"autoload.files"` (preserving `{}` objects, indentation, and LF/CRLF line endings). Run `composer dump-autoload` once afterwards to activate the registration. Pass `--no-bridge` to skip bridge creation or `--no-composer-update` to skip editing `composer.json` (and `--bridge=path` to customize the bridge location).
 
 ## Full `'lang'` Configuration Example
 

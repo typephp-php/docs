@@ -104,6 +104,8 @@ Choose your dependency setup:
 | **B. Side-by-Side** | Packagist libraries & zero-bridge PSR-4/classmap apps | `null` *(or `--side-by-side`)* | Unchanged *(use `tphp_autoload.php` if using `lang.files`)* | `vendor/bin/tphp build --side-by-side --force --strict` then `composer install --no-dev -o` |
 | **C. Isolated `dist/` + PSR-4 Fallback** | PSR-4-only apps wanting zero bridge files | `'dist'` (`emit_autoload => false`) | `"App\\": ["dist/src/", "src/"]` | `vendor/bin/tphp build --no-autoload --force --strict` then `composer install --no-dev -o` |
 
+> **Verifying `dist/` locally:** Set `TPHP_USE_DIST=1` to make the `tphp_autoload.php` bridge load the built `dist/autoload.php` instead of live `.tphp` sources, so you can smoke-test the production layout before removing dev dependencies. See [Composer Autoloading & Testing](/lang/docs/toolchain/autoloading-and-testing).
+
 **Multi-stage Docker example (Recipe A):**
 
 ```dockerfile

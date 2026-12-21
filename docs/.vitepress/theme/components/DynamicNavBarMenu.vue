@@ -66,4 +66,11 @@ const items = computed<CustomNavItem[]>(() => {
 .VPNavBarMenuLink:hover {
   color: var(--vp-c-brand-1);
 }
+
+@media (min-width: 768px) and (max-width: 960px) {
+  .VPNavBarMenuLink {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+}
 </style>

@@ -32,7 +32,7 @@ For multi-line auto-capturing closures (`fn (...) { ... }`), see the dedicated [
 * **Intersection returns:** `Closure(int): Countable&ArrayAccess` and `callable(int): Countable&ArrayAccess` bind the intersection **inside** the return type (`: (Countable&ArrayAccess)`) rather than intersecting the outer `\Closure` or `callable`.
 
 ::: tip `callable` vs. Arrow Callables on Properties
-PHP forbids `callable` anywhere in property types, so `callable(int): void $cb;` lowers natively to `mixed`. Arrow callables like `(int) => void $cb;` lower to `\Closure`, which PHP allows natively on properties.
+PHP forbids `callable` anywhere in property types, so `callable(int): void $cb;` lowers natively to `mixed`. Arrow callables like `(int) => void $cb;` lower to `\Closure`, which PHP allows natively on properties. See [Properties, Hooks & Constants](/lang/docs/syntax/properties-hooks-and-constants) for property-level callable handling.
 :::
 
 <TypePHPSnippet title="ArrowCallables.tphp" lang="tphp" default-view="source">

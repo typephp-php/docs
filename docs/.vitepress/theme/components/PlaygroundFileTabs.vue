@@ -62,7 +62,7 @@
       <button
         type="button"
         class="add-file-btn"
-        title="Add new PHP or .stub file"
+        title="Add new PHP, .tphp or .stub file"
         @click="$emit('add')"
       >
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">

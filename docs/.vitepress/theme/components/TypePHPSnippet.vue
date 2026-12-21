@@ -160,7 +160,7 @@
               <span class="cold-start-tag">(one-time browser setup)</span>
             </span>
             <span v-else class="transform-status-text">
-              Transpiling .tphp to PHP 8.2+...
+              Transpiling .tphp to PHP 8.3+...
             </span>
           </div>
         </div>

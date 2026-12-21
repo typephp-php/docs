@@ -63,7 +63,7 @@
             :model-value="viewMode === 'source' ? activeCode : (viewMode === 'compiled' ? compiledPhp : transformedCode)"
             :read-only="viewMode !== 'source'"
             :read-only-badge="viewMode === 'compiled'
-              ? 'Compiled PHP 8.2+ · 1:1 Line Numbers (Read-Only)'
+              ? 'Compiled PHP 8.3+ · 1:1 Line Numbers (Read-Only)'
               : 'Zero Line-Drift Optimized Transform Code (Read-Only)'"
             :font-size="fontSize"
             :project-files="files"

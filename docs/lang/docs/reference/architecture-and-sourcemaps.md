@@ -1,11 +1,11 @@
 ---
-title: "Architecture, Source Maps & Roadmap"
-description: "Public PHP API for typephp/lang, DocblockMerger zero-drift and LSP formatting rules, bidirectional UTF-16 SourceMap relocations, and the post-v0.1 roadmap."
+title: "Architecture & Source Maps"
+description: "Public PHP API for typephp/lang, DocblockMerger zero-drift and LSP formatting rules, and bidirectional UTF-16 SourceMap relocations."
 ---
 
-# Architecture, Source Maps & Roadmap
+# Architecture & Source Maps
 
-This page summarizes the public PHP API, docblock merging guarantees, bidirectional `SourceMap` mechanics, repository layout, and post-v0.1 roadmap for `typephp/lang`.
+This page summarizes the public PHP API, docblock merging guarantees, bidirectional `SourceMap` mechanics, and repository layout for `typephp/lang`.
 
 ## Public API Surface
 
@@ -88,12 +88,4 @@ src/
                               # FmtCommand, RunCommand, LspCommand, ShimInstaller, ShimUninstallCommand
 ```
 
-## Post-v0.1 Roadmap
 
-Planned items after `v0.1`:
-
-* `tphp watch` / `tphp build --watch` for continuous AOT builds and static analysis pipelines
-* LSP Rename Symbol (`F2`) and Quick Fixes (`codeActionProvider` for typo suggestions and quick-fix `import type` actions)
-* Opt-in `--inlay-hints` and `codeLens` flicker suppression (`workspace/codeLens/refresh`)
-* Open VSX OIDC publishing for `typephp-vscode` (Cursor, Trae, Windsurf, VSCodium)
-* Optional `TypePHP::instanceOf()` / `TypePHP::is()` runtime helpers in `typephp/typephp` for variance-aware generic type checks, plus optional `.stub` hover support in `HoverEnricher`

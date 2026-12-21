@@ -149,6 +149,46 @@ $cart->checkout([
 
 </TypePHPSnippet>
 
+## Recursive Type Aliases
+
+`type` aliases can reference themselves directly (or mutually across two aliases) for trees, menus, and JSON payloads, including generic recursive structures:
+
+<TypePHPSnippet title="RecursiveAlias.tphp" lang="tphp" default-view="source">
+
+```tphp:line-numbers
+<?php
+
+class TreeValidator
+{
+    type TreeNode<T> = array{value: T, children: list<TreeNode<T>>};
+
+    public function inspect(TreeNode<positive-int> $root): void
+    {
+        echo "✓ Valid tree rooted at node #{$root['value']}\n";
+    }
+}
+
+$validator = new TreeValidator();
+$validator->inspect([
+    'value' => 1,
+    'children' => [
+        ['value' => 2, 'children' => [
+            ['value' => 3, 'children' => []],
+        ]],
+    ],
+]);
+
+echo "\nPassing negative nested node -99...\n";
+$validator->inspect([
+    'value' => 1,
+    'children' => [
+        ['value' => -99, 'children' => []],
+    ],
+]);
+```
+
+</TypePHPSnippet>
+
 ## Validation Rules & Known Limitations
 
 `Transpiler` rejects invalid alias declarations immediately with a `TranspileError`:

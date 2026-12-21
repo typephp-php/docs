@@ -5,11 +5,11 @@ import { useRoute } from 'vitepress'
 const route = useRoute()
 const isLang = computed(() => route.path === '/lang' || route.path.startsWith('/lang/'))
 const repo = computed(() => (isLang.value ? 'typephp-php/lang' : 'typephp-php/typephp'))
-const version = ref<string>('v0.14')
+const version = ref<string>('v0.15.0')
 
 async function loadVersion(targetRepo: string, langMode: boolean) {
   const cacheKey = langMode ? 'typephp_lang_latest_release' : 'typephp_latest_release'
-  version.value = langMode ? 'v0.1' : 'v0.14'
+  version.value = langMode ? 'v0.1' : 'v0.15.0'
   const cached = sessionStorage.getItem(cacheKey)
   if (cached) {
     version.value = cached

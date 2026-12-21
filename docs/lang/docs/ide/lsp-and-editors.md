@@ -118,6 +118,6 @@ All three `.tphp` linters share `TphpWalker`, a single recursive-descent `.tphp`
 
 ## Current LSP Limitations
 
-* **Disabled LSP capabilities (post-v0.1 roadmap):** `renameProvider` (`F2` rename across shadow files), `codeActionProvider` (quick fixes), `semanticTokensProvider`, and `inlayHintProvider` are disabled by default.
+* **Disabled LSP capabilities:** `renameProvider` (`F2` rename across shadow files), `codeActionProvider` (quick fixes), `semanticTokensProvider`, and `inlayHintProvider` are disabled by default.
 * **Conservative `GenericArityChecker` exclusions:** To guarantee zero false positives, arity checking bails out silently on internal PHP/SPL classes and functions (or `.stub` files), unresolved symbols, dynamic instance/variable calls (`$obj->m<T>()`, `$fn<T>()`), `__callStatic`, `@method`, and `import type` aliases. `GenericArityChecker` also reads project-root `composer.json` autoload mappings rather than `vendor/composer/installed.json`.
 * **`.stub` hover enrichment:** `HoverEnricher` enriches userland and vendor `.php` / `.tphp` source files; `.stub` declaration files are not currently parsed for hover enrichment.

@@ -90,4 +90,4 @@ if ($box instanceof Box < $limit) {}
 ## Related Documentation
 
 * In-depth syntax: [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance), [Multi-Line Short Closures](/lang/docs/syntax/multi-line-short-closures), and [Expressions, Locals & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)
-* Tolerant mode & `SourceMap` diagnostics: [Architecture, Source Maps & Roadmap](/lang/docs/reference/architecture-and-sourcemaps)
+* Tolerant mode & `SourceMap` diagnostics: [Architecture & Source Maps](/lang/docs/reference/architecture-and-sourcemaps)

@@ -1,3 +1,16 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useRoute } from 'vitepress';
+import { isLangRoute } from '../utils/lang-nav';
+
+const route = useRoute();
+const issuesUrl = computed(() =>
+  isLangRoute(route.path)
+    ? 'https://github.com/typephp-php/lang/issues'
+    : 'https://github.com/typephp-php/typephp/issues'
+);
+</script>
+
 <template>
   <div class="tp-aside-links">
     <a href="/playground" class="tp-aside-link">
@@ -5,7 +18,7 @@
       <span class="tp-aside-arrow" aria-hidden="true">↗</span>
     </a>
     <a
-      href="https://github.com/typephp-php/typephp/issues"
+      :href="issuesUrl"
       target="_blank"
       rel="noopener noreferrer"
       class="tp-aside-link"
