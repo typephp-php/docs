@@ -167,3 +167,4 @@ $dogBox->put(new Cat('Mittens'));
 * Variance rules & pragmatic mode: [Generic Variance](/docs/generics/generic-variance)
 * Property inheritance & hook variance: [Properties, Hooks & Constants](/lang/docs/syntax/properties-hooks-and-constants)
 * Forbidden generic constructs (like `instanceof Box<T>`): [Type Lowering & Forbidden Rules](/lang/docs/syntax/type-lowering-and-rules)
+* How contracts flow down `extends`/`implements`/`use` hierarchies: [Inheritance, Interfaces & Traits](/lang/docs/syntax/inheritance-interfaces-and-traits)

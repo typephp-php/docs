@@ -5,6 +5,8 @@ description: "Write and run your first .tphp file with generics, arrow callables
 
 # Quick Start
 
+`typephp/lang` treats PHP as the dynamic, runtime-checked language it is: write `.tphp` files and run them immediately via JIT with **zero mandatory build step** during development and prototyping, with runtime enforcement that follows PHP's own `TypeError` semantics.
+
 Once `typephp/lang` is installed, you can start writing `.tphp` files right next to your existing `.php` files.
 
 ## 1. Initialize Configuration

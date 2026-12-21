@@ -678,6 +678,7 @@ export default withMermaid(
             text: 'Language Syntax',
             items: [
               { text: 'Generics, Bounds & Variance', link: '/lang/docs/syntax/generics-and-variance' },
+              { text: 'Inheritance, Interfaces & Traits', link: '/lang/docs/syntax/inheritance-interfaces-and-traits' },
               { text: 'Functions & Arrow Callables', link: '/lang/docs/syntax/functions-and-callables' },
               { text: 'Multi-Line Short Closures', link: '/lang/docs/syntax/multi-line-short-closures' },
               { text: 'Properties, Hooks & Constants', link: '/lang/docs/syntax/properties-hooks-and-constants' },

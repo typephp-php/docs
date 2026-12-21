@@ -37,6 +37,17 @@ When `typephp/lang` is installed in `require-dev` and removed in production (`co
 
 `typephp/lang` is currently in active pre-1.0 development. It is recommended for development, Pest/PHPUnit suites, CI pipelines, and internal tools. Test thoroughly before relying on JIT transpilation in mission-critical production traffic.
 
+## Design Philosophy
+
+`typephp/lang` is built around three core principles:
+
+1. **Do not pretend PHP is a statically compiled language:**
+   PHP is a dynamic, interpreted language built for the Zend Engine, Composer autoloading, dynamic dispatch, magic methods, and rapid iteration. Rather than forcing your codebase into a restricted static subset or bolting on an external compiler toolchain, `.tphp` stays 100% pure PHP and compiles structurally to standard PHP 8.3+ with PHPDoc annotations.
+2. **Follow PHP's own runtime type consistency:**
+   Native PHP validates parameter, return, and property type declarations **at runtime** when values cross boundaries. `typephp/lang` extends that exact mental model to generics (`\WeakMap` reification), refinements (`positive-int`), array shapes, callables, `mutates` typestates, and `out` parameters. Every violation fails consistently at runtime with a standard `TypeError` pointing to the exact 1-to-1 `.tphp` line number, while `tphp lsp` intentionally suppresses static type-inference noise so you can write expressive dynamic PHP without fighting a static checker.
+3. **Zero mandatory build step during development and prototyping:**
+   Just like plain PHP, you can create, edit, and execute `.tphp` files immediately via JIT transpilation (`StreamWrapper` + `TphpAutoloader`). There is no mandatory compile loop, daemon, or file watcher slowing down prototyping or Pest/PHPUnit runs. Ahead-of-time compilation (`tphp build`) is strictly for production deployment (for example, when keeping `typephp/lang` in `require-dev`).
+
 ## The Two-Phase Pipeline
 
 Every `.tphp` file passes through two clean, decoupled stages:
