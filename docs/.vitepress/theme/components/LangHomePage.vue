@@ -280,6 +280,41 @@
             </a>
           </div>
         </div>
+
+        <div class="tl-native-stubs-card">
+          <div class="tl-native-stubs-copy">
+            <div class="tl-interop-head">
+              <span class="tl-interop-pill active">PHP Core &amp; C Extensions → .tphp</span>
+              <span class="tl-interop-tools">Zero C Extensions · Zero FFI</span>
+            </div>
+            <h3 class="tl-interop-title">Reify Built-In PHP &amp; C Extension APIs via <code>.stub</code> Files</h3>
+            <p class="tl-interop-desc">
+              Even compiled C symbols with no PHP source files on disk (<code>ArrayObject</code>,
+              <code>SplFixedArray</code>, <code>WeakMap</code>, <code>array_map</code>,
+              <code>usort</code>, <code>ext-json</code>, <code>ext-pdo</code>,
+              <code>ext-redis</code>) accept <code>.tphp</code> generics and refined contracts
+              when declared in standard <code>.stub</code> files. Unstubbed calls stay 100%
+              untouched at native C speed.
+            </p>
+            <a href="/lang/docs/toolchain/native-php-and-stubs" class="tp-bento-link">
+              Explore native PHP &amp; C extension reification →
+            </a>
+          </div>
+          <div class="tl-interop-pair tl-native-stubs-code">
+            <div class="tl-interop-row">
+              <span class="tl-diff-pill php">builtins.stub</span>
+              <code>/** @template T */ function json_decode(...): mixed {}</code>
+            </div>
+            <div class="tl-interop-row">
+              <span class="tl-diff-pill tphp">App.tphp</span>
+              <code>$u = json_decode&lt;array{id: positive-int}&gt;($raw, true);</code>
+            </div>
+            <div class="tl-interop-row">
+              <span class="tl-diff-pill tphp">App.tphp</span>
+              <code>$dogs = new ArrayObject&lt;string, Dog&gt;(['a' =&gt; new Dog()]);</code>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -799,6 +834,91 @@ function firstItem(array $items): mixed
     },
   },
   {
+    id: 'native-stubs',
+    badge: 'Native & C Ext',
+    label: 'Built-ins & C Extensions',
+    filename: 'index.tphp + stubs/builtins.stub',
+    description:
+      'Use `.stub` files to enforce generics and refined types on PHP built-in C classes (`ArrayObject`), native functions (`usort`), and C extensions (`ext-json` `json_decode`) directly from `.tphp` with zero C extensions or FFI.',
+    docLink: '/lang/docs/toolchain/native-php-and-stubs',
+    files: {
+      'index.tphp': `<?php
+
+use TypePHP\\TypePHP;
+
+class Dog
+{
+    public function __construct(public string $name, public int $age = 1) {}
+}
+
+class Car {}
+
+class DogArrayObject extends ArrayObject<string, Dog> {}
+
+// 1. Reify built-in SPL C class ArrayObject<string, Dog> via WeakMap
+$dogs = new ArrayObject<string, Dog>(['leader' => new Dog('Rex', 5)]);
+$dogs->offsetSet('rookie', new Dog('Ada', 2));
+$types = TypePHP::getGenericTypes($dogs);
+echo "✓ Reified C class ArrayObject<{$types['TKey']}, {$types['TValue']}>\\n";
+
+// 2. Userland .tphp subclass extending C class
+$vip = new DogArrayObject();
+$vip->offsetSet('champ', new Dog('Max', 4));
+echo "✓ Subclassed DogArrayObject extends ArrayObject<string, Dog>\\n";
+
+// 3. By-reference native C function usort()
+$pack = array_values($dogs->getArrayCopy());
+usort($pack, fn (Dog $a, Dog $b): int => $a->age <=> $b->age);
+echo "✓ Sorted in-place with native usort(): {$pack[0]->name}, {$pack[1]->name}\\n";
+
+// 4. C extension function (ext-json) with explicit .tphp type binding
+$payload = json_decode<array{id: positive-int, tag: non-empty-string}>(
+    '{"id": 42, "tag": "alpha"}',
+    true
+);
+echo "✓ Verified ext-json json_decode(): #{$payload['id']} ({$payload['tag']})\\n\\n";
+
+echo "Attempting to write Car into ArrayObject<string, Dog>...\\n";
+$dogs->offsetSet('bad', new Car());`,
+
+      'stubs/builtins.stub': `<?php
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ */
+class ArrayObject
+{
+    /** @param array<TKey, TValue>|object $array */
+    public function __construct(array|object $array = [], int $flags = 0, string $iteratorClass = ArrayIterator::class) {}
+
+    /**
+     * @param TKey|null $key
+     * @param TValue $value
+     */
+    public function offsetSet(mixed $key, mixed $value): void {}
+
+    /** @return array<TKey, TValue> */
+    public function getArrayCopy(): array {}
+}
+
+/**
+ * @template T
+ * @param list<T> &$array
+ * @param callable(T, T): int $callback
+ * @return true
+ */
+function usort(array &$array, callable $callback): bool {}
+
+/**
+ * @template T = mixed
+ * @param non-empty-string $json
+ * @return T
+ */
+function json_decode(string $json, ?bool $associative = null, int $depth = 512, int $flags = 0): mixed {}`,
+    },
+  },
+  {
     id: 'generics',
     badge: 'Generics',
     label: 'Bounds & Contravariance',
@@ -1308,6 +1428,31 @@ const cliCommands = [
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 18px;
   align-items: stretch;
+}
+.tl-native-stubs-card {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 20px;
+  align-items: center;
+  padding: 26px;
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+}
+.tl-native-stubs-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tl-native-stubs-code {
+  margin-bottom: 0;
+}
+@media (max-width: 1024px) {
+  .tl-native-stubs-card {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 20px 16px;
+  }
 }
 .tl-interop-card {
   display: flex;

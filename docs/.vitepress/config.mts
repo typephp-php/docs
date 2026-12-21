@@ -724,7 +724,8 @@ export default withMermaid(
             text: 'Integration & Toolchain',
             items: [
               { text: 'Composer Autoloading & Testing', link: '/lang/docs/toolchain/autoloading-and-testing' },
-              { text: 'CLI, AOT Builds & Deployments', link: '/lang/docs/toolchain/cli-and-builds' },
+              { text: 'Native PHP, C Extensions & Stubs', link: '/lang/docs/toolchain/native-php-and-stubs' },
+              { text: 'CLI Commands, Builds & Hooks', link: '/lang/docs/toolchain/cli-and-builds' },
               { text: 'Formatter (tphp fmt)', link: '/lang/docs/toolchain/formatter' },
               { text: 'Extensions (lang.paths)', link: '/lang/docs/toolchain/extensions' },
             ],

@@ -165,7 +165,7 @@
           </div>
 
           <TypePHPSnippet :key="activeDemo.id" :title="activeDemo.filename" :code="activeDemo.code"
-            :config="activeDemo.config" default-view="source" />
+            :files="activeDemo.files" :config="activeDemo.config" default-view="source" />
         </div>
       </div>
     </section>
@@ -284,10 +284,11 @@
             <div class="tp-bento-tag">Full PHP 8.1+ Ecosystem</div>
             <h3 class="tp-bento-title">Complete Drop-In, Not a Subset</h3>
             <p class="tp-bento-desc">
-              Supports the entire PHP 8.1+ language and Composer ecosystem with no restricted dialect, no custom
-              compiler, and no syntax rewrites.
-              Honors <code>@phpstan-* &gt; @psalm-* &gt; @*</code> tags out of the box and drops straight into any
-              framework or test suite.
+              Supports the entire PHP 8.1+ language and Composer ecosystem with no restricted dialect,
+              no custom compiler, and no syntax rewrites. Reify native PHP C classes, functions, and
+              C extensions (<code>ArrayObject</code>, <code>usort</code>, <code>ext-json</code>,
+              <code>PDO</code>) via <code>.stub</code> files and honor
+              <code>@phpstan-* &gt; @psalm-* &gt; @*</code> tags out of the box.
             </p>
             <div class="tp-eco-pills">
               <span>PHP 8.1+</span>
@@ -299,6 +300,9 @@
               <span>PHPUnit</span>
               <span>Composer</span>
             </div>
+            <a href="/docs/generics/native-php-reification" class="tp-bento-link">
+              Reifying built-in PHP &amp; stubs →
+            </a>
             <a href="/docs/advanced/stubs" class="tp-bento-link">
               Stubs &amp; vendor isolation →
             </a>
@@ -493,7 +497,8 @@ interface DemoItem {
   description: string;
   docLink: string;
   config?: Partial<PlaygroundConfig>;
-  code: string;
+  code?: string;
+  files?: Record<string, string>;
 }
 
 const demos: DemoItem[] = [
@@ -645,6 +650,84 @@ $service->charge(-50);        // Recorded silently
 $service->getStatusCodes();   // Recorded silently
 
 echo "\\n✓ Finished cleanly (Exit 0). Click the 'Audit Report' tab above!\\n";`,
+  },
+  {
+    id: 'native-stubs',
+    badge: 'Stubs',
+    label: 'Native PHP & C Extensions',
+    filename: 'index.php + stubs/builtins.stub',
+    description:
+      'Enforce runtime generics and refined contracts on built-in PHP C classes (ArrayObject), native by-ref functions (usort), and C extensions (ext-json json_decode) with zero C extensions or FFI.',
+    docLink: '/docs/generics/native-php-reification',
+    files: {
+      'index.php': `<?php
+
+declare(strict_types=1);
+
+use TypePHP\\TypePHP;
+
+class Dog
+{
+    public function __construct(public string $name, public int $age = 1) {}
+}
+
+class Car {}
+
+// 1. Reify built-in SPL C class ArrayObject via WeakMap
+$dogs = new ArrayObject(['leader' => new Dog('Rex', 5)]);
+$dogs->offsetSet('rookie', new Dog('Ada', 2));
+$types = TypePHP::getGenericTypes($dogs);
+echo "✓ Reified C class ArrayObject<{$types['TKey']}, {$types['TValue']}>\\n";
+
+// 2. Enforce by-reference native C function usort()
+$pack = array_values($dogs->getArrayCopy());
+usort($pack, fn (Dog $a, Dog $b): int => $a->age <=> $b->age);
+echo "✓ Sorted with native usort(): {$pack[0]->name}, {$pack[1]->name}\\n";
+
+// 3. Enforce C extension function (ext-json) via @template-bind
+/** @template-bind <array{id: positive-int, tag: non-empty-string}> */
+$payload = json_decode('{"id": 42, "tag": "alpha"}', true);
+echo "✓ Verified ext-json json_decode(): #{$payload['id']} ({$payload['tag']})\\n\\n";
+
+echo "Attempting to write Car into ArrayObject<string, Dog>...\\n";
+$dogs->offsetSet('bad', new Car());`,
+
+      'stubs/builtins.stub': `<?php
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ */
+class ArrayObject
+{
+    /** @param array<TKey, TValue>|object $array */
+    public function __construct(array|object $array = [], int $flags = 0, string $iteratorClass = ArrayIterator::class) {}
+
+    /**
+     * @param TKey|null $key
+     * @param TValue $value
+     */
+    public function offsetSet(mixed $key, mixed $value): void {}
+
+    /** @return array<TKey, TValue> */
+    public function getArrayCopy(): array {}
+}
+
+/**
+ * @template T
+ * @param list<T> &$array
+ * @param callable(T, T): int $callback
+ * @return true
+ */
+function usort(array &$array, callable $callback): bool {}
+
+/**
+ * @template T = mixed
+ * @param non-empty-string $json
+ * @return T
+ */
+function json_decode(string $json, ?bool $associative = null, int $depth = 512, int $flags = 0): mixed {}`,
+    },
   },
 ];
 

@@ -46,7 +46,7 @@ A defining strength of `typephp/lang` is **true bidirectional interoperability w
   * **Inheritance:** `class VipBox extends Box<User> {}` and `implements Repository<Order>`
   * **Generic functions & static factories:** `firstItem<positive-int>($scores)` and `Collection::make<User>(...)`
   * **Type aliases:** `import type Money from Pricing;` straight from a `.php` class, function, or method
-  * **Built-in PHP C classes & functions:** `new ArrayObject<string, User>()` and `usort<Dog>($dogs, ...)` through standard `.stub` files (see [Reifying Built-In PHP Classes & Functions](/docs/generics/native-php-reification))
+  * **Built-in PHP C classes, functions & C extensions:** `new ArrayObject<string, User>()`, `usort($dogs, ...)`, and `json_decode<array{...}>(...)` (`ext-json`, `ext-pdo`, `ext-redis`) through standard `.stub` files (see [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs))
 * **Use `.tphp` code directly from standard `.php`:** Every `.tphp` file lowers to clean PHP 8.3+ hints plus PHPDocs on 1-to-1 line numbers, so ordinary `.php` callers, Laravel/Symfony containers, Pest/PHPUnit suites, and static analyzers work with `.tphp` classes as standard PHP without special FFI bridges or custom autoloader hacks.
 * **IDE tooling included:** `tphp lsp` renders `.tphp`-style `<T>` hover signatures and completes `import type` aliases directly from plain `.php` source and `vendor/` packages automatically.
 
@@ -59,12 +59,12 @@ use App\Collections\Box;
 use App\Models\User;
 use App\Types\Pricing;
 use function App\firstItem;
+import type Money from Pricing;
 
 class VipBox extends Box<User> {}
 
 function charge(Money $amount): void
 {
-    import type Money from Pricing;
     // Enforced at runtime against App\Types\Pricing's @phpstan-type Money!
 }
 

@@ -41,6 +41,7 @@ When `vendor/autoload.php` loads `src/bootstrap.php`, TypePHP Lang detects the a
 
 * **`.tphp` calling `.php`:** `.tphp` files can instantiate (`new Box<int>()`), invoke (`fn<Dog>()`), extend (`extends Box<Dog>`), and `import type` from plain `.php` classes and functions annotated with `@template`, `@phpstan-template`, `@psalm-template`, `@phpstan-type`, and `@psalm-type`.
 * **`.php` calling `.tphp`:** Plain `.php` files can instantiate and pass `.tphp` generic classes using standard `/** @var Box<Dog> */` and `/** @template-bind <Dog> */` docblocks, with full Phase 2 runtime enforcement.
+* **Built-in PHP & C extensions via `.stub` files:** Declare `.stub` contracts under `'stubs'` in `typephp.php` to reify internal C classes (`ArrayObject`, `SplFixedArray`, `WeakMap`), native functions (`array_map`, `usort`), and loaded C extensions (`ext-json`, `ext-pdo`, `ext-redis`) directly from `.tphp` or `.php`. See [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs).
 
 ## Production Autoloading (AOT Without `typephp/lang`)
 

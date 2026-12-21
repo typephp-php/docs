@@ -202,6 +202,7 @@ Everything in the `.tphp` toolchain interoperates with existing PHPDoc code in b
 * **Inheritance:** `class DogBox extends DocBlockBox<Dog>` and `implements DocBlockRepo<User>` inherit and specialize `.php` `@template` contracts automatically.
 * **Type aliases:** `import type Money from VendorTypes;` imports `@phpstan-type` and `@psalm-type` aliases directly from `.php` files.
 * **IDE & arity linting (`tphp lsp`):** `HoverEnricher` renders `.tphp`-style `<T>` signatures for `.php` vendor classes (such as `MutableArrayList<E>`), `CompletionEnricher` resolves `import type` from `vendor/`, and `GenericArityChecker` validates `<...>` argument counts against `@template` / `@psalm-template` / `@phpstan-template` annotations.
+* **Built-in PHP & C extensions (`.stub`):** Add standard `.stub` files under `'stubs'` in `typephp.php` to reify and enforce `new ArrayObject<string, Dog>()`, `class DogBox extends \ArrayObject<string, Dog>`, `usort()`, `array_map<...>()`, and C extensions such as `ext-json` or `ext-pdo` directly from `.tphp`.
 
 ::: info Scope for `vendor/` Packages vs. Project `src/`
 Your own `.php` files under `src/` or `app/` are covered by `'include'` in `typephp.php`, so property writes and internal checks on `@template` `.php` classes are enforced immediately. Third-party packages inside `vendor/` follow TypePHP's `vendor_boundary_only` / stub rules unless you opt them into `'include'` (or use an extension).
@@ -214,3 +215,4 @@ Your own `.php` files under `src/` or `app/` are covered by `'include'` in `type
 * Property inheritance & hook variance: [Properties, Hooks & Constants](/lang/docs/syntax/properties-hooks-and-constants)
 * Forbidden generic constructs (like `instanceof Box<T>`): [Type Lowering & Forbidden Rules](/lang/docs/syntax/type-lowering-and-rules)
 * How contracts flow down `extends`/`implements`/`use` hierarchies: [Inheritance, Interfaces & Traits](/lang/docs/syntax/inheritance-interfaces-and-traits)
+* Reifying built-in PHP classes, functions & C extensions via `.stub` files: [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs)

@@ -85,6 +85,10 @@ Yes, they run on **PHP 8.3 to 8.4** and drop straight onto the RHS of **PHP 8.5 
 
 PHP class and alias names cannot contain `-`. Instead of emitting invalid PHP or silently ignoring a typo in a built-in refinement, `NativeTypeLowerer` fails fast with a `"did you mean ...?"` Levenshtein suggestion. Array shape keys (`array{content-type: string}`) and constant subtractions (`FOO-BAR;`) are unaffected.
 
+### Can `.tphp` reify or enforce contracts on built-in PHP functions, SPL classes, or C extensions?
+
+Yes. Add `.stub` files declaring PHPDoc contracts under `'stubs'` in `typephp.php` (zero C extensions or FFI required). `TypePHP` detects `Reflection::isInternal()` on stubbed PHP core, SPL (`ArrayObject`, `SplFixedArray`, `WeakMap`), native functions (`array_map`, `usort`, `array_push`), and loaded C extensions (`ext-json`, `ext-pdo`, `ext-redis`), and wraps matching call sites automatically while leaving unstubbed calls at native C speed. See [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs).
+
 ---
 
 ## Autoloading, Builds & Tooling

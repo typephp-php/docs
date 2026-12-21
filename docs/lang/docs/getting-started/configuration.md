@@ -21,7 +21,7 @@ Behavior is intentionally safe and idempotent:
 * **Existing array-returning `typephp.php` without `'lang'`:** Token-safely appends only the `'lang' => [...]` section without modifying your existing options.
 * **Existing `typephp.php` that already defines `'lang'`:** Leaves the file completely untouched.
 * **Dynamic non-literal return expression:** Reports cleanly without rewriting the file.
-* **Automatic bridge setup:** When `composer.json` exists in the project root and an isolated `out_dir` (or `lang.files`) is configured without an existing `out_dir` PSR-4 mapping, `config:init` automatically scaffolds `tphp_autoload.php` and idempotently registers it in `composer.json` `"autoload.files"` (preserving `{}` objects, indentation, and LF/CRLF line endings). Run `composer dump-autoload` once afterwards to activate the registration. Pass `--no-bridge` to skip bridge creation or `--no-composer-update` to skip editing `composer.json` (and `--bridge=path` to customize the bridge location).
+* **Automatic bridge setup:** When `composer.json` exists in the project root and an isolated `out_dir` (or `lang.files`) is configured without an existing `out_dir` PSR-4 mapping, `config:init` automatically scaffolds `tphp_autoload.php` and idempotently registers it in `composer.json` `"autoload.files"` (preserving `{}` objects, indentation, and LF/CRLF line endings). Run `composer dump-autoload` once to activate the registered bridge. Pass `--no-bridge` to skip bridge creation or `--no-composer-update` to skip editing `composer.json` (and `--bridge=path` to customize the bridge location).
 
 ## Full `'lang'` Configuration Example
 
@@ -35,6 +35,9 @@ return [
     'enabled' => true,
     'include' => ['src/**', 'app/**', 'tests/**'],
     'exclude' => ['vendor/**', 'storage/**', 'var/**', 'cache/**'],
+
+    // Optional: stub files for vendor overrides, PHP built-ins, and C extensions
+    'stubs' => ['stubs/**'],
 
     'lang' => [
         // Directories or glob patterns scanned by `tphp build`, `tphp fmt`, and `tphp clean`
@@ -73,7 +76,7 @@ return [
 ];
 ```
 
-For runtime enforcement options (`enabled`, `on_violation`, `array_validation`, `stubs`, `inline_vars`, `cache`, etc.), see the core [TypePHP Configuration Reference](/docs/getting-started/configuration).
+For runtime enforcement options (`enabled`, `on_violation`, `array_validation`, `inline_vars`, `cache`, etc.), see the core [TypePHP Configuration Reference](/docs/getting-started/configuration). For using `'stubs'` with built-in PHP APIs and C extensions, see [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs).
 
 ## Option Reference
 

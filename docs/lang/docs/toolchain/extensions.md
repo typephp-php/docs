@@ -62,6 +62,10 @@ return [
 ];
 ```
 
+::: tip Reifying C Extensions & Native PHP APIs via Extension Stubs
+Bundled `'stubs'` work for both Composer packages and PHP's internal C classes or extensions (`ext-pdo`, `ext-redis`, `ext-imagick`, `ArrayObject`, etc.). Shipping a `.stub` file for a C extension lets consumers apply `<...>` generics and refined contracts directly in both `.tphp` and `.php` with zero C extensions or FFI. See [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs).
+:::
+
 ## Safety & Isolation Rules
 
 `Build\Config::getExtensionPaths()` enforces strict boundaries on extension-supplied config:
