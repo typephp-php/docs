@@ -277,9 +277,9 @@ export default withMermaid(
             alternateName: ['typephp/lang', 'tphp'],
             operatingSystem: 'Linux, macOS, Windows',
             applicationCategory: 'DeveloperApplication',
-            softwareRequirements: 'PHP 8.2+, typephp/typephp',
+            softwareRequirements: 'PHP 8.3+, typephp/typephp',
             description:
-              'Structural .tphp to PHP 8.2+ transpiler, Composer autoloader, AOT builder, PSR-12 formatter, and stdio LSP proxy powered by typephp/typephp.',
+              'Structural .tphp to PHP 8.3+ transpiler, Composer autoloader, AOT builder, PSR-12 formatter, and stdio LSP proxy powered by typephp/typephp.',
             url: canonicalUrl,
             downloadUrl: 'https://packagist.org/packages/typephp/lang',
             installUrl: 'https://packagist.org/packages/typephp/lang',

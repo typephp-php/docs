@@ -15,7 +15,7 @@ A major practical divide for PHP developers is **workflow**: many PHP transpiler
 
 | Project | Category | Output / Runtime | Mandatory Dev Build Step? | Full PHP 8.2+ Compat? | Generic Strategy | Dedicated LSP / IDE Support | License |
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
-| **`typephp/lang` (`.tphp`)** | Typed PHP superset | PHP 8.2+ + PHPDoc (Zend Engine) | **No (JIT on the fly)**; AOT `tphp build` optional | **Yes** | Runtime reified (`\WeakMap`) | **Yes** (`tphp lsp`, VS Code, PhpStorm) | MIT |
+| **`typephp/lang` (`.tphp`)** | Typed PHP superset | PHP 8.3+ + PHPDoc (Zend Engine) | **No (JIT on the fly)**; AOT `tphp build` optional | **Yes** | Runtime reified (`\WeakMap`) | **Yes** (`tphp lsp`, VS Code, PhpStorm) | MIT |
 | **`Tyhp` (`.tyhp`)** *(beta)* | Typed PHP superset | Readable PHP 8.2 to 8.5 + small runtime pkgs | **Yes** (C#/.NET 9 compiler) | Broad (some PHP features restricted) | Compile-time (opt-in runtime checks) | **Yes** (`tyhp language_server`, VS Code, PhpStorm) | Apache-2.0 |
 | **`xphp`** | Generic superset transpiler | Vanilla PHP (Zend Engine) | **Yes** (generates `var/xphp/`; Symfony hooks `cache:warmup`) | Yes (transpiled) | Compile-time monomorphization | **Yes** (PHAR LSP, VS Code, PhpStorm) | MIT |
 | **`mrsuh/php-generics`** | Generic transpiler | Generated PHP in `cache/` | **Yes** (`composer dump-generics`) | Yes (with build step) | Monomorphization or erasure | No | MIT |
@@ -66,7 +66,7 @@ A build-time transpiler supporting both monomorphization (`BoxForInt`, `BoxForSt
 An experimental MIT-licensed proof of concept (requiring PHP `^8.4`, `ext-ffi`, and `lisachenko/z-engine`) that deep-clones a template's `zend_class_entry` at runtime, rewrites `zend_type` slots, and shares compiled method `op_array`s via refcount. It uses `#[TemplateParameter]` attributes and `Box::of('int')` rather than `<T>` syntax.
 
 * **Where it shines:** Publishes real Zend Engine memory benchmarks proving shared `op_array` specialization is much cheaper than generating full copies of PHP classes.
-* **How `typephp/lang` differs:** `typephp/lang` needs no `ext-ffi` or Zend internals manipulation, runs on standard PHP 8.2+ anywhere Composer runs, provides clean `<T>` syntax with IDE support, and covers shapes, refinements, callables, and typestates beyond class templates.
+* **How `typephp/lang` differs:** `typephp/lang` needs no `ext-ffi` or Zend internals manipulation, runs on standard PHP 8.3+ anywhere Composer runs, provides clean `<T>` syntax with IDE support, and covers shapes, refinements, callables, and typestates beyond class templates.
 
 ### `TimeToogo/PHP-Generics` ([GitHub](https://github.com/TimeToogo/PHP-Generics))
 
@@ -94,7 +94,7 @@ An unfinished MIT-licensed runtime compiler by Christopher Pitt, Nuno Maduro, an
 A Composer-integrated transpiler built primarily to **downlevel** modern PHP 8 code to older PHP versions during installation (or via `phabel run`), with experimental async/await syntax.
 
 * **Where it shines:** Library authors shipping modern PHP syntax to users running older PHP runtimes.
-* **How `typephp/lang` differs:** Phabel solves backward PHP-version compatibility; `typephp/lang` focuses on ergonomic type syntax, runtime reified generics, zero dev build steps, and IDE tooling targeting PHP 8.2+.
+* **How `typephp/lang` differs:** Phabel solves backward PHP-version compatibility; `typephp/lang` focuses on ergonomic type syntax, runtime reified generics, zero dev build steps, and IDE tooling targeting PHP 8.3+.
 
 ---
 
@@ -107,7 +107,7 @@ These tools trade full dynamic PHP compatibility and edit-and-run development fo
 Despite sharing the "TypePHP" name, `swoole/typephp` is a completely separate **GPL-3.0 self-hosting AOT compiler** (`tpc`) that lowers a testable **subset of PHP** into C++17 and native binaries, PHP extensions (`.so`), shared libraries, or WASI components (bridging dynamic values back to `libphp` via PHPX).
 
 * **Where it shines:** Compiling compute-heavy PHP routines or standalone native binaries with C++ interop.
-* **How `typephp/lang` differs:** No mandatory C++17 build step, CMake, or PHPX required; full PHP 8.2+ drop-in compatibility (Laravel, Symfony, Pest, PHPUnit, Composer); MIT licensed; focused on runtime type correctness and instant JIT dev feedback.
+* **How `typephp/lang` differs:** No mandatory C++17 build step, CMake, or PHPX required; full PHP 8.3+ drop-in compatibility (Laravel, Symfony, Pest, PHPUnit, Composer); MIT licensed; focused on runtime type correctness and instant JIT dev feedback.
 
 ### `elephc` ([`elephc.dev`](https://elephc.dev) / [`illegalstudio/elephc`](https://github.com/illegalstudio/elephc))
 
@@ -135,7 +135,7 @@ An Apache-2.0, .NET Foundation compiler that compiles PHP into **.NET IL assembl
 An MIT-licensed, typed PHP-like language created by the Phalcon team that compiles to C for building native PHP extensions (`.so` / `.dll`).
 
 * **Where it shines:** Authoring compiled PHP extensions without writing raw C boilerplate.
-* **How `typephp/lang` differs:** Targets everyday application and library code rather than C-extension authoring, requires no C compiler (`gcc` / `clang` / `vc++`) or rebuild loop during development, and preserves full PHP 8.2+ syntax and closures.
+* **How `typephp/lang` differs:** Targets everyday application and library code rather than C-extension authoring, requires no C compiler (`gcc` / `clang` / `vc++`) or rebuild loop during development, and preserves full PHP 8.3+ syntax and closures.
 
 ---
 
@@ -169,7 +169,7 @@ A functional, Clojure/Janet-inspired **Lisp dialect** that compiles to PHP, brin
 
 | Goal | Best Fit |
 | :--- | :--- |
-| **Concise generics, shapes, callables, short closures, typestates, and IDE support on PHP 8.2+ with no dev build step** | **`typephp/lang` (`.tphp`)** |
+| **Concise generics, shapes, callables, short closures, typestates, and IDE support on PHP 8.3+ with no dev build step** | **`typephp/lang` (`.tphp`)** |
 | **Runtime type checking without changing `.php` syntax at all** | **[`typephp/typephp`](/docs/getting-started/installation)** *(DocBlock-only mode)* |
 | **TypeScript-style whole-program compile-time checking plus `async`/`await` & `struct`s (build step)** | **`Tyhp`** *(beta)* |
 | **Build-time monomorphized concrete classes with zero runtime validator dependency** | **`xphp`** |

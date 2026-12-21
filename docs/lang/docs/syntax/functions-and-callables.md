@@ -5,7 +5,7 @@ description: "Write typed functions, methods, TypeScript-precedence arrow callab
 
 # Functions, Arrow Callables & Generic Arrows
 
-Functions and methods in `.tphp` lower rich types directly into valid PHP 8.2+ signatures paired with same-line PHPDoc annotations. When a signature uses only plain native PHP types, `.tphp` emits **no redundant PHPDoc**.
+Functions and methods in `.tphp` lower rich types directly into valid PHP 8.3+ signatures paired with same-line PHPDoc annotations. When a signature uses only plain native PHP types, `.tphp` emits **no redundant PHPDoc**.
 
 For multi-line auto-capturing closures (`fn (...) { ... }`), see the dedicated [Multi-Line Short Closures](/lang/docs/syntax/multi-line-short-closures) page.
 

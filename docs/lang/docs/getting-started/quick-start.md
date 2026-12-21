@@ -63,7 +63,7 @@ $users->add(new Product('SKU-100'));
 
 Try switching views in the snippet above:
 * **Source:** Concise `.tphp` syntax with zero DocBlock repetition.
-* **Compiled:** Phase 1 output showing valid PHP 8.2+ type hints and same-line PHPDocs on the exact same line numbers.
+* **Compiled:** Phase 1 output showing valid PHP 8.3+ type hints and same-line PHPDocs on the exact same line numbers.
 * **Transformed (AST):** Phase 2 output showing the `typephp/typephp` runtime guards injected after transpilation.
 * **Run:** Executes live in PHP 8.5 WebAssembly and throws `TypeError` pointing to the exact failing line.
 
@@ -136,7 +136,7 @@ The only widening PHP's strict mode permits is whole `int` to `float`. Keep lega
 
 ## `.tphp` vs. DocBlock-Only `.php`
 
-Because Phase 1 outputs ordinary PHP 8.2+ plus standard PHPDocs, both styles share the exact same runtime behavior:
+Because Phase 1 outputs ordinary PHP 8.3+ plus standard PHPDocs, both styles share the exact same runtime behavior:
 
 | Task | DocBlock-Only `.php` | `.tphp` |
 | :--- | :--- | :--- |

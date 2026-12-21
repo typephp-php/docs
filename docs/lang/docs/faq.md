@@ -1,6 +1,6 @@
 ---
 title: "Frequently Asked Questions"
-description: "Answers to common questions about TypePHP Lang (.tphp), generics, instanceof, multi-line short closures, PHP 8.2+ lowering, require-dev production builds, autoloading, testing, and LSP setup."
+description: "Answers to common questions about TypePHP Lang (.tphp), generics, instanceof, multi-line short closures, PHP 8.3+ lowering, require-dev production builds, autoloading, testing, and LSP setup."
 ---
 
 # Frequently Asked Questions
@@ -19,12 +19,12 @@ Both run on the exact same `typephp/typephp` runtime engine. Use DocBlock-only `
 
 Yes. Put `"typephp/lang"` in `"require-dev"` and run `vendor/bin/tphp build --force --strict` **before** uninstalling `typephp/lang` (`composer install --no-dev`).
 
-* If you want **zero runtime overhead** in production, leave `"typephp/typephp"` out of `"require"`: `composer install --no-dev` removes both packages and production executes pure compiled PHP 8.2+ with native PHP types only.
+* If you want **zero runtime overhead** in production, leave `"typephp/typephp"` out of `"require"`: `composer install --no-dev` removes both packages and production executes pure compiled PHP 8.3+ with native PHP types only.
 * If you want **Phase 2 PHPDoc contracts enforced in production**, add `"typephp/typephp"` to `"require"` (and ensure `'include'` in `typephp.php` covers `'dist/**'` when using `out_dir => 'dist'`).
 
 ### What is the difference between `typephp/lang`, `xphp`, and Swoole TypePHP?
 
-* **`typephp/lang` (`.tphp`):** MIT-licensed superset transpiling `.tphp` to PHP 8.2+ + PHPDoc on standard Zend Engine with `\WeakMap` reified generics, shapes, refinements, callables, typestates, and a built-in `tphp lsp` proxy.
+* **`typephp/lang` (`.tphp`):** MIT-licensed superset transpiling `.tphp` to PHP 8.3+ + PHPDoc on standard Zend Engine with `\WeakMap` reified generics, shapes, refinements, callables, typestates, and a built-in `tphp lsp` proxy.
 * **`xphp`:** Compile-time monomorphization transpiler generating one concrete PHP class per instantiation with zero runtime validator dependency (no `array<K, V>` syntax).
 * **`swoole/typephp`:** Independent GPL-3.0 AOT compiler lowering a static PHP subset to C++17 native binaries, `.so` extensions, or WASI components.
 
@@ -79,7 +79,7 @@ PHP forbids `callable` anywhere inside property type declarations. So `public ca
 
 ### Do generic first-class callables (`id<T>(...)`) work before PHP 8.5? Can they forward `out` params?
 
-Yes, they run on **PHP 8.2 to 8.4** and drop straight onto the RHS of **PHP 8.5 `|>`** pipelines because `.tphp` wraps them into parenthesized `(static fn (mixed ...$__tphpArgs): mixed => ...)` closures (or `(fn ...)` when `$this` is available). However, because forwarding uses `...$__tphpArgs`, generic FCCs **cannot forward `out` or by-reference (`&$var`) parameters**.
+Yes, they run on **PHP 8.3 to 8.4** and drop straight onto the RHS of **PHP 8.5 `|>`** pipelines because `.tphp` wraps them into parenthesized `(static fn (mixed ...$__tphpArgs): mixed => ...)` closures (or `(fn ...)` when `$this` is available). However, because forwarding uses `...$__tphpArgs`, generic FCCs **cannot forward `out` or by-reference (`&$var`) parameters**.
 
 ### Why did `.tphp` complain about a hyphenated type like `class-strin`?
 

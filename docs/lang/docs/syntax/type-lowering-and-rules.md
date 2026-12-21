@@ -1,15 +1,15 @@
 ---
 title: "Type Lowering & Forbidden Rules"
-description: "Complete NativeTypeLowerer mapping table for PHP 8.2+ output, instanceof semantics, and all forbidden .tphp constructs that throw TranspileError."
+description: "Complete NativeTypeLowerer mapping table for PHP 8.3+ output, instanceof semantics, and all forbidden .tphp constructs that throw TranspileError."
 ---
 
 # Type Lowering & Forbidden Rules
 
-This page is the reference for how `NativeTypeLowerer` translates `.tphp` types into valid PHP 8.2+ native hints, and which invalid constructs `Transpiler` rejects at Phase 1 with `TypePHP\Lang\Exception\TranspileError` (extending `\ParseError`).
+This page is the reference for how `NativeTypeLowerer` translates `.tphp` types into valid PHP 8.3+ native hints, and which invalid constructs `Transpiler` rejects at Phase 1 with `TypePHP\Lang\Exception\TranspileError` (extending `\ParseError`).
 
-## Native PHP 8.2+ Type Lowering (`NativeTypeLowerer`)
+## Native PHP 8.3+ Type Lowering (`NativeTypeLowerer`)
 
-Every `.tphp` type keeps its full precision inside emitted PHPDoc tags while lowering to the tightest legal PHP 8.2+ native hint:
+Every `.tphp` type keeps its full precision inside emitted PHPDoc tags while lowering to the tightest legal PHP 8.3+ native hint:
 
 | `.tphp` Type | Native PHP Hint |
 | :--- | :--- |
@@ -35,7 +35,7 @@ Every `.tphp` type keeps its full precision inside emitted PHPDoc tags while low
 | `int\|mixed`, `?T` *(where `T -> mixed`)* | `mixed` *(never `mixed\|null`)* |
 | `iterable\|array` | `iterable` |
 
-> **Note:** Native typed class constants emitted by `public const Type NAME = ...;` require **PHP 8.3+** at runtime. Global `const` always strips native hints.
+> **Note:** Global `const` always strips native hints.
 
 ## `instanceof` Semantics
 

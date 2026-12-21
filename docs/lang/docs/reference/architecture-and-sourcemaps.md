@@ -65,7 +65,7 @@ Expands multi-tag declaration docblocks and existing single-line/multi-line docb
 ## Internal Architecture Overview
 
 ```text
-.github/workflows/ci.yml      # Quality matrix (Pint/PHPStan on PHP 8.6) + Tests (Linux/macOS/Windows × PHP 8.2–8.6)
+.github/workflows/ci.yml      # Quality matrix (Pint/PHPStan on PHP 8.6) + Tests (Linux/macOS/Windows × PHP 8.3–8.6)
 src/
 ├── bootstrap.php             # 3-mode Composer bootstrap (full / preprocessor / skip)
 ├── Lang.php                  # Public facade

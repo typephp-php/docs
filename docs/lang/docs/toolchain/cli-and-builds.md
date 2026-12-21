@@ -95,7 +95,7 @@ vendor/bin/tphp build --force              # Recompile all files even if mtimes 
 > **Always Build Before Uninstalling:** Run `vendor/bin/tphp build --force --strict` **before** uninstalling `typephp/lang` or running `composer install --no-dev`. Never put an unguarded `tphp build` call inside `composer.json` lifecycle scripts (`post-install-cmd`, `post-update-cmd`, `post-autoload-dump`), because `vendor/bin/tphp` will not exist under `--no-dev`.
 
 Choose your dependency setup:
-* **Zero runtime overhead:** Put `"typephp/lang"` in `"require-dev"` (and omit `"typephp/typephp"` from `"require"`). Production executes pure PHP 8.2+ with native types only (guard any `TypePHP::*` calls with `class_exists(TypePHP::class)`).
+* **Zero runtime overhead:** Put `"typephp/lang"` in `"require-dev"` (and omit `"typephp/typephp"` from `"require"`). Production executes pure PHP 8.3+ with native types only (guard any `TypePHP::*` calls with `class_exists(TypePHP::class)`).
 * **Dev transpiler + Prod runtime checker:** Put `"typephp/lang"` in `"require-dev"` and `"typephp/typephp"` in `"require"`. Production keeps Phase 2 PHPDoc checks active on compiled `.php` files (ensure top-level `'include'` in `typephp.php` covers `'dist/**'` or `'dist/src/**'`).
 
 | Recipe | Best For | `out_dir` | `composer.json` | Deploy Sequence |

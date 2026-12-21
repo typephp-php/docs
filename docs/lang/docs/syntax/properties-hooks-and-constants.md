@@ -5,7 +5,7 @@ description: "Type instance, static, readonly, and promoted properties, PHP 8.4 
 
 # Properties, Hooks & Constants
 
-`.tphp` lets you write rich types directly on class properties, promoted constructor parameters, PHP 8.4 property hooks, and constants, lowering them to valid PHP 8.2+ (and 8.3+/8.4+) hints paired with `@var` and `@param` PHPDocs.
+`.tphp` lets you write rich types directly on class properties, promoted constructor parameters, PHP 8.4 property hooks, and constants, lowering them to valid PHP 8.3+ (and 8.4+) hints paired with `@var` and `@param` PHPDocs.
 
 For runtime enforcement details, see the core [Property Validation & Hooks](/docs/core-concepts/property-validation) and [Constant Contracts](/docs/core-concepts/constant-contracts) guides.
 
@@ -23,7 +23,7 @@ For runtime enforcement details, see the core [Property Validation & Hooks](/doc
 | `public non-empty-string $tag = 'default' { set(string $v) { ... } }` | `/** @var non-empty-string */ public string $tag = 'default' { /** @param string $v */ set(string $v) { ... } }` |
 | `public Box<int> $box = new Box<int>(1);` | `/** @var Box<int> */ public Box $box = /** @var Box<int> */ new Box(1);` |
 | `public positive-int $val;` *(overriding untyped `public $val;`)* | `/** @var positive-int */ public $val;` |
-| `public const positive-int MAX = 100;` *(class constant, PHP 8.3+)* | `/** @var positive-int */ public const int MAX = 100;` |
+| `public const positive-int MAX = 100;` *(class constant)* | `/** @var positive-int */ public const int MAX = 100;` |
 | `const positive-int LIMIT = 10;` *(global constant)* | `/** @var positive-int */ const LIMIT = 10;` |
 
 ::: info Why `callable` Properties Lower to `mixed`
@@ -127,7 +127,7 @@ Click **Compiled** to verify that `StrictNode::$untyped` omits its native hint w
 
 ## Class & Global Constants
 
-* **Class constants (PHP 8.3+ runtime):** Typed class constants lower rich types to native PHP 8.3+ constant hints alongside `@var` (for example, `public const positive-int MAX = 100;` compiles to `/** @var positive-int */ public const int MAX = 100;`). On **PHP 8.2**, PHP itself does not support native type hints on class constants, so use untyped `public const MAX = 100;` with `/** @var positive-int */` if your target runtime is PHP 8.2.
+* **Class constants:** Typed class constants lower rich types to native PHP 8.3+ constant hints alongside `@var` (for example, `public const positive-int MAX = 100;` compiles to `/** @var positive-int */ public const int MAX = 100;`).
 * **Top-level global constants:** Strip native hints (`const positive-int LIMIT = 10;` compiles to `/** @var positive-int */ const LIMIT = 10;`) because PHP forbids native type hints on global `const`.
 
 ## Related Documentation

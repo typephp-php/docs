@@ -5,7 +5,7 @@ description: "Declare generic classes, interfaces, traits, and enums in .tphp wi
 
 # Generics, Bounds & Variance
 
-`.tphp` replaces verbose `@template`, `@extends`, `@implements`, and `@use` docblocks with inline angle-bracket syntax that compiles straight to PHP 8.2+ plus standard PHPDocs.
+`.tphp` replaces verbose `@template`, `@extends`, `@implements`, and `@use` docblocks with inline angle-bracket syntax that compiles straight to PHP 8.3+ plus standard PHPDocs.
 
 For how generics are reified and enforced in `\WeakMap` memory at runtime, see the core [Class Generics & Upper Bounds](/docs/generics/class-generics-and-upper-bounds) and [Generic Variance](/docs/generics/generic-variance) guides.
 
@@ -100,7 +100,7 @@ In PHP, overriding a method whose ancestor parameter is `mixed` or untyped with 
 * Non-overriding methods and constructors keep their native PHP hints.
 
 ::: info Namespace Tracking Safety
-`HierarchySymbolScanner`, `ClassMapScanner`, and `Transpiler` match only real PHP 8.2+ `namespace` declarations (`namespace Foo;`, `namespace Foo {`, `namespace {`). Relative calls like `namespace\foo()` and semi-reserved member names (`function namespace()`, `$this->namespace`, `self::namespace`) never disrupt namespace or `use` resolution.
+`HierarchySymbolScanner`, `ClassMapScanner`, and `Transpiler` match only real PHP 8.3+ `namespace` declarations (`namespace Foo;`, `namespace Foo {`, `namespace {`). Relative calls like `namespace\foo()` and semi-reserved member names (`function namespace()`, `$this->namespace`, `self::namespace`) never disrupt namespace or `use` resolution.
 :::
 
 ## Generic Anonymous Classes

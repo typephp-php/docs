@@ -7,7 +7,7 @@
         <div class="tp-hero-copy">
           <div class="tp-eyebrow">
             <span class="tp-eyebrow-dot violet"></span>
-            <span>PHP 8.2+</span>
+            <span>PHP 8.3+</span>
             <span class="tp-eyebrow-sep">·</span>
             <span>No Dev Build Step</span>
             <span class="tp-eyebrow-sep">·</span>
@@ -23,7 +23,7 @@
             auto-capturing closures, scoped type aliases, typestates, and <code>out</code>
             parameters in <code>.tphp</code> files. <strong>No mandatory build step or watcher
             during development..</strong> edit or add a file and run it immediately via
-            just-in-time transpilation to standard PHP 8.2+ with exact 1-to-1 line numbers,
+            just-in-time transpilation to standard PHP 8.3+ with exact 1-to-1 line numbers,
             powered by <code>typephp/typephp</code> at runtime and a built-in LSP proxy in your
             editor.
           </p>
@@ -87,7 +87,7 @@
             <span class="tp-metric-label">exact line numbers in JIT &amp; AOT output</span>
           </div>
           <div class="tp-metric-cell">
-            <span class="tp-metric-value">PHP 8.2+</span>
+            <span class="tp-metric-value">PHP 8.3+</span>
             <span class="tp-metric-label">DNF lowering, 8.4 hooks &amp; 8.5 pipe interop</span>
           </div>
           <div class="tp-metric-cell">
@@ -115,7 +115,7 @@
             no mandatory build step or file watcher while coding. Edit, rename, or add a
             <code>.tphp</code> file and immediately refresh your browser or re-run Pest. When
             you're ready to deploy, AOT <code>tphp build</code> is completely optional, and
-            disabling runtime checks still leaves valid native PHP 8.2+ types running.
+            disabling runtime checks still leaves valid native PHP 8.3+ types running.
           </p>
         </div>
         <div class="tp-first-grid">
@@ -135,7 +135,7 @@
             <h3 class="tp-first-title">No Erased-Type Lies</h3>
             <p class="tp-first-desc">
               Every generic, shape, arrow callable, short closure, alias, <code>out</code> param,
-              and <code>mutates</code> clause compiles into lowered PHP 8.2+ hints plus PHPDoc tags
+              and <code>mutates</code> clause compiles into lowered PHP 8.3+ hints plus PHPDoc tags
               that <code>typephp/typephp</code> enforces live via <code>\WeakMap</code> reification.
             </p>
           </article>
@@ -160,7 +160,7 @@
           <h2 class="tp-section-title">Run .tphp live and inspect every compilation stage.</h2>
           <p class="tp-section-sub">
             Switch tabs below and click <strong>Run</strong>, <strong>Edit</strong>,
-            <strong>Compiled</strong> (Phase 1 PHP 8.2+), or <strong>AST</strong> (Phase 2 runtime
+            <strong>Compiled</strong> (Phase 1 PHP 8.3+), or <strong>AST</strong> (Phase 2 runtime
             guards) directly in your browser.
           </p>
         </div>
@@ -221,7 +221,7 @@
               properties to <code>mixed</code> (or stripping native hints on untyped overrides).
               <code>ClosureCaptureScanner</code> lowers multi-line <code>fn (...) { ... }</code>
               bodies into by-value <code>use (...)</code> lists, while
-              <code>NativeTypeLowerer</code> emits valid PHP 8.2 DNF unions and flags unknown
+              <code>NativeTypeLowerer</code> emits valid PHP 8.3 DNF unions and flags unknown
               hyphenated typos like <code>class-strin</code> with Levenshtein suggestions.
             </p>
             <div class="tp-mini-diff">
@@ -438,7 +438,7 @@
         <div class="tp-cta-box">
           <h2 class="tp-cta-title">Write less DocBlock boilerplate. Keep runtime safety.</h2>
           <p class="tp-cta-sub">
-            Drop one <code>.tphp</code> file into any existing PHP 8.2+ project alongside your
+            Drop one <code>.tphp</code> file into any existing PHP 8.3+ project alongside your
             current <code>.php</code> code, Composer autoloader, and Pest or PHPUnit suite. No
             build step, no watcher.. just save and run.
           </p>
@@ -466,7 +466,7 @@
             <span>TypePHP Lang</span>
           </div>
           <p class="tp-footer-tagline">
-            Structural <code>.tphp</code> → PHP 8.2+ transpiler, formatter, and LSP proxy built
+            Structural <code>.tphp</code> → PHP 8.3+ transpiler, formatter, and LSP proxy built
             on <code>typephp/typephp</code>.
           </p>
         </div>
@@ -497,7 +497,7 @@
       </div>
       <div class="tp-container tp-footer-bottom">
         <span>Released under the MIT License.</span>
-        <span>Built for modern PHP 8.2+ &amp; typephp/typephp.</span>
+        <span>Built for modern PHP 8.3+ &amp; typephp/typephp.</span>
       </div>
     </footer>
   </div>
@@ -655,7 +655,7 @@ $buildReceipt(42, -10);`,
     label: 'Arrows, Generic FCC & Pipes',
     filename: 'Pipelines.tphp',
     description:
-      'Arrow callables use TypeScript precedence and emit fully qualified `\\Closure`. Generic first-class callables work on PHP 8.2 to 8.4 and PHP 8.5 `|>` pipelines.',
+      'Arrow callables use TypeScript precedence and emit fully qualified `\\Closure`. Generic first-class callables work on PHP 8.3 to 8.4 and PHP 8.5 `|>` pipelines.',
     docLink: '/lang/docs/syntax/functions-and-callables',
     code: `<?php
 

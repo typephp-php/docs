@@ -34,7 +34,7 @@ When `vendor/autoload.php` loads `src/bootstrap.php`, TypePHP Lang detects the a
 | **`files`** | Eager files listed under `lang.files` (loaded via `tphp_autoload.php`) or `composer.json` `autoload.files` route through TypePHP's `StreamWrapper` automatically in dev JIT mode. |
 
 ::: info Namespace Scanning Safety
-`ClassMapScanner` matches only real PHP 8.2+ `namespace` declarations (`namespace Foo;`, `namespace Foo {`, `namespace {`), ignoring relative calls such as `namespace\foo()` and semi-reserved member names (`function namespace()`, `$this->namespace`, `self::namespace`).
+`ClassMapScanner` matches only real PHP 8.3+ `namespace` declarations (`namespace Foo;`, `namespace Foo {`, `namespace {`), ignoring relative calls such as `namespace\foo()` and semi-reserved member names (`function namespace()`, `$this->namespace`, `self::namespace`).
 :::
 
 ## Production Autoloading (AOT Without `typephp/lang`)

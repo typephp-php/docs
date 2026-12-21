@@ -89,7 +89,7 @@ For runtime `@template-bind` precedence, wildcard `*` slots, and scope lifetime,
 | `makeBox<int>()->map<string>(...)` | `(static fn (mixed $__tphpRecv): \Closure => static fn (mixed ...$__tphpArgs): mixed => $__tphpRecv-> /** @template-bind <string> */ map(...$__tphpArgs))((/** @template-bind <int> */ makeBox()))` |
 | `id<int>(...$args)` *(unpacking)* | `/** @template-bind <int> */ id(...$args)` *(remains a normal call)* |
 
-* **Works on PHP 8.2 to 8.4 and PHP 8.5:** Lowering generic FCCs to parenthesized `(static fn (mixed ...$__tphpArgs): mixed => ...)` (or `(fn ...)` when `$this` is available inside instance methods or hooks) allows them to run on PHP 8.2+ and drop directly onto the RHS of PHP 8.5 `|>` pipelines.
+* **Works on PHP 8.3 to 8.4 and PHP 8.5:** Lowering generic FCCs to parenthesized `(static fn (mixed ...$__tphpArgs): mixed => ...)` (or `(fn ...)` when `$this` is available inside instance methods or hooks) allows them to run on PHP 8.3+ and drop directly onto the RHS of PHP 8.5 `|>` pipelines.
 * **Single receiver evaluation:** Complex receivers (`getBox()->map<T>(...)`, `makeBox<int>()->map<T>(...)`, `new Box<int>(1)->map<T>(...)`) wrap in a one-shot receiver IIFE so the receiver expression is evaluated once when the callable is created.
 * **By-reference limitation:** Because forwarding uses `...$__tphpArgs`, generic FCCs forward positional and named value arguments cleanly, but **cannot forward `out` or by-reference (`&$var`) parameters**.
 * **Nullsafe FCC forbidden:** `$obj?->m<T>(...)` throws a `TranspileError` because PHP forbids combining `?->` with `(...)` Closure creation.

@@ -1,18 +1,18 @@
 ---
 title: "Installation & Requirements"
-description: "Install TypePHP Lang (typephp/lang) via Composer on PHP 8.2+. Learn how the two-phase .tphp pipeline, require-dev AOT builds, global tphp shims, and mixed .php/.tphp projects work."
+description: "Install TypePHP Lang (typephp/lang) via Composer on PHP 8.3+. Learn how the two-phase .tphp pipeline, require-dev AOT builds, global tphp shims, and mixed .php/.tphp projects work."
 ---
 
 # Installation & Requirements
 
-TypePHP Lang (`typephp/lang`) is a structural **`.tphp` to PHP 8.2+ transpiler**, formatter, and LSP proxy built on top of `typephp/typephp`.
+TypePHP Lang (`typephp/lang`) is a structural **`.tphp` to PHP 8.3+ transpiler**, formatter, and LSP proxy built on top of `typephp/typephp`.
 
 ## Requirements
 
-* **PHP `^8.2`** (required for DNF native type lowering and modern PHP 8.2+ syntax output; native typed class constants require **PHP `^8.3`** at runtime)
+* **PHP `^8.3`** (required for DNF native type lowering, native typed class constants, and modern PHP 8.3+ syntax output)
 * **`typephp/typephp`** (declared as a Composer dependency of `typephp/lang`)
 
-> **Note:** Core `typephp/typephp` supports PHP 8.1+, while `typephp/lang` targets PHP 8.2+ so lowered native type hints can emit valid PHP 8.2 DNF unions such as `(Countable&ArrayAccess)|null`.
+> **Note:** Core `typephp/typephp` supports PHP 8.1+, while `typephp/lang` targets PHP 8.3+ so lowered native type hints can emit valid PHP 8.3 DNF unions such as `(Countable&ArrayAccess)|null`.
 
 ## Installing via Composer
 
@@ -47,11 +47,11 @@ flowchart TD
     *Lines 1..N*`"] --> B["`**Phase 1: TypePHP\Lang Transpiler**
     *Pure \PhpToken byte-offset patching*
     *JIT via StreamWrapper OR AOT via tphp build*`"]
-    B --> C["`**Pure Valid PHP 8.2+ & PHPDoc**
+    B --> C["`**Pure Valid PHP 8.3+ & PHPDoc**
     *Exact 1:1 line numbers preserved*`"]
     C --> D{"TypePHP Enabled?"}
     D -->|No / Uninstalled| E["`**Zend Engine**
-    *Native PHP 8.2+ types active*`"]
+    *Native PHP 8.3+ types active*`"]
     D -->|Yes / Included| F["`**Phase 2: TypePHP Runtime Engine**
     *WeakMap reified generics & full PHPDoc enforcement*`"]
 
@@ -62,7 +62,7 @@ flowchart TD
     style F fill:#10b981,color:#fff,stroke-width:0px
 ```
 
-1. **Phase 1 (Structural Transpilation):** Patches only `.tphp` syntax using non-overlapping byte offsets (`PatchSet`), injects `declare(strict_types=1);`, lowers native PHP 8.2+ hints, and emits squished same-line PHPDocs with exact 1-to-1 line numbers. Untouched PHP stays byte-for-byte identical.
+1. **Phase 1 (Structural Transpilation):** Patches only `.tphp` syntax using non-overlapping byte offsets (`PatchSet`), injects `declare(strict_types=1);`, lowers native PHP 8.3+ hints, and emits squished same-line PHPDocs with exact 1-to-1 line numbers. Untouched PHP stays byte-for-byte identical.
 2. **Phase 2 (Runtime Enforcement):** Passes the emitted PHP directly into `typephp/typephp` for `\WeakMap` reification, typed arrays, shapes, refinements, property hooks, and typestates. Both phases are cached together on disk.
 
 ## Global `tphp` CLI Shims & Docker Behavior
