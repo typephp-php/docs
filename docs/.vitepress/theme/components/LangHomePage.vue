@@ -104,53 +104,92 @@
       </div>
     </section>
 
-    <!-- Pillars -->
-    <section class="tp-section">
+    <!-- Philosophy -->
+    <section id="philosophy" class="tp-section">
       <div class="tp-container">
         <div class="tp-section-head">
-          <span class="tp-kicker">Why .tphp</span>
+          <span class="tp-kicker">Philosophy</span>
           <h2 class="tp-section-title">
-            Drop-in superset ergonomics built directly on standard PHP and PHPDoc.
+            Doesn't pretend PHP is a compiled language. Makes PHP stronger on its own terms.
           </h2>
           <p class="tp-section-sub">
-            <code>typephp/lang</code> runs Just-In-Time through PHP's stream wrapper with zero
-            mandatory build step or file watcher, and interoperates natively with your existing
-            <code>.php</code> codebase and Composer libraries. Call standard
-            <code>@template</code> PHP classes and functions with <code>.tphp</code> syntax on day
-            one, or compile AOT with <code>tphp build</code> when deploying.
+            PHP is a dynamic runtime built for the Zend Engine, Composer autoloading, magic
+            methods, and instant edit-and-run iteration.. not an ahead-of-time static binary.
+            <code>typephp/lang</code> does not try to turn PHP into TypeScript, Rust, or C++.
+            It elevates PHP's own capabilities while staying 100% consistent with how PHP's
+            native type system already works.
           </p>
         </div>
+
         <div class="tp-first-grid">
           <article class="tp-first-card">
-            <span class="tp-first-index">01 · PHPDoc to Superset Interop</span>
-            <h3 class="tp-first-title">Call Standard PHP Without Rewrites</h3>
+            <span class="tp-first-index">01 · Still 100% PHP</span>
+            <h3 class="tp-first-title">Not Trying to Be Another Language</h3>
             <p class="tp-first-desc">
-              Instantiate <code>@template</code> <code>.php</code> classes with
-              <code>new Box&lt;User&gt;()</code>, call generic <code>.php</code> functions with
-              <code>firstItem&lt;positive-int&gt;()</code>, extend them with <code>extends</code>,
-              and <code>import type</code> directly from <code>@phpstan-type</code> classes.. no
-              wrapper boilerplate or declaration overlays required.
+              No crippled static subset, no forced <code>main()</code> entrypoint, no external
+              C#/Rust/C++ toolchain, and no mandatory dev build watcher. Generators, magic methods,
+              dynamic dispatch, existing <code>.php</code> PHPDocs, and Composer libraries all
+              keep working natively.
             </p>
           </article>
+
           <article class="tp-first-card">
-            <span class="tp-first-index">02 · Runtime-First Semantics</span>
-            <h3 class="tp-first-title">No Erased-Type Lies</h3>
+            <span class="tp-first-index">02 · Consistent Runtime Truth</span>
+            <h3 class="tp-first-title">Matches PHP's Own Type System</h3>
             <p class="tp-first-desc">
-              Every generic, shape, arrow callable, short closure, alias, <code>out</code> param,
-              and <code>mutates</code> clause compiles into lowered PHP 8.3+ hints plus PHPDoc tags
-              that <code>typephp/typephp</code> enforces live via <code>\WeakMap</code> reification.
+              Native PHP enforces parameter, return, and property types <strong>at runtime</strong>
+              when values cross boundaries. Type-erased supersets break that contract:
+              <code>int</code> throws on bad data while <code>Box&lt;int&gt;</code> silently lies.
+              <code>typephp/lang</code> enforces <code>&lt;T&gt;</code>, shapes, refinements,
+              <code>mutates</code>, and <code>out</code> at runtime too, failing with a standard
+              <code>TypeError</code> on the exact 1-to-1 line.
             </p>
           </article>
+
           <article class="tp-first-card">
-            <span class="tp-first-index">03 · Byte-Offset Transpiler &amp; Toolchain</span>
-            <h3 class="tp-first-title">Pure \PhpToken + Full Tooling</h3>
+            <span class="tp-first-index">03 · Instant PHP Workflow</span>
+            <h3 class="tp-first-title">Edit, Save, Run (Plus Real Interop)</h3>
             <p class="tp-first-desc">
-              Patches only <code>.tphp</code> syntax via non-overlapping byte offsets with exact
-              1-to-1 line numbers and automatic <code>declare(strict_types=1);</code>, paired with
-              Composer PSR-4/classmap autoloading, optional <code>tphp build</code>,
-              <code>tphp fmt</code>, and <code>tphp lsp</code>.
+              Runs Just-In-Time through PHP's stream wrapper with zero dev compile loop, calls
+              standard <code>@template</code> <code>.php</code> files directly with
+              <code>&lt;T&gt;</code> syntax without <code>.d.ts</code> overlays, and keeps
+              <code>tphp build</code> strictly optional for production (or pairing with PHPStan /
+              Psalm / Mago when you also want offline checks).
             </p>
           </article>
+        </div>
+
+        <!-- Runtime Type Consistency Contrast -->
+        <div class="tl-consistency-grid" aria-label="Runtime type consistency comparison">
+          <div class="tl-consistency-card warn">
+            <div class="tl-consistency-head">
+              <span class="tl-consistency-badge warn">Type-Erased Approach</span>
+              <span class="tl-consistency-note">Inconsistent at runtime</span>
+            </div>
+            <div class="tl-consistency-code">
+              <code>function pay(int $id, Box&lt;int&gt; $box): void</code>
+            </div>
+            <p class="tl-consistency-desc">
+              <code>$id</code> is enforced by PHP at runtime, while <code>&lt;int&gt;</code> on
+              <code>$box</code> is erased.. passing <code>Box&lt;string&gt;</code> slips straight
+              through silently.
+            </p>
+          </div>
+
+          <div class="tl-consistency-card ok">
+            <div class="tl-consistency-head">
+              <span class="tl-consistency-badge ok">TypePHP Lang (.tphp)</span>
+              <span class="tl-consistency-note">Consistent end-to-end</span>
+            </div>
+            <div class="tl-consistency-code">
+              <code>function pay(positive-int $id, Box&lt;positive-int&gt; $box): void</code>
+            </div>
+            <p class="tl-consistency-desc">
+              Both <code>$id</code> and <code>Box&lt;positive-int&gt;</code> obey the exact same
+              PHP rule: every declared type is an active runtime boundary backed by
+              <code>\WeakMap</code>.
+            </p>
+          </div>
         </div>
       </div>
     </section>
@@ -1769,6 +1808,96 @@ const cliCommands = [
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px;
+}
+.tl-consistency-grid {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.tl-consistency-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 20px 22px;
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+}
+.tl-consistency-card.ok {
+  border-color: rgba(16, 185, 129, 0.38);
+}
+.tl-consistency-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tl-consistency-badge {
+  font-family: var(--vp-font-family-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+.tl-consistency-badge.warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+}
+:global(html.dark) .tl-consistency-badge.warn {
+  color: #fbbf24;
+}
+.tl-consistency-badge.ok {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+:global(html.dark) .tl-consistency-badge.ok {
+  color: #34d399;
+}
+.tl-consistency-note {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  color: var(--vp-c-text-3);
+}
+.tl-consistency-code {
+  padding: 10px 12px;
+  background: var(--vp-code-block-bg);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.tl-consistency-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--vp-c-text-2);
+}
+.tl-consistency-desc code {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--vp-c-bg-mute);
+  color: var(--vp-c-brand-1);
+}
+
+@media (max-width: 1024px) {
+  .tl-consistency-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+@media (max-width: 768px) {
+  .tl-consistency-card {
+    padding: 18px 16px;
+  }
 }
 .tp-first-card {
   display: flex;

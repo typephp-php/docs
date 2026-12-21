@@ -83,6 +83,53 @@ See [Gradual Adoption in Generics](/lang/docs/syntax/generics-and-variance) and 
 
 ---
 
+## TypePHP Lang vs. TypeScript: Similar Syntax, Opposite Philosophy
+
+On the surface, `.tphp` borrows familiar ergonomics from TypeScript: `type` aliases, `import type`, arrow callables (`(T) => R`), generic defaults (`<T, U = T>`), and TypeScript-style union precedence on arrow returns.
+
+Under the hood, however, **TypeScript and TypePHP Lang operate on opposite philosophies**:
+
+* **TypeScript is compile-time-first with type erasure:** `tsc` verifies types ahead of execution, then deletes every type annotation, interface, and `<T>` generic when emitting JavaScript. At runtime, JS knows nothing about your types unless you maintain a second validation schema (such as Zod or Valibot).
+* **TypePHP Lang is runtime-first with reification:** `.tphp` lowers syntax into native PHP 8.3+ runtime hints plus PHPDoc contracts enforced live in RAM by `typephp/typephp` (`\WeakMap` generics, refined scalars, shapes, and `mutates` typestates). Your type contract *is* the runtime guard.
+
+### What Happens to the Code
+
+```ts
+// TypeScript (.ts) -> Emitted JavaScript (.js)
+// Source:
+function register(id: number, tags: string[]): void {}
+// Emitted JS (all types erased; runtime accepts any payload unless you add Zod):
+function register(id, tags) {}
+```
+
+```tphp
+// TypePHP Lang (.tphp) -> Emitted PHP (.php)
+// Source:
+function register(positive-int $id, list<non-empty-string> $tags): void {}
+// Emitted PHP (native types stay active + PHPDocs enforced live by typephp/typephp):
+/** @param positive-int $id @param list<non-empty-string> $tags */ function register(int $id, array $tags): void {}
+```
+
+### Side-by-Side Comparison
+
+| Dimension | **TypeScript (`.ts` -> `.js`)** | **TypePHP Lang (`.tphp` -> `.php`)** |
+| :--- | :--- | :--- |
+| **Core Model** | Compile-time static type checker (`tsc`) + **Type Erasure** | Structural transpiler + **Runtime Reification & Enforcement** |
+| **Runtime Survival** | All types, interfaces, and `<T>` are deleted in `.js` output | Native PHP 8.3+ hints always stay in `.php`; full PHPDoc generics, shapes, and refinements stay live via `typephp/typephp` |
+| **Untyped I/O Boundaries (JSON, DB, APIs)** | Blind at runtime unless you duplicate schemas in Zod, Valibot, or ArkType | Enforced automatically at boundaries using the exact same `.tphp` types |
+| **Untyped Callers & `any` / `mixed`** | Static guarantees vanish once a value crosses `any` or untyped JS | `\WeakMap` bindings follow objects across `mixed`, `object`, and untyped PHP callers |
+| **Ecosystem Interop** | Needs `.d.ts` declaration files (`@types/*`) for untyped JS packages | Reads `@template` and `@phpstan-type` PHPDocs straight from `.php` and `vendor/` files (`.stub` needed only for C built-ins/extensions) |
+| **Dev Build Step & Traces** | Requires `tsc` / bundler (`vite`, `tsx`, `esbuild`) + runtime source maps | **Zero dev build step** (JIT via StreamWrapper) and **1:1 exact line numbers** in stack traces |
+| **In-Place Typestates** | Static control-flow narrowing only (cannot verify shared aliases in RAM) | In-place `\WeakMap` transitions (`mutates <'auth'>`) enforced across every variable pointing to the instance |
+| **Offline Whole-Program Checking** | Built into `tsc` (catches type mismatches before running code) | Intentionally omitted in `tphp lsp` to avoid static false-positive noise; pair with **PHPStan, Psalm, or Mago** on `.php`/AOT output when desired |
+
+### Where Each Excels
+
+* **Where TypeScript excels:** Zero runtime overhead in production JS and catching type errors statically across unexecuted branches before code runs.
+* **Where TypePHP Lang excels:** Eliminating the gap between static types and real runtime payloads without writing duplicate Zod-style validators, preserving PHP's edit-and-run workflow (no dev build step), and keeping native PHP 8.3+ runtime checks active even if you ship an AOT `require-dev` build without `typephp/typephp`.
+
+---
+
 ## 1. PHP Generic Supersets & Transpilers
 
 These projects are the closest philosophical peers to `typephp/lang`: they all bring typed or generic syntax to the standard Zend Engine without forcing you onto a different virtual machine.
