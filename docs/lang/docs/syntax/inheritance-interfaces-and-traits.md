@@ -1,11 +1,11 @@
 ---
 title: "Inheritance, Interfaces & Traits"
-description: "Inherit generic and refined contracts across extends, implements, and use in .tphp without repeating types on concrete child or implementing classes, plus F-bounds, generic traits, and edge cases."
+description: "Declare explicit generic and refined contracts across extends, implements, and use in .tphp with automatic PHP override lowering, F-bounds, generic traits, and edge cases."
 ---
 
 # Inheritance, Interfaces & Traits
 
-In `.tphp`, generic bindings and rich type contracts flow down your entire hierarchy automatically via **Liskov Substitution**. When you declare a generic interface, an abstract class, a parent class, or a trait once, **you do not have to repeat those refined or generic types on implementing concrete classes or subclasses**.
+In `.tphp`, generic bindings and type contracts stay clean and explicit across interfaces, abstract parents, traits, and concrete implementations via `extends`, `implements`, and `use`. Under the hood, `HierarchySymbolScanner` preserves PHP's native override compatibility automatically while `typephp/typephp` enforces the full hierarchy at runtime.
 
 For the underlying runtime inheritance mechanics (caching, gap-filling, trait aliasing, conflict resolution, and vendor isolation), see the core [Liskov Substitution & DocBlock Inheritance](/docs/core-concepts/liskov-and-inheritance) and [Generic Inheritance, Interfaces & Traits](/docs/generics/inheritance-interfaces-and-traits) guides.
 
@@ -19,13 +19,13 @@ For the underlying runtime inheritance mechanics (caching, gap-filling, trait al
 | `use ItemLoggerTrait<Dog>;` *(inside class or trait)* | `/** @use ItemLoggerTrait<Dog> */ use ItemLoggerTrait;` |
 | `new class extends Box<Dog> {}` | `new /** @extends Box<Dog> */ class extends Box {}` |
 
-## Don't Repeat Contracts in Implementing Concrete Classes
+## Implementing Interfaces & Extending Generic Classes
 
-When an interface or parent class declares rich types or generic parameters (`positive-int`, `array{...}`, `T`), implementing concrete classes only need PHP's native override signature. Phase 2 (`typephp/typephp`) automatically enforces the inherited contract from the ancestor declaration.
+Write explicit `.tphp` types directly on your concrete methods. Whenever a non-constructor method narrows a `mixed`, template (`T`), or untyped ancestor parameter, `HierarchySymbolScanner` lowers the native parameter hint to `mixed` while keeping your full `@param` and `@return` PHPDocs intact.
 
-### Generic Interfaces
+### Generic & Refined Interfaces
 
-<TypePHPSnippet title="GenericInterfaceNoRepeat.tphp" lang="tphp" default-view="source">
+<TypePHPSnippet title="GenericInterfaceInheritance.tphp" lang="tphp" default-view="source">
 
 ```tphp:line-numbers
 <?php
@@ -40,8 +40,7 @@ interface ProcessorInterface<T>
 
 class CatProcessor implements ProcessorInterface<Cat>
 {
-    // No repeated types or generic annotations needed!
-    public function process(mixed $item): mixed
+    public function process(Cat $item): Cat
     {
         return $item;
     }
@@ -49,7 +48,7 @@ class CatProcessor implements ProcessorInterface<Cat>
 
 $processor = new CatProcessor();
 $processor->process(new Cat());
-echo "✓ Processed Cat cleanly via inherited ProcessorInterface<Cat>\n\n";
+echo "✓ Processed Cat cleanly via ProcessorInterface<Cat>\n\n";
 
 echo "Attempting to pass Dog into CatProcessor...\n";
 $processor->process(new Dog());
@@ -57,7 +56,9 @@ $processor->process(new Dog());
 
 </TypePHPSnippet>
 
-The same rule applies to non-generic refined contracts on interfaces and abstract methods:
+Switch to **Compiled** above to see `CatProcessor::process()` lower its native parameter to `mixed $item` while keeping `/** @param Cat $item @return Cat */` and a covariant `: Cat` return hint.
+
+Non-generic refined contracts work the same way:
 
 ```tphp:line-numbers
 interface UserRepositoryInterface
@@ -67,8 +68,7 @@ interface UserRepositoryInterface
 
 class UserRepository implements UserRepositoryInterface
 {
-    // Plain native PHP hints only: positive-int and the return shape are inherited!
-    public function findUser(int $id): array
+    public function findUser(positive-int $id): array{id: positive-int, name: non-empty-string}
     {
         return ['id' => $id, 'name' => 'Alice'];
     }
@@ -77,7 +77,7 @@ class UserRepository implements UserRepositoryInterface
 
 ### Abstract & Parent Classes
 
-Subclasses inherit contracts for **both** overridden methods (without repeating `T` or refinements) and methods they do not redeclare at all:
+Subclasses declare explicit types on overridden methods while automatically inheriting contracts for ancestor methods they do not redeclare:
 
 <TypePHPSnippet title="AbstractAndParentInheritance.tphp" lang="tphp" default-view="source">
 
@@ -106,9 +106,7 @@ abstract class BaseRepository<T>
 
 class UserRepository extends BaseRepository<User>
 {
-    // Does not repeat positive-int or T!
-    // save() is not even redeclared, and still enforces User.
-    public function find(int $id): mixed
+    public function find(positive-int $id): User
     {
         return new User("User #{$id}");
     }
@@ -126,69 +124,17 @@ try {
     echo "✗ Inherited save() rejected Product:\n   " . $e->getMessage() . "\n\n";
 }
 
-echo "Calling find(-5) to trigger inherited positive-int...\n";
+echo "Calling find(-5) to trigger positive-int...\n";
 $repo->find(-5);
 ```
 
 </TypePHPSnippet>
 
-::: tip Recommended for Code Quality: Keep Matching Types Explicit
-Even though TypePHP enforces inherited contracts without repeating them on child or implementing classes, **repeating the same matching types explicitly is recommended for code quality** in team and production codebases:
+::: info Implicit Inheritance & Overriding Ancestor Types
+Keeping matching types explicit on implementing classes is recommended for readability and IDE clarity, though two shortcuts are also supported:
 
-* **Self-documenting classes:** Readers and reviewers can see that `int $id` is actually `positive-int` (or that `find()` returns `User`) without jumping up through parent classes, interfaces, or traits.
-* **Better IDE & static-analysis clarity:** Tools like PHPStan, Psalm, Mago, PhpStorm, and VS Code give clearer hover signatures, diagnostics, and refactoring feedback when concrete classes state their contract explicitly.
-* **Lower drift risk:** Stating matching contracts makes it obvious when someone intentionally refines or accidentally changes a subclass signature.
-
-If you are prototyping or writing thin internal adapters, omitting repeated types still stays 100% enforced at runtime. In `.tphp`, you can even write narrowed parameter types like `RankedDog $other` directly (see below) and let `HierarchySymbolScanner` handle PHP's native override rules automatically.
-:::
-
-## Optional Narrowed Overrides (`HierarchySymbolScanner`)
-
-Sometimes you still *want* to write the concrete narrowed type on a child method (like `RankedDog $other` instead of `mixed $other`) for readability.
-
-In standard PHP, overriding a `mixed` or untyped ancestor parameter with a concrete class hint triggers a fatal compatibility error. In `.tphp`, **`HierarchySymbolScanner`** resolves multi-level parent, interface, and trait signatures (including **forward-declared** parents below their subclasses in the same file, external `.tphp`/`.php` files, and anonymous classes) with zero regexes, automatically lowering the native parameter hint to `mixed` while keeping `@param RankedDog $other`:
-
-<TypePHPSnippet title="ConcreteNarrowedOverride.tphp" lang="tphp" default-view="source">
-
-```tphp:line-numbers
-<?php
-
-class RankedDog
-{
-    public function __construct(public string $name, public int $score) {}
-}
-
-class Cat {}
-
-interface Comparable<T>
-{
-    public function compareTo(T $other): int;
-}
-
-class DogCompetitor extends RankedDog implements Comparable<RankedDog>
-{
-    // Recommended: write RankedDog directly for readability & IDE clarity.
-    // .tphp lowers the native param to mixed and emits @param RankedDog!
-    public function compareTo(RankedDog $other): int
-    {
-        return $this->score <=> $other->score;
-    }
-}
-
-$a = new DogCompetitor('Buddy', 95);
-$b = new RankedDog('Rex', 80);
-echo "✓ compareTo(): " . $a->compareTo($b) . "\n\n";
-
-echo "Passing Cat into DogCompetitor::compareTo()...\n";
-$a->compareTo(new Cat());
-```
-
-</TypePHPSnippet>
-
-Switch to **Compiled** to verify that `DogCompetitor::compareTo()` emits `/** @param RankedDog $other */ public function compareTo(mixed $other): int`.
-
-::: info Constructors Are Exempt (Except Promoted Properties)
-`HierarchySymbolScanner` applies parameter contravariance lowering only to non-constructor methods; constructor parameters keep their native PHP hints. However, **promoted constructor properties** (`public int $value`) still follow PHP's property invariance rules automatically when overriding `mixed`/template or untyped ancestor properties.
+* **Omitting repeated types:** Because TypePHP inherits `@param`, `@return`, `@param-out`, and `@var` contracts across `extends`, `implements`, and `use`, you can omit repeated refinements or generics on a concrete override (such as `int $id` or `mixed $item`) and the ancestor contract still runs at runtime.
+* **Refining or overriding interface & parent types:** A sub-interface or child class can narrow inherited types (for example, tightening `non-empty-string $name` in a parent interface to `'Alice'|'Bob' $name` in a child, or narrowing a `mixed`/template ancestor parameter like `T $other` to `RankedDog $other`). `HierarchySymbolScanner` resolves multi-level chains (including forward-declared same-file parents, external `.tphp`/`.php` files, and anonymous classes) with zero regexes, leaving constructors exempt except for promoted constructor properties.
 :::
 
 ## Generic Traits, Aliasing & Interface Fusion
