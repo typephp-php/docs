@@ -1,11 +1,11 @@
 ---
 title: "Composer Autoloading & Testing"
-description: "Use .tphp with Composer PSR-4, classmap, and autoload.files, side-by-side .php shadowing, 3-mode bootstrap, and serial or parallel Pest and PHPUnit runs."
+description: "Use .tphp with Composer PSR-4, classmap, and autoload.files, persisted AOT dist/autoload.php with ClassLoader::addClassMap(), tphp_autoload.php bridge, 3-mode bootstrap, and serial or parallel Pest and PHPUnit runs."
 ---
 
 # Composer Autoloading & Testing
 
-`typephp/lang` plugs directly into Composer's autoloader so you can mix `.tphp` and `.php` files inside the same package and run `*Test.tphp` suites with Pest, PHPUnit, and ParaTest.
+`typephp/lang` plugs directly into Composer's autoloader in both development (JIT) and production (AOT without `typephp/lang` installed), and runs `*Test.tphp` suites natively under Pest, PHPUnit, and ParaTest.
 
 ## Three-Mode Bootstrap (`Lang::resolveBootMode()`)
 
@@ -15,7 +15,7 @@ When `vendor/autoload.php` loads `src/bootstrap.php`, TypePHP Lang detects the a
 | :--- | :--- | :--- |
 | **`full`** | Normal scripts, web apps, serial tests, and parallel test workers (`TEST_TOKEN`, `PARATEST`, or `PEST_PARALLEL_WORKER_ID` set) | Calls `Lang::boot()`, or `Lang::bootPreprocessorOnly()` if `auto_boot` is disabled. |
 | **`preprocessor`** | Parallel coordinator parent processes (`pest --parallel`, `-p`, `--processes`, `paratest` without worker env vars) | Calls `Lang::bootPreprocessorOnly()`: enables `TphpAutoloader` + Phase 1 `.tphp` transpilation with TypePHP `enabled => false` so `*Test.tphp` discovery succeeds while worker processes run full Phase 1 + Phase 2 checks and write isolated report shards. |
-| **`skip`** | Static analysis, formatting, and packaging binaries (`phpstan`, `psalm`, `pint`, `composer`, etc.) | Stands down completely. |
+| **`skip`** | Static analysis, formatting, and packaging binaries (`phpstan`, `psalm`, `pint`, `composer`, etc.) | Stands down completely (`TphpAutoloader` stays unregistered). |
 
 ### What `Lang::boot()` Registers
 
@@ -25,23 +25,44 @@ When `vendor/autoload.php` loads `src/bootstrap.php`, TypePHP Lang detects the a
 4. Registers `src/` via `TypePHP::registerInternalPath()`.
 5. Calls `TypePHP::boot()`.
 
-## Composer Autoload Strategies
+## Development Autoloading (JIT)
 
 | Strategy | How `typephp/lang` Handles It |
 | :--- | :--- |
 | **PSR-4** | Reads Composer's active `ClassLoader::getPrefixesPsr4()` and `getFallbackDirsPsr4()` (plus `Lang::addPsr4()`). Defers to a side-by-side `.php` file when present. |
 | **Classmap** | Reads `autoload.classmap` and `autoload-dev.classmap` from `composer.json` (plus `Lang::addClassMapPath()`). Scans `.tphp` files using `\PhpToken::tokenize()` via `ClassMapScanner`, tracking subdirectory `mtime`s and all `.tphp` files (including 0-class files) for accurate cache invalidation. Symmetrically defers to side-by-side compiled `.php` files when present. |
-| **`autoload.files`** | Entries ending in `.tphp` route through TypePHP's `StreamWrapper` automatically. |
+| **`files`** | Eager files listed under `lang.files` (loaded via `tphp_autoload.php`) or `composer.json` `autoload.files` route through TypePHP's `StreamWrapper` automatically in dev JIT mode. |
 
 ::: info Namespace Scanning Safety
 `ClassMapScanner` matches only real PHP 8.2+ `namespace` declarations (`namespace Foo;`, `namespace Foo {`, `namespace {`), ignoring relative calls such as `namespace\foo()` and semi-reserved member names (`function namespace()`, `$this->namespace`, `self::namespace`).
 :::
 
-### Side-by-Side `.php` Shadowing
+## Production Autoloading (AOT Without `typephp/lang`)
 
-When a compiled `.php` file exists beside a `.tphp` file (for example, `src/Box.php` next to `src/Box.tphp` after running `tphp build` with `out_dir => null`), Composer autoloading symmetrically prefers `src/Box.php` for both **PSR-4** and **classmap** lookups.
+All PSR-4, `classmap`, and `files` mappings are persisted at build time as static PHP, so there is **zero directory scanning or `.tphp` tokenizing at runtime in production**:
 
-Run `tphp clean` to remove generated side-by-side `.php` files and switch back to JIT transpilation from `.tphp`.
+### Default Isolated `dist/` Mode (`'out_dir' => 'dist'`)
+
+1. **`dist/autoload.php` (`AutoloadGenerator`):** Generated idempotently on every `tphp build`. Persists an exact-cased, sorted, `__DIR__`-relative static `$__tphpClassMap` across all compiled `.tphp` files (PSR-4, `classmap`, `_external/` extensions) plus any `copy_php` mirrors (compiled `.tphp` takes precedence).
+   * When Composer is loaded, `dist/autoload.php` injects `$__tphpClassMap` directly into the project's active `Composer\Autoload\ClassLoader` via `ClassLoader::getRegisteredLoaders()` + `$loader->addClassMap($__tphpClassMap)`. That means **zero extra SPL autoloaders**, OPcache shared-memory caching, native `$loader->findFile()`, and full compatibility with `--optimize-autoloader`, `--classmap-authoritative`, and `--apcu-autoloader`.
+   * When executed standalone without Composer, it falls back cleanly to a lowercased `spl_autoload_register(..., prepend: true)` with `require_once`.
+   * Appends direct static `require_once` statements for `lang.files` (falling back to relative handwritten `.php` paths when `copy_php` is `false`).
+2. **`tphp_autoload.php` bridge (`--init-bridge` / `config:init`):** Registered under `composer.json` `"autoload.files"`. Because Composer runs vendor `autoload.files` (`typephp/lang/src/bootstrap.php`) before root `autoload.files`:
+   * **Dev (`TphpAutoloader::isRegistered() === true`):** Ignores stale `dist/autoload.php` and executes live `.tphp` via `StreamWrapper` (set `TPHP_USE_DIST=1` to verify the built `dist/` locally before removing dev dependencies).
+   * **Static analysis (`skip` mode, `Lang` loaded, `TphpAutoloader` unregistered):** Loads `dist/autoload.php` if present; otherwise exits cleanly without executing raw `.tphp`.
+   * **Production (`typephp/lang` uninstalled):** Loads `dist/autoload.php` cleanly.
+   * **Forgotten build before uninstall:** Throws a clear `RuntimeException` telling you to run `vendor/bin/tphp build` before uninstalling `typephp/lang`.
+
+### Side-by-Side Mode (`'out_dir' => null` / `--side-by-side`)
+
+* Writes `src/Box.php` right next to `src/Box.tphp`.
+* Once you run `tphp build --side-by-side` followed by `composer install --no-dev --optimize-autoloader --classmap-authoritative`, Composer's native PSR-4 and `autoload_classmap.php` own every class directly with zero bridge file needed (unless you use `lang.files`, in which case `tphp_autoload.php` handles those).
+* **Local dev staleness caveat:** Because Composer autoloading prefers side-by-side `.php` over `.tphp`, remember to run `tphp clean --side-by-side` before resuming JIT edits locally.
+
+### Composer Autoload Caveats for Production
+
+* **Never put raw `.tphp` files directly in `composer.json` `autoload.files`:** Once `typephp/lang` is uninstalled, `vendor/autoload.php` executes those paths directly on Zend Engine and crashes with a `ParseError`. Move them into `'lang.files'` in `typephp.php` and use `tphp_autoload.php` (`BuildAuditor` flags raw `.tphp` entries as errors under `--strict`).
+* **Avoid single `.tphp` file entries in `composer.json` `autoload.classmap` under side-by-side mode:** Composer's native `ClassMapGenerator` ignores `.tphp` files when `typephp/lang` is absent. Point `classmap` at the parent directory instead (or use `dist/` with `emit_autoload => true`).
 
 ## Running Pest & PHPUnit (`*Test.tphp`)
 

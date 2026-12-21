@@ -129,6 +129,12 @@ echo "Passing -5 through \$double<positive-int>(...)...\n";
 
 </TypePHPSnippet>
 
+## Known Expression Limitations
+
+* **Dynamic class / method names with `<...>`:** Syntax like `new $className<T>()`, `new ($expr)<T>()`, `$obj->$method<T>()`, or `($factory())<T>()` is not supported. Assign the callable or instantiate via a named class / `static<T>()`, or bind a concrete `Closure` variable `$fn<T>()`.
+* **Dynamic `require`/`include` during AOT builds:** Only static literal path expressions (`'helpers.tphp'`, `__DIR__ . '/helpers.tphp'`, `dirname(__DIR__) . '/helpers.tphp'`, `dirname(__FILE__) . '/helpers.tphp'`, `DIRECTORY_SEPARATOR`) are rewritten from `.tphp` to `.php` by `tphp build`. Dynamic variable or interpolated paths cannot be rewritten statically, and `eval()` strings are never transpiled.
+* **No turbofish or generic `instanceof`:** `foo::<int>()` and `$x instanceof Box<Dog>` both throw `TranspileError`.
+
 ## Related Documentation
 
 * Native type lowering & forbidden rules: [Type Lowering & Forbidden Rules](/lang/docs/syntax/type-lowering-and-rules)

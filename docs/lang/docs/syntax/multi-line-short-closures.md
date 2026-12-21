@@ -141,12 +141,13 @@ $byRef = function (int $x) use (&$total): void {
 
 ## Known Limitations
 
-Keep these four token-scanning constraints in mind:
+Keep these constraints in mind:
 
 1. **By-value only:** Outer variables are always captured by value (matching PHP's `fn () => expr`). Use `function (...) use (&$var) { ... }` whenever you need by-reference or explicit capture.
 2. **Dynamic variable access:** `compact('foo')`, `get_defined_vars()`, `$$name`, and `extract()` cannot be statically detected via token scanning.
 3. **Externally included top-level variables:** Because `collectOuterVars()` scans only tokens visible before `fn (...) { ... }` in the enclosing scope, variables injected by a separate `require` / `include` file at bare top-level scope will not be auto-captured. Use `function (...) use ($var) { ... }` instead.
 4. **Conditional shadowing of existing outer names:** If a variable with the same name exists in the outer scope and is first assigned only inside a branch (`if`, `try`, `switch`) within `fn (...) { ... }`, it is conservatively captured by value. Pure depth-0 assignments (`$tmp = ...;`, `[$a, $b] = ...;`) are treated as locals.
+5. **Requires `fn` keyword:** Block bodies cannot omit `fn` (`<T>(T $x) { ... }` is invalid; write `fn<T>(T $x) { ... }`). Shorthand without `fn` is valid only for single-expression arrows (`<T>(T $x): T => $x`).
 
 ## Editor & Formatter Support
 

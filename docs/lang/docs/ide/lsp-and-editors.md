@@ -1,43 +1,58 @@
 ---
-title: "LSP Proxy (tphp lsp) & Editor Setup"
-description: "Set up VS Code or PhpStorm for .tphp files with the built-in regex-free phpantom_lsp proxy, auto-provisioning, rich completions, hover enrichment, and high-signal diagnostics."
+title: "Editor Plugins & LSP (Zero-Config Setup)"
+description: "Install the official TypePHP (.tphp) extensions for VS Code and PhpStorm with zero manual LSP configuration, backed by the built-in phpantom_lsp proxy."
 ---
 
-# LSP Proxy (`tphp lsp`) & Editor Setup
+# Editor Plugins & LSP (Zero-Config Setup)
 
-`typephp/lang` includes a built-in, **100% regex-free** Volar-style stdio Language Server proxy (`tphp lsp`) wrapping `phpantom_lsp`. Because the server lives inside `typephp/lang`, `vendor/bin/tphp lsp` always matches your project's exact language version.
+You do **not** need to configure an LSP client manually. Official, ready-to-install extensions are available for both **VS Code** and **PhpStorm / JetBrains IDEs**: once `typephp/lang` is installed in your project (`composer require --dev typephp/lang`), opening any `.tphp` file automatically launches `vendor/bin/tphp lsp` and provisions `phpantom_lsp` on first use.
 
-## Editor Extensions
+## Installing in Your Editor
 
-### VS Code (`typephp-php/typephp-vscode`)
+### VS Code (`ReymartCalicdan.typephp-lang`)
 
-* Published on the Visual Studio Code Marketplace as **`ReymartCalicdan.typephp-lang`**.
-* Uses an `esbuild`-bundled `vscode-languageclient`.
-* Ships a `.tphp` TextMate grammar highlighting PHPDoc tags/types, generic type aliases, multi-line PHPDoc shapes/generics, `#tphp-closure-declaration` (`fn(...)`, `fn (...)`, `static fn`, `fn<T>`, `function (...) use (...)`), and `new Box<Dog>()`.
-* Includes CodeLens hydration middleware (`provideCodeLenses` / `resolveCodeLens`) converting `editor.action.showReferences` arguments into live `vscode.Uri`, `vscode.Position`, and `vscode.Location` instances while filtering commandless lenses.
-* Supports WSL workspaces and OIDC Trusted Publishing.
-
-### PhpStorm / JetBrains (`typephp-php/typephp-phpstorm`)
-
-* Published on the JetBrains Marketplace via tag-triggered CI (`publish.yml` + `PUBLISH_TOKEN`).
-* Built on PhpStorm's native IntelliJ Platform LSP API (`com.intellij.modules.lsp`, zero LSP4IJ dependency).
-* Includes the synced `.tphp` TextMate grammar (`TextMateBundleProvider`), custom `.tphp` SVG icon (`IconProvider`), `TypePhpDocblockEnterHandler`, and automatic WSL command patching (`dev.typephp.lang`).
-
-## Running `tphp lsp` & Backend Provisioning
+Install **[TypePHP (.tphp) on the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=ReymartCalicdan.typephp-lang)**, search **`TypePHP (.tphp)`** in the VS Code Extensions panel, or run:
 
 ```bash
-tphp lsp
-tphp lsp --backend=/path/to/phpantom_lsp
-tphp lsp --shadow-dir=/tmp/my-tphp-shadow
-tphp lsp --install-backend
-tphp lsp --no-auto-install
+code --install-extension ReymartCalicdan.typephp-lang
+```
+
+* Source repo: [`typephp-php/typephp-vscode`](https://github.com/typephp-php/typephp-vscode)
+* Uses an `esbuild`-bundled `vscode-languageclient` with automatic WSL workspace activation.
+* Ships full `.tphp` TextMate highlighting (PHPDoc tags/types, generic type aliases, multi-line PHPDoc shapes/generics, `#tphp-closure-declaration` for `fn(...)`, `fn (...)`, `static fn`, `fn<T>`, `function (...) use (...)`, and `new Box<Dog>()`).
+* Includes CodeLens hydration middleware (`provideCodeLenses` / `resolveCodeLens`) converting `editor.action.showReferences` arguments into live `vscode.Uri`, `vscode.Position`, and `vscode.Location` instances while filtering commandless lenses.
+
+### PhpStorm / JetBrains IDEs (`37465-typephp--tphp-`)
+
+Install **[TypePHP (.tphp) on the JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37465-typephp--tphp-)**:
+
+1. Open **Settings / Preferences -> Plugins -> Marketplace** in PhpStorm (or IntelliJ IDEA 2026.1+ / build `261.26222+`).
+2. Search for **`TypePHP (.tphp)`** and click **Install**.
+3. Open any `.tphp` file in a project with `typephp/lang` installed. No manual server path configuration is required.
+
+* Source repo: [`typephp-php/typephp-phpstorm`](https://github.com/typephp-php/typephp-phpstorm)
+* Built on JetBrains' native IntelliJ Platform LSP API (`com.intellij.modules.lsp`, zero LSP4IJ dependency).
+* Includes the synced `.tphp` TextMate grammar (`TextMateBundleProvider`), custom `.tphp` SVG icon (`IconProvider`), `TypePhpDocblockEnterHandler`, and automatic WSL command patching (`dev.typephp.lang`).
+
+---
+
+## Using Other Editors & Manual `tphp lsp` Options
+
+If you are configuring Neovim, Zed, Helix, or an air-gapped environment, point your editor's stdio LSP client to `vendor/bin/tphp lsp` (or global `tphp lsp`):
+
+```bash
+vendor/bin/tphp lsp
+vendor/bin/tphp lsp --backend=/path/to/phpantom_lsp
+vendor/bin/tphp lsp --shadow-dir=/tmp/my-tphp-shadow
+vendor/bin/tphp lsp --install-backend
+vendor/bin/tphp lsp --no-auto-install
 ```
 
 | Flag / Env Var | Description |
 | :--- | :--- |
 | **`--backend=cmd` / `TPHP_LSP_BACKEND`** | Explicitly specify the `phpantom_lsp` executable. |
 | **`--shadow-dir=dir`** | Override the temporary shadow workspace directory. |
-| **`--install-backend`** | Download and install `phpantom_lsp` for your platform right away. |
+| **`--install-backend`** | Pre-download and install `phpantom_lsp` for your platform (useful in Docker/offline setups). |
 | **`--no-auto-install` / `TPHP_NO_AUTO_DOWNLOAD=1`** | Disable automatic first-run backend download. |
 
 ### Backend Resolution Order (`BackendLocator` + `BackendInstaller`)
@@ -51,11 +66,12 @@ tphp lsp --no-auto-install
 
 If not found (and auto-download is enabled), `BackendInstaller` downloads the matching Linux, macOS, or Windows (`x86_64` / `aarch64`) GitHub Release binary once on first run.
 
-## Shadow Workspace & Composer Index
+## How the Proxy Works (`ShadowWorkspace` & Composer Index)
 
-`ShadowWorkspace`, `UriMapper`, and `ComposerProjectIndex` keep your git working tree clean:
+`typephp/lang` runs a **100% regex-free** Volar-style stdio proxy (`ProxyServer`) over `phpantom_lsp`. `ShadowWorkspace`, `UriMapper`, and `ComposerProjectIndex` keep your git working tree clean:
 
-* Mirrors `composer.json`, `composer.lock`, `vendor/`, handwritten `.php` symlinks, and `lspMode: true` compiled `.tphp` to `.php` files inside `/tmp/tphp-lsp-<hash>`.
+* Mirrors `composer.json`, `composer.lock`, `vendor/` (handling Windows directory symlinks safely via `rmdir()`), handwritten `.php` symlinks, and `lspMode: true` compiled `.tphp` to `.php` files inside `/tmp/tphp-lsp-<hash>`.
+* Ignores `dist/` and `build/` in `SKIP_DIRS`, so AOT build directories never pollute LSP indexing, completions, or hover resolution.
 * Uses lossless `{}` vs. `[]` JSON-RPC framing (`JsonRpcTransport`).
 * Normalizes Windows-to-WSL UNC URIs (`file://wsl.localhost/<distro>/...`, `file://wsl$/<distro>/...`).
 * Mirrors `workspace/didChangeWatchedFiles` events and polls Composer metadata out of band (`composer.json`, `composer.lock`, `vendor/composer/installed.json`, `vendor/composer/autoload_psr4.php`).
@@ -64,12 +80,12 @@ If not found (and auto-download is enabled), `BackendInstaller` downloads the ma
 ## Autocompletion (`CompletionEnricher`)
 
 * **Type-position awareness:** Token-aware detection across parameters, returns, unions/intersections, shapes, properties, aliases, single- and multi-line unclosed `<...` generics, and statement-start typed locals.
-* **Synthetic type-probing (`buildTypeProbe()`):** Uses a temporary PHP parameter probe inside the active namespace/`use` scope (with line neutralization and post-response restore) for class, interface, and enum completion inside closed and unclosed generics (`new Box<D` → `Dog`, `new Box<|`).
+* **Synthetic type-probing (`buildTypeProbe()`):** Uses a temporary PHP parameter probe inside the active namespace/`use` scope (with line neutralization and post-response restore) for class, interface, and enum completion inside closed and unclosed generics (`new Box<D` -> `Dog`, `new Box<|`).
 * **Scoped symbols & keywords:** Merges `\PhpToken`-extracted brace-scoped `<T>` templates and `type`/`import type` aliases (including file-scoped, forward-declared class/file, and upcoming callable body aliases without leaking across closed scopes or namespaces), built-in `.tphp` types, and position-validated contextual keywords (`type`, `import type`, `from`, `as`, `covariant`, `contravariant`, `of`, `mutates`).
 * **Multi-line `fn (...) { ... }` outer variables:** Reuses `ClosureCaptureScanner::collectOuterVars()` to suggest outer variables (ranked above superglobals, with UTF-16 `textEdit` replacement) before `use (...)` is emitted in the shadow file, stopping cleanly at nested long `function () {}` and `class` boundaries.
 * **Full `import type` completion:** Resolves exported aliases from project files, open buffers, and `vendor/` packages both when `from Source;` is present and before it is typed (`import type { |` / `import type |`), completing `from Source;` automatically.
 * **Auto-import at usage sites:** Suggests unimported cross-file aliases with `additionalTextEdits` inserting `import type Alias from Source;` into the enclosing class, standalone callable, or file header (never inside property hooks).
-* **Snippet & class-paren sanitization (`stripCallableSnippetArgs()`):** Strips auto-inserted `$param` placeholders on method/function/constructor snippets (`add(${1:\$element})$0` → `add($0)`), and strips trailing `(...)` on class completions (`kind: 7`, `insertTextFormat: 1`) so you can immediately type `<T>()`, `()`, or `;` (applied on both `textDocument/completion` and `completionItem/resolve`).
+* **Snippet & class-paren sanitization (`stripCallableSnippetArgs()`):** Strips auto-inserted `$param` placeholders on method/function/constructor snippets (`add(${1:\$element})$0` -> `add($0)`), and strips trailing `(...)` on class completions (`kind: 7`, `insertTextFormat: 1`) so you can immediately type `<T>()`, `()`, or `;` (applied on both `textDocument/completion` and `completionItem/resolve`).
 * **PSR-12 auto-import spacing (`normalizeAutoImportEdit()`):** Ensures blank lines after `<?php`, `declare(...);`, or `namespace ...;` headers and before non-`use` declarations without adding extra blank lines between existing `use` statements (LF/CRLF safe).
 
 ## `.tphp`-Native Hover Signatures (`HoverEnricher`)
@@ -86,7 +102,6 @@ If not found (and auto-download is enabled), `BackendInstaller` downloads the ma
 * **CodeLens remapping:** Remaps `editor.action.showReferences` arguments (`arguments[0]` URI, `arguments[1]` position, `arguments[2]` locations array) back to real `.tphp` URIs and positions on both `textDocument/codeLens` and `codeLens/resolve`, and drops empty or commandless lenses.
 * **Native formatting:** Serves `textDocument/formatting` and `textDocument/rangeFormatting` directly via `Formatter` using minimal line-diff LSP `TextEdit`s without forwarding upstream.
 * **Generic passthrough:** Rewrites URIs and UTF-16 ranges across requests such as `documentHighlight`, `callHierarchy/*`, and `foldingRange`.
-* **Disabled by default:** `semanticTokensProvider`, `inlayHintProvider` (swallowing `workspace/inlayHint/refresh`), `codeActionProvider`, and `renameProvider`.
 
 ## Diagnostics: High-Signal Only
 
@@ -95,8 +110,14 @@ The proxy supports both LSP 3.17 pull diagnostics (`textDocument/diagnostic`) an
 | Severity | Source | What It Reports |
 | :--- | :--- | :--- |
 | **Red Error (`1`)** | `Transpiler`, PHP parser, `DiagnosticFilter` | `.tphp` structural errors (cascading PHP parse noise suppressed while `.tphp` errors exist), PHP syntax errors, missing arguments (`argument_count_mismatch`), and unknown named arguments (`unknown_named_argument`). |
-| **Yellow Warning (`2`)** | `GenericArityChecker` | `non_generic_type_arguments` and `invalid_type_argument_count` on userland classes, interfaces, traits, enums, static methods, functions, and aliases across same-file, open unsaved buffers, PSR-4, classmap, `autoload.files`, and Reflection. Bails out silently on internal SPL/functions, unresolved symbols, dynamic instance/variable calls, `__callStatic`, `@method`, imported aliases, and built-in types. |
+| **Yellow Warning (`2`)** | `GenericArityChecker` | `non_generic_type_arguments` and `invalid_type_argument_count` on userland classes, interfaces, traits, enums, static methods, functions, and aliases across same-file, open unsaved buffers, PSR-4, classmap, `autoload.files`, and Reflection. |
 | **Yellow Warning (`2`)** | `UnusedTemplateChecker` | `unused_template_parameter` when a declared `<T>` on a function, method, closure, arrow, multi-line `fn`, non-empty classlike, or generic `type` alias is never used. Respects inner shadowing, cross-template bounds/defaults, PHPDoc tags, `mutates`/`@self-out`, attributed anonymous classes, untyped property hooks, and empty marker classes (`class Marker<T> {}`). |
 | **Yellow Warning (`2`)** | `DiagnosticFilter` | Undefined variables, classes, functions, and members (`unknown_variable`, `unknown_class`, `unknown_function`, `unknown_member`), respecting magic `__get`/`__set`/`__call`/`__callStatic`, `@property`/`@method`, and TypePHP-only refinement keywords (`unsigned-int`, `positive-float`, etc.). Suppresses false-positive `unknown_class` warnings on in-scope `type`/`import type` aliases and templates while keeping warnings for out-of-scope aliases, missing classes, and `new Alias()`. |
 
 All three `.tphp` linters share `TphpWalker`, a single recursive-descent `.tphp` grammar walker (including multi-line `fn (...) { ... }` closure bodies) with lazy UTF-16 position mapping.
+
+## Current LSP Limitations
+
+* **Disabled LSP capabilities (post-v0.1 roadmap):** `renameProvider` (`F2` rename across shadow files), `codeActionProvider` (quick fixes), `semanticTokensProvider`, and `inlayHintProvider` are disabled by default.
+* **Conservative `GenericArityChecker` exclusions:** To guarantee zero false positives, arity checking bails out silently on internal PHP/SPL classes and functions (or `.stub` files), unresolved symbols, dynamic instance/variable calls (`$obj->m<T>()`, `$fn<T>()`), `__callStatic`, `@method`, and `import type` aliases. `GenericArityChecker` also reads project-root `composer.json` autoload mappings rather than `vendor/composer/installed.json`.
+* **`.stub` hover enrichment:** `HoverEnricher` enriches userland and vendor `.php` / `.tphp` source files; `.stub` declaration files are not currently parsed for hover enrichment.

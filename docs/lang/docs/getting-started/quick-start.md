@@ -12,12 +12,12 @@ Once `typephp/lang` is installed, you can start writing `.tphp` files right next
 Generate a `typephp.php` configuration file (or append the `'lang'` section to an existing one):
 
 ```bash
-tphp config:init
+vendor/bin/tphp config:init
 # or:
 vendor/bin/tphp init
 ```
 
-If `typephp.php` already exists and returns an array literal, `tphp config:init` appends only the `'lang'` block and leaves your existing TypePHP runtime options untouched.
+If `typephp.php` already exists and returns an array literal, `tphp config:init` appends only the `'lang'` block and leaves your existing TypePHP runtime options untouched. When `composer.json` is present and an isolated `out_dir` (`'dist'` by default) is configured, it also scaffolds `tphp_autoload.php` and registers it in `composer.json` `"autoload.files"` (run `composer dump-autoload` once to activate it).
 
 ## 2. Write Your First `.tphp` File
 
@@ -72,8 +72,8 @@ Try switching views in the snippet above:
 Execute any standalone `.tphp` script via JIT with `tphp run` (or directly with `tphp <script.tphp>`):
 
 ```bash
-tphp run Collection.tphp
-# shorthand:
+vendor/bin/tphp run Collection.tphp
+# shorthand (if global shim or vendor/bin is on PATH):
 tphp Collection.tphp
 ```
 
@@ -116,7 +116,7 @@ All `.tphp` files are strictly typed by default. You do not need to write `decla
 * **Missing declaration:** Injected inline right after the opening tag on line 1 (`<?php declare(strict_types=1);`), preserving LF/CRLF endings and exact line numbers. Supports uppercase `<?PHP` and short `<?` tags (when `short_open_tag=1`).
 * **Leading UTF-8 BOM (`\xEF\xBB\xBF`):** Automatically stripped on pure PHP and CLI shebang `.tphp` files so `declare(strict_types=1);` stays valid. BOM-prefixed HTML templates and short echo tags (`<?=`) are left untouched.
 * **CLI shebangs (`#!/usr/bin/env php`):** Preserved intact; `declare(strict_types=1);` is inserted on the opening `<?php` line beneath the shebang.
-* **Mixed HTML templates / short echo (`<?=`):** Auto-injection is skipped whenever non-shebang HTML precedes `<?php`.
+* **Mixed HTML templates / short echo (`<?=`):** Auto-injection is skipped whenever non-shebang HTML precedes `<?php` (such templates are also left untouched by `/* @tphp-generated */` marking and `tphp fmt`).
 * **Forbidden declarations:** `declare(strict_types=0);` or invalid values like `declare(strict_types=2);` or `declare(strict_types='1');` raise a `TranspileError` (collected as a diagnostic in tolerant LSP mode).
 
 ::: warning Main Divergence from Standard PHP (No Type Juggling)
@@ -151,14 +151,20 @@ Because Phase 1 outputs ordinary PHP 8.2+ plus standard PHPDocs, both styles sha
 ## Common Next Commands
 
 ```bash
-tphp fmt --check src/          # Verify PSR-12 + .tphp formatting in CI
-tphp build --out=dist          # AOT-compile .tphp -> .php into dist/
-tphp lsp                       # Launch the stdio phpantom_lsp proxy
-tphp cache:rebuild             # Rebuild TypePHP's JIT transform cache
+vendor/bin/tphp fmt --check src/          # Verify PSR-12 + .tphp formatting in CI
+vendor/bin/tphp build --strict            # AOT-compile .tphp -> .php into dist/ + verify prod readiness
+vendor/bin/tphp build --side-by-side      # AOT-compile side-by-side .php next to .tphp
+vendor/bin/tphp lsp                       # Launch the stdio phpantom_lsp proxy
+vendor/bin/tphp cache:rebuild             # Rebuild TypePHP's JIT transform cache
 ```
 
 ## Where to Go Next
 
 * Configure paths, exclusions, output directories, and hooks in [Configuration](/lang/docs/getting-started/configuration).
+* Review deployment recipes (`require-dev` builds, Docker, `dist/autoload.php`) in [CLI Commands, AOT Builds & Hooks](/lang/docs/toolchain/cli-and-builds).
 * Explore [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance), [Functions & Arrow Callables](/lang/docs/syntax/functions-and-callables), and [Multi-Line Short Closures](/lang/docs/syntax/multi-line-short-closures).
 * Set up VS Code or PhpStorm in [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors).
+
+::: tip Zero-Config Editor Support
+Install the official **TypePHP (.tphp)** extension for [VS Code](https://marketplace.visualstudio.com/items?itemName=ReymartCalicdan.typephp-lang) (`code --install-extension ReymartCalicdan.typephp-lang`) or [PhpStorm](https://plugins.jetbrains.com/plugin/37465-typephp--tphp-) and open any `.tphp` file. Syntax highlighting, autocompletion, hover types, and diagnostics work automatically with no manual LSP setup.
+:::

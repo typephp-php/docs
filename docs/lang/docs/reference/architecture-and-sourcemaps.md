@@ -13,7 +13,7 @@ Only a small surface lives outside `src/Internal/`:
 
 | Class | Role |
 | :--- | :--- |
-| **`TypePHP\Lang\Lang`** | Public facade for booting, registering autoload paths, and invoking `transpile()` / `transpileWithMap()`. |
+| **`TypePHP\Lang\Lang`** | Public facade for booting, registering autoload paths, reading/setting `'lang'` build config, and invoking `transpile()` / `transpileWithMap()`. |
 | **`TypePHP\Lang\TranspileResult`** | Returned by `Lang::transpileWithMap()`; exposes `code`, `sourceMap`, and `diagnostics` (`list<TranspileError>`). |
 | **`TypePHP\Lang\SourceMap`** | Bidirectional UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd` and `relocations()`. |
 | **`TypePHP\Lang\Build\AfterBuildHook`** | Interface for explicit post-build hooks configured under `lang.hooks.after_build`. |
@@ -51,6 +51,7 @@ When `tolerant: true`, `Transpiler` uses `PatchSet::checkpoint()` and `rollback(
 * **Single-line prose docblock (`/** Manages orders. */`):** Demotes prose to `/* Manages orders. */ /** @tags */` on the same line so `PhpDocParser` does not absorb `@tags` into the summary text.
 * **Multi-line docblock:** Splices tags onto the last `@tag` line (or closing `*/` line when no closing prose follows), or demotes prose-only blocks (`/* ... */ /** @tags */`) cleanly even when prose contains `@` (such as email addresses), with zero added newlines.
 * **Multi-line type bodies:** Collapses internal newlines outside quoted string literals before hoisting, padding original spans inside bodies with exact `\n` / `\r\n` counts.
+* **AOT artifact stamping (`Builder`):** During `tphp build`, pure-PHP compiled outputs are additionally stamped inline right after `declare(strict_types=1);` with `/* @tphp-generated */` (zero line drift; mixed-HTML templates are skipped).
 
 ### LSP Mode (`expandMultiline: true` via `lspMode: true`)
 
@@ -64,6 +65,7 @@ Expands multi-tag declaration docblocks and existing single-line/multi-line docb
 ## Internal Architecture Overview
 
 ```text
+.github/workflows/ci.yml      # Quality matrix (Pint/PHPStan on PHP 8.6) + Tests (Linux/macOS/Windows × PHP 8.2–8.6)
 src/
 ├── bootstrap.php             # 3-mode Composer bootstrap (full / preprocessor / skip)
 ├── Lang.php                  # Public facade
@@ -76,14 +78,14 @@ src/
     │                         # StrictTypesEnforcer, DocblockMerger, HierarchySymbolScanner,
     │                         # ClosureCaptureScanner, Transpiler
     ├── Autoload/             # ComposerAutoloadMap, ClassMapScanner, TphpAutoloader
-    ├── Build/                # Config, Builder
+    ├── Build/                # Config, AotRequireRewriter, AutoloadGenerator, BuildAuditor, Builder
     ├── Formatter/            # Linear-time regex-free Formatter
     ├── Lsp/                  # JsonRpcTransport, UriMapper, ShadowWorkspace, ComposerProjectIndex,
     │                         # CompletionEnricher, HoverEnricher, DiagnosticFilter, TphpWalker,
     │                         # GenericArityChecker, UnusedTemplateChecker, BackendLocator,
     │                         # BackendInstaller, ProxyServer
     └── Cli/                  # CommandRunner, ConfigInitCommand, BuildCommand, CleanCommand,
-                              # FmtCommand, RunCommand, LspCommand, ShimInstaller
+                              # FmtCommand, RunCommand, LspCommand, ShimInstaller, ShimUninstallCommand
 ```
 
 ## Post-v0.1 Roadmap

@@ -32,7 +32,7 @@ For multi-line auto-capturing closures (`fn (...) { ... }`), see the dedicated [
 * **Intersection returns:** `Closure(int): Countable&ArrayAccess` and `callable(int): Countable&ArrayAccess` bind the intersection **inside** the return type (`: (Countable&ArrayAccess)`) rather than intersecting the outer `\Closure` or `callable`.
 
 ::: tip `callable` vs. Arrow Callables on Properties
-PHP forbids `callable` anywhere in property types, so `callable(int): void $cb;` lowers natively to `mixed`. Arrow callables like `(int) => void $cb;` lower to `\Closure`, which PHP allows directly on properties.
+PHP forbids `callable` anywhere in property types, so `callable(int): void $cb;` lowers natively to `mixed`. Arrow callables like `(int) => void $cb;` lower to `\Closure`, which PHP allows natively on properties.
 :::
 
 <TypePHPSnippet title="ArrowCallables.tphp" lang="tphp" default-view="source">
@@ -106,6 +106,12 @@ $double<positive-int>(-5);
   * `public function emptyArr():array{}` (empty body block)
   * `public function shapeRet():array{id: positive-int}{return ['id' => 1];}` (return shape followed by body block)
 * **Parameter default expressions:** Generic `new`, anonymous classes, closures, and generic first-class callables inside parameter defaults (for example, `Closure $id = id<positive-int>(...)`) are transpiled using `static fn` because `$this` is unavailable in default values.
+
+## Known Limitations
+
+* **Shorthand `<T>(...)` syntax is expression-only:** Shorthand generic arrows without the `fn` keyword (`<T>(T $x): T => $x`) only support `=> expr` arrow bodies. Multi-line block closures with templates must include `fn`: `fn<T>(T $x): T { ... }`.
+* **No declaration-site variance on callables:** `<covariant T>` and `<contravariant T>` are allowed only on class-like declarations (`class`, `interface`, `trait`, `enum`), not on functions, methods, or closures.
+* **No `mutates` on functions or closures:** Typestate `mutates` requires a non-static `$this` instance method.
 
 ## Related Documentation
 

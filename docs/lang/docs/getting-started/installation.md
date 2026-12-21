@@ -1,6 +1,6 @@
 ---
 title: "Installation & Requirements"
-description: "Install TypePHP Lang (typephp/lang) via Composer on PHP 8.2+. Learn how the two-phase .tphp pipeline, global tphp shims, and mixed .php/.tphp projects work."
+description: "Install TypePHP Lang (typephp/lang) via Composer on PHP 8.2+. Learn how the two-phase .tphp pipeline, require-dev AOT builds, global tphp shims, and mixed .php/.tphp projects work."
 ---
 
 # Installation & Requirements
@@ -9,27 +9,28 @@ TypePHP Lang (`typephp/lang`) is a structural **`.tphp` to PHP 8.2+ transpiler**
 
 ## Requirements
 
-* **PHP `^8.2`** (required for DNF native type lowering and modern PHP 8.2+ syntax output)
-* **`typephp/typephp`** (declared as a hard Composer dependency and installed automatically)
+* **PHP `^8.2`** (required for DNF native type lowering and modern PHP 8.2+ syntax output; native typed class constants require **PHP `^8.3`** at runtime)
+* **`typephp/typephp`** (declared as a Composer dependency of `typephp/lang`)
 
 > **Note:** Core `typephp/typephp` supports PHP 8.1+, while `typephp/lang` targets PHP 8.2+ so lowered native type hints can emit valid PHP 8.2 DNF unions such as `(Countable&ArrayAccess)|null`.
 
 ## Installing via Composer
 
-For local development, testing, and CI pipelines (recommended):
+For local development, testing, and CI/CD pipelines (recommended, similar to TypeScript):
 
 ```bash
 composer require --dev typephp/lang
 ```
 
-If you also run `.tphp` files directly via JIT in staging or internal applications, install it as a regular dependency instead:
+If you want `typephp/typephp` runtime enforcement to remain active in production after uninstalling `typephp/lang`, also require `typephp/typephp` directly:
 
 ```bash
-composer require typephp/lang
+composer require typephp/typephp
+composer require --dev typephp/lang
 ```
 
-::: tip Dev-Only Deployments with AOT Builds
-Because `.tphp` compiles to plain PHP 8.2+ with PHPDoc annotations, you can keep `typephp/lang` in `require-dev` and run `tphp build` during deployment. Compiled `.php` output runs natively on Zend Engine and OPcache even when runtime checking is disabled.
+::: warning Build Before Uninstalling `typephp/lang`
+When `typephp/lang` is installed in `require-dev` and removed in production (`composer install --no-dev`), PHP can no longer autoload or transpile `.tphp` files on the fly. **Always run `vendor/bin/tphp build --force --strict` before uninstalling `typephp/lang` or deploying with `--no-dev`.** See [CLI Commands, AOT Builds & Hooks](/lang/docs/toolchain/cli-and-builds) for deployment recipes.
 :::
 
 ## Pre-1.0 Stability Notice
@@ -49,7 +50,7 @@ flowchart TD
     B --> C["`**Pure Valid PHP 8.2+ & PHPDoc**
     *Exact 1:1 line numbers preserved*`"]
     C --> D{"TypePHP Enabled?"}
-    D -->|No / Excluded| E["`**Zend Engine**
+    D -->|No / Uninstalled| E["`**Zend Engine**
     *Native PHP 8.2+ types active*`"]
     D -->|Yes / Included| F["`**Phase 2: TypePHP Runtime Engine**
     *WeakMap reified generics & full PHPDoc enforcement*`"]
@@ -64,19 +65,19 @@ flowchart TD
 1. **Phase 1 (Structural Transpilation):** Patches only `.tphp` syntax using non-overlapping byte offsets (`PatchSet`), injects `declare(strict_types=1);`, lowers native PHP 8.2+ hints, and emits squished same-line PHPDocs with exact 1-to-1 line numbers. Untouched PHP stays byte-for-byte identical.
 2. **Phase 2 (Runtime Enforcement):** Passes the emitted PHP directly into `typephp/typephp` for `\WeakMap` reification, typed arrays, shapes, refinements, property hooks, and typestates. Both phases are cached together on disk.
 
-## Global `tphp` CLI Shims (`ShimInstaller`)
+## Global `tphp` CLI Shims & Docker Behavior
 
-When Composer finishes running `post-autoload-dump`, `ShimInstaller` idempotently installs a global `tphp` launcher shim (and `tphp.bat` on Windows) so you can run `tphp` directly without typing `vendor/bin/tphp`:
+During Composer's `post-autoload-dump` event in the `typephp/lang` root repository, `ShimInstaller` idempotently installs a user-global `tphp` launcher shim (and `tphp.bat` on Windows) inside writable user `PATH` directories under `$HOME` (such as `~/.local/bin`):
 
 * Never runs during runtime `bootstrap.php`.
 * Never rewrites unchanged shim files or touches shell rc files (`~/.bashrc`, `~/.zshrc`).
 * Always keeps `vendor/bin/tphp` intact.
+* Delegates to `./bin/tphp` or `./vendor/bin/tphp` in the current working directory first.
+* Opt out with `TPHP_NO_SHIM=1`, and remove any installed global shims anytime with `tphp shim:uninstall`.
 
-To opt out of global shim installation, set `TPHP_NO_SHIM=1`:
-
-```bash
-TPHP_NO_SHIM=1 composer install
-```
+::: info Composer Dependency & Docker Caveat
+Composer only runs `post-autoload-dump` scripts from your **root** `composer.json`, never from dependencies. When you install `typephp/lang` via `composer require --dev typephp/lang` (or inside a Docker container where `~/.local/bin` is not on `PATH` or `$HOME` is not writable), invoke **`vendor/bin/tphp`** directly in scripts and Dockerfiles (or add `/app/vendor/bin` to `PATH`).
+:::
 
 ## Automatic Bootstrapping & Mixing `.php` / `.tphp`
 

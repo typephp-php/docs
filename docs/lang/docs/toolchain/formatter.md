@@ -10,18 +10,18 @@ description: "Format .tphp files with the linear-time, regex-free PSR-12 and PER
 ## Usage & Flags
 
 ```bash
-tphp fmt                     # Formats configured lang.paths
-tphp fmt src/ app/File.tphp  # Formats specific files or directories
-tphp fmt --check src/        # CI mode: exits 1 if any file needs formatting
-tphp fmt --dry-run src/      # Alias for --check
-tphp fmt --tab-size=2 src/   # Use 2 spaces per indent level (default: 4)
-tphp fmt --tabs src/         # Indent with tabs instead of spaces
+vendor/bin/tphp fmt                     # Formats configured lang.paths
+vendor/bin/tphp fmt src/ app/File.tphp  # Formats specific files or directories
+vendor/bin/tphp fmt --check src/        # CI mode: exits 1 if any file needs formatting
+vendor/bin/tphp fmt --dry-run src/      # Alias for --check
+vendor/bin/tphp fmt --tab-size=2 src/   # Use 2 spaces per indent level (default: 4)
+vendor/bin/tphp fmt --tabs src/         # Indent with tabs instead of spaces
 ```
 
 | Flag | Behavior |
 | :--- | :--- |
 | **`--check` / `--dry-run`** | Leaves files untouched and exits with code `1` if any file would change. |
-| **`--tab-size=N`** | Sets spaces per indentation level. |
+| **`--tab-size=N`** | Sets spaces per indentation level (`1` to `16`). |
 | **`--tabs`** | Uses tab characters for indentation. |
 | **`[file.tphp\|dir ...]`** | Optional explicit targets. Defaults to user `lang.paths` from `typephp.php`. |
 
@@ -38,11 +38,13 @@ Follows PSR-12 / PER-CS 2.0 conventions along with `.tphp`-specific constructs:
 * **Multi-line short closures (`fn (...) { ... }`):** keeps `};`, `},`, `})`, and `}]` attached and preserves clean spacing before `{`
 * PHP 8.4 property hooks and asymmetric visibility
 
-## Safety Guarantees
+## Safety Guarantees & Limitations
 
 * **Skips unchanged files:** Never rewrites files whose output already matches disk content, keeping file `mtime`s and caches intact.
 * **Never touches vendor extensions:** `FmtCommand` passes `includeExtensions: false`, so registered third-party extension `lang.paths` are never reformatted.
-* **Fail-safe on invalid code:** Returns input completely unchanged if delimiters are unbalanced, if the file is a mixed HTML template, or if tolerant re-transpilation reports any error.
+* **Fail-safe on invalid or mixed files:** Returns input completely unchanged if delimiters are unbalanced, if the file is a mixed HTML template, or if tolerant re-transpilation reports any error.
+* **Docblock & comment contents:** Re-indents block comments cleanly to match their surrounding scope, but does not rewrite or re-align `@tag` internals inside PHPDoc comments.
+* **`.tphp` files only:** Targets `.tphp` files; plain `.php` files are ignored (use Pint or PHP-CS-Fixer for `.php`).
 
 ## CI Integration
 

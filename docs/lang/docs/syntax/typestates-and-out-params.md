@@ -27,7 +27,7 @@ Use **`out Type &$param`** to express a `@param-out` post-condition on a non-pro
 
 * `out Type $param` without `&`
 * `out` on promoted constructor properties
-* `out` inside generic angle brackets (`<out T>`).. use `covariant` or `contravariant` for class-like variance instead
+* `out` inside generic angle brackets (`<out T>`); use `covariant` or `contravariant` for class-like variance instead
 
 ::: info Generic First-Class Callables Limitation
 Because generic first-class callables (`id<T>(...)`) forward arguments via `...$__tphpArgs`, they cannot forward `out` or by-reference (`&$var`) parameters. Invoke functions with `out` parameters directly.
@@ -47,9 +47,10 @@ Place **`mutates`** right after a non-static instance method signature (before `
 | `public function finish(bool $ok): void mutates ($ok is true ? self<'ok'> : self<'err'>)` | `/** @self-out ($ok is true ? self<'ok'> : self<'err'>) */ public function finish(bool $ok): void` |
 | `public function logout() mutates <'guest'>;` *(abstract/interface)* | `/** @self-out self<'guest'> */ public function logout();` |
 
-::: warning Where `mutates` Is Forbidden
-`@self-out` transitions require a `$this` object instance. Using `mutates` on `static` methods, standalone functions, or closures throws a `TranspileError`.
-:::
+### `mutates` Scope & Runtime Limitations
+
+* **Non-static instance methods only:** `@self-out` transitions require a `$this` object instance. Using `mutates` on `static` methods, standalone functions, closures, or property hooks throws a `TranspileError`.
+* **Post-return transition only:** `mutates` updates `$this`'s `\WeakMap` generic binding when the method returns normally. If the method throws an uncaught exception, the typestate transition is not applied.
 
 ## Live Example: `mutates` & `out` Together
 

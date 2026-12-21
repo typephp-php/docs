@@ -149,14 +149,20 @@ $cart->checkout([
 
 </TypePHPSnippet>
 
-## Validation Rules
+## Validation Rules & Known Limitations
 
 `Transpiler` rejects invalid alias declarations immediately with a `TranspileError`:
 
 * Alias names and generic alias template names cannot shadow PHP keywords or built-in types (for example, `type int = ...;` or `type Bad = echo;`).
-* Standalone wildcard `*` is forbidden as an alias RHS (`*` is only valid inside generic type arguments).
+* Standalone wildcard `*` is forbidden as an alias RHS (`*` is valid only inside generic type arguments).
 * `$this` is forbidden in aliases outside a class or non-static instance method/closure scope.
 * `type` / `import type` are forbidden inside property hooks.
+
+Keep these design limitations in mind:
+
+* **Not runtime classes:** Aliases compile to PHPDoc `@phpstan-type` / `@phpstan-import-type` annotations, not PHP classes. Expressions like `new UserId()`, `UserId::class`, or `$x instanceof UserId` will fail at runtime.
+* **Depth-1 body placement:** Declaration-scoped `type` and `import type` statements are hoisted only when placed at direct depth 1 of a file, namespace, classlike, function, method, or closure body (do not nest them inside `if { ... }` blocks).
+* **Native lowering for `import type`:** Because Phase 1 transpiles each file independently without cross-file alias parsing, `import type` aliases lower natively to `mixed` on parameter, return, and property hints while keeping full `@phpstan-import-type` contracts for TypePHP Phase 2 and static analyzers. (When `typephp/typephp` is uninstalled in `require-dev` production builds, imported alias slots rely on `mixed` natively unless the alias is declared locally in the same scope.)
 
 ## IDE Support
 

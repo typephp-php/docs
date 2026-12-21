@@ -29,11 +29,13 @@ Every `.tphp` type keeps its full precision inside emitted PHPDoc tags while low
 | `object`, `object{...}`, `new<...>` | `object` |
 | `$this` | `static` *(return)* / `self` *(non-return)* |
 | `self&Foo`, `static&Foo`, `parent&Foo`, `$this&Foo` | `mixed` *(PHP forbids relative class types in native intersections)* |
-| Active `@template T`, `*`, `mixed`, `key-of<...>`, `value-of<...>`, `open-resource`, `Flags::MODE_*`, `MY_FLAG_*` | `mixed` |
+| Active `@template T`, `*`, `mixed`, `key-of<...>`, `value-of<...>`, `open-resource`, `Flags::MODE_*`, `MY_FLAG_*`, `import type` aliases | `mixed` |
 | `(A&B)\|null`, `((A&B)\|null)\|string`, `(A&Box<int>)\|(Box<string>&A)` | `(A&B)\|null`, `(A&B)\|null\|string`, `A&Box` *(PHP 8.2 DNF with reordered intersection deduplication; keeps `DateTime\|\DateTime` distinct)* |
 | `(positive-int\|non-empty-string)`, `?(int\|string)`, `(Countable&ArrayAccess)` | `int\|string`, `int\|string\|null`, `Countable&ArrayAccess` *(strips illegal outer parens)* |
 | `int\|mixed`, `?T` *(where `T -> mixed`)* | `mixed` *(never `mixed\|null`)* |
 | `iterable\|array` | `iterable` |
+
+> **Note:** Native typed class constants emitted by `public const Type NAME = ...;` require **PHP 8.3+** at runtime. Global `const` always strips native hints.
 
 ## `instanceof` Semantics
 

@@ -155,6 +155,12 @@ $dogBox->put(new Cat('Mittens'));
 
 </TypePHPSnippet>
 
+## Known Limitations
+
+* **Anonymous classes cannot declare `<T>` templates directly:** You can specialize `extends Base<Type>`, `implements Repo<Type>`, or `use Trait<Type>` on an anonymous class, and declare generic methods inside it, but `new class<T> {}` is not supported.
+* **No generic `instanceof`:** Writing `$box instanceof Box<Dog>` throws `TranspileError`. Check `$box instanceof Box` alongside `TypePHP::getGenericType($box)`.
+* **No dynamic class instantiations with `<...>`:** `new $className<int>()` is not supported; use a named class or `new static<T>()`.
+
 ## Related Documentation
 
 * Runtime reification & `\WeakMap` memory: [Class Generics & Upper Bounds](/docs/generics/class-generics-and-upper-bounds)

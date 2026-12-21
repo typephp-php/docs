@@ -134,7 +134,7 @@ Click **Compiled** to see `StringOrInt[]` expand inline to `(string|int)[]` and 
 **Imported**, **generic**, and **recursive** file-level aliases cannot be used in bare top-level script statements (because bare statements have no declaration header for `@phpstan-type` / `@phpstan-import-type` hoisting). Doing so throws a `TranspileError`. Move them inside a class, function, or closure instead.
 :::
 
-## Runtime Enforcement Highlights
+## Runtime Enforcement & Known Limitations
 
 Once emitted as `@var` annotations, `typephp/typephp` handles all downstream runtime safety automatically:
 
@@ -143,6 +143,12 @@ Once emitted as `@var` annotations, `typephp/typephp` handles all downstream run
 * **`unset()` pre-validation:** Blocks removing required shape keys or breaking sequential `list<T>` indices, while eliminating provably safe `unset($map[$k])` checks at compile time.
 * **Lexical block scoping:** Contracts declared inside `if`, `foreach`, `while`, `for`, or `try/catch` apply within that block and restore outer contracts on exit.
 * **Fine-grained config toggles:** Toggle individual categories in `typephp.php` under `'inline_vars'` (`scalars`, `arrays`, `objects`, `generics`, `callables`, `properties`).
+
+Limitations to keep in mind:
+
+* **Statement-start only:** Typed local syntax (`Type $x = ...;`) applies only at statement start (not mid-expression, inside `for (...)` headers, or inside `foreach (... as Type $x)`).
+* **No `eval()` transpilation:** Code passed as strings to `eval()` is never transpiled.
+* **Uninitialized multi-variable syntax:** Comma-separated declarations (`positive-int $a, $b;`) apply only when uninitialized (not `positive-int $a = 1, $b = 2;`).
 
 ## Related Documentation
 

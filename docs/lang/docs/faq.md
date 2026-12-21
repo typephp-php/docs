@@ -1,11 +1,11 @@
 ---
 title: "Frequently Asked Questions"
-description: "Answers to common questions about TypePHP Lang (.tphp), generics, instanceof, multi-line short closures, PHP 8.2+ lowering, builds, testing, and LSP setup."
+description: "Answers to common questions about TypePHP Lang (.tphp), generics, instanceof, multi-line short closures, PHP 8.2+ lowering, require-dev production builds, autoloading, testing, and LSP setup."
 ---
 
 # Frequently Asked Questions
 
-Common questions about `.tphp` syntax, runtime behavior, Composer integration, builds, and editor tooling.
+Common questions about `.tphp` syntax, runtime behavior, Composer integration, `require-dev` production builds, and editor tooling.
 
 ---
 
@@ -15,9 +15,12 @@ Common questions about `.tphp` syntax, runtime behavior, Composer integration, b
 
 Both run on the exact same `typephp/typephp` runtime engine. Use DocBlock-only `.php` if you want zero extra syntax or transpilation; use `.tphp` if you want concise inline generics (`class Box<T>`), upper bounds (`of`), arrow callables (`(T) => R`), multi-line auto-capturing `fn (...) { ... }` closures, `mutates`, `out`, and `type` / `import type` syntax. You can mix `.php` and `.tphp` freely inside the same Composer package.
 
-### Does `typephp/lang` require `typephp/typephp`?
+### Can I install `typephp/lang` as a `require-dev` dependency like TypeScript?
 
-Yes. `typephp/typephp` is a hard Composer dependency and powers Phase 2 runtime enforcement (`\WeakMap` reified generics, typed arrays, shapes, refinements, property hooks, and typestates). However, Phase 1 always compiles `.tphp` to valid PHP 8.2+ with lowered native type hints, so if you disable runtime checking in production (or ship AOT-compiled `.php` files via `tphp build`), standard PHP 8.2+ native types still execute.
+Yes. Put `"typephp/lang"` in `"require-dev"` and run `vendor/bin/tphp build --force --strict` **before** uninstalling `typephp/lang` (`composer install --no-dev`).
+
+* If you want **zero runtime overhead** in production, leave `"typephp/typephp"` out of `"require"`: `composer install --no-dev` removes both packages and production executes pure compiled PHP 8.2+ with native PHP types only.
+* If you want **Phase 2 PHPDoc contracts enforced in production**, add `"typephp/typephp"` to `"require"` (and ensure `'include'` in `typephp.php` covers `'dist/**'` when using `out_dir => 'dist'`).
 
 ### What is the difference between `typephp/lang`, `xphp`, and Swoole TypePHP?
 
@@ -65,9 +68,9 @@ Valid native dynamic checks (`$box instanceof $cls`, `$intBox instanceof $strBox
 
 Multi-line `fn (...) { ... }` closures automatically capture outer variables **by value** (matching PHP's single-expression `fn () => expr`), and `ClosureCaptureScanner` lowers them to `function (...) use (...) { ... }`. When you need explicit or by-reference (`&$var`) captures, use standard `function (...) use (...) { ... }` syntax.
 
-### Can `type` or `import type` be used inside a property hook or at bare top-level?
+### Can `type` or `import type` be used inside a property hook, `if` block, or at bare top-level?
 
-* **Property hooks:** No. Property hooks cannot host `@phpstan-type` / `@phpstan-import-type`, so `type` and `import type` throw a `TranspileError` inside hooks. Declare them on the enclosing class or file instead.
+* **Property hooks & nested `if` blocks:** No. Declaration-scoped aliases are only hoisted when placed at direct depth 1 of a file, namespace, classlike, function, method, or closure body. Property hooks and conditional blocks throw or are ignored, and aliases compile to PHPDoc annotations rather than runtime PHP classes (`new Alias()` or `Alias::class` will fail).
 * **Bare top-level script statements:** Non-recursive, non-generic local file-level aliases work and expand inline. **Imported**, **generic**, and **recursive** file-level aliases throw a `TranspileError` in bare top-level statements; use them inside a class, function, or closure.
 
 ### Why does a `callable` property lower natively to `mixed`?
@@ -90,10 +93,22 @@ PHP class and alias names cannot contain `-`. Instead of emitting invalid PHP or
 
 `Lang::resolveBootMode($argv)` switches automatically into **`preprocessor`** mode on parallel coordinator parent processes (enabling `TphpAutoloader` + Phase 1 `.tphp` transpilation with TypePHP `enabled => false`). Worker processes detect `TEST_TOKEN` / `PARATEST` / `PEST_PARALLEL_WORKER_ID` and run in **`full`** mode with isolated audit report shards.
 
-### Should I set `out_dir` to `null` or `'dist'`?
+### Should I set `out_dir` to `'dist'` or `null`?
 
-* **`null` (default):** Compiles side-by-side `.php` files next to each `.tphp` file, and Composer autoloading (both PSR-4 and classmap) automatically prefers them.
-* **`'dist'`:** Writes an isolated AOT build tree without cluttering `src/`. `'dist'` is recommended over `'build/'` to avoid colliding with common PHP CI artifact folders.
+* **`'dist'` (default):** Writes an isolated AOT build tree without cluttering `src/` or leaving stale side-by-side `.php` files that silently shadow `.tphp` edits in local dev. Emits `dist/autoload.php`, which integrates directly into Composer's `ClassLoader` via `tphp_autoload.php`.
+* **`null` (or `--side-by-side`):** Compiles `.php` files next to each `.tphp` file. Ideal for Packagist library releases so consumers can autoload directly without `tphp_autoload.php`. Remember to run `tphp clean --side-by-side` before resuming JIT dev locally.
+
+### Why did `tphp build` warn `autoload_bridge_not_registered`?
+
+When `out_dir` is `'dist'` and your project defines classes (or `lang.files`), `tphp build` persists the compiled classmap into `dist/autoload.php`. If `composer.json` does not register `tphp_autoload.php` under `"autoload.files"` (or map `'dist/'` under `"autoload.psr-4"`), production without `typephp/lang` will not load `dist/autoload.php`. Run `vendor/bin/tphp build --init-bridge` (then `composer dump-autoload`) to scaffold and register `tphp_autoload.php` automatically. *(Procedural script-only projects with zero classes and empty `lang.files` do not emit this warning.)*
+
+### Does `tphp build` or `dist/autoload.php` scan files at runtime in production?
+
+No. `dist/autoload.php` persists the static classmap and `require_once` statements at build time and injects them directly into Composer's `ClassLoader::addClassMap()`, supporting `$loader->findFile()`, `--optimize-autoloader`, `--classmap-authoritative`, and `--apcu-autoloader` with zero runtime directory scanning or tokenizing.
+
+### Why isn't `tphp` globally available inside Docker or after `composer require --dev typephp/lang`?
+
+Composer runs `post-autoload-dump` scripts only on the **root** `composer.json`, never on dependencies, and `ShimInstaller` only installs inside writable user `$HOME` directories (such as `~/.local/bin`), which standard Docker `PATH`s exclude. Always invoke **`vendor/bin/tphp`** in Dockerfiles and project scripts. If you want to remove previously installed global shims on your machine, run `tphp shim:uninstall`.
 
 ### Does editing `'lang'` in `typephp.php` invalidate TypePHP's runtime cache?
 
@@ -105,7 +120,7 @@ No. `FmtCommand` passes `includeExtensions: false` so third-party extension `lan
 
 ### How do I opt out of the global `tphp` shim or auto-downloading `phpantom_lsp`?
 
-* **Skip global `tphp` / `tphp.bat` shim on Composer dump:** Set `TPHP_NO_SHIM=1`.
+* **Skip global `tphp` / `tphp.bat` shim on Composer dump:** Set `TPHP_NO_SHIM=1` (or remove existing global shims with `tphp shim:uninstall`).
 * **Skip automatic `phpantom_lsp` download on first `tphp lsp` run:** Set `TPHP_NO_AUTO_DOWNLOAD=1` or pass `--no-auto-install` (and point to a binary with `--backend=cmd` or `TPHP_LSP_BACKEND`).
 
 ### Why don't I see static type-mismatch errors in VS Code or PhpStorm?
