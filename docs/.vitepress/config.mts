@@ -704,6 +704,7 @@ export default withMermaid(
             text: 'Types & Declarations',
             items: [
               { text: 'Generics, Bounds & Variance', link: '/lang/docs/syntax/generics-and-variance' },
+              { text: 'Runtime Inference & Clone Widening', link: '/lang/docs/syntax/runtime-inference-and-cloning' },
               { text: 'Inheritance, Interfaces & Traits', link: '/lang/docs/syntax/inheritance-interfaces-and-traits' },
               { text: 'Properties, Hooks & Constants', link: '/lang/docs/syntax/properties-hooks-and-constants' },
               { text: 'Type Aliases & Imports', link: '/lang/docs/syntax/type-aliases-and-imports' },

@@ -143,4 +143,4 @@ echo "Job status: " . TypePHP::getGenericType($job) . "\n";
 
 * In-place typestate runtime semantics & speculative rollbacks: [Mutable Generics & Typestates (`@self-out`)](/docs/generics/mutable-generics-and-typestates)
 * By-reference aliasing, `foreach`, and `@param-out`: [By-Reference Contracts & Mutations](/docs/core-concepts/by-reference-contracts)
-* Immutable clone widening: [Cloning Generic Objects](/docs/generics/cloning-generic-objects)
+* Immutable clone widening: [Automatic Generic Widening on Clone](/docs/generics/cloning-generic-objects#automatic-generic-widening-on-clone-immutable-collections) and [Runtime Type Inference & Clone Widening](/lang/docs/syntax/runtime-inference-and-cloning#5-cloning-automatic-generic-widening-on-clone)

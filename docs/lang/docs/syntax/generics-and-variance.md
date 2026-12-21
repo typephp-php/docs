@@ -169,3 +169,4 @@ See [PHP & PHPDoc Interop](/lang/docs/toolchain/php-interop) for interactive two
 * How contracts flow down `extends`/`implements`/`use` hierarchies: [Inheritance, Interfaces & Traits](/lang/docs/syntax/inheritance-interfaces-and-traits)
 * Reifying built-in PHP classes, functions & C extensions via `.stub` files: [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs)
 * Two-way .php <-> .tphp interop: [PHP & PHPDoc Interop](/lang/docs/toolchain/php-interop)
+* Automatic first-use, function & clone widening inference: [Runtime Type Inference & Clone Widening](/lang/docs/syntax/runtime-inference-and-cloning)
