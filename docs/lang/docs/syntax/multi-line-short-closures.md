@@ -113,10 +113,10 @@ The scanner never captures any of the following:
 | **Superglobals** | `$GLOBALS`, `$_SERVER`, `$_GET`, `$_POST`, `$_FILES`, `$_COOKIE`, `$_SESSION`, `$_REQUEST`, `$_ENV` |
 | **Parameters** | `fn (int $x) { return $x; }` |
 | **Control & declaration locals** | `foreach` key/value, `catch ($e)`, `global $g`, `static $s` |
-| **Unconditional depth-0 assignments** | `$tmp = 1;`, `[$a, $b] = $pair;`, `list($a, $b) = $pair;` |
+| **Unconditional depth-0 assignments & typed locals** | `$tmp = 1;`, `[$a, $b] = $pair;`, `list($a, $b) = $pair;`, `positive-int $count = 5;`, `int $a, $b;`, `class-string $cls = ...;` *(RHS reads like `positive-int $count = $count + 1;` and conditional branch reads still capture)* |
 | **Static property accesses** | `Foo::$bar` |
 | **Nested long closure internals** | Variables used inside `function () {}` unless listed in its `use (...)` |
-| **Self-assignment LHS target** | `$fn` in `$fn = fn () { ... }` |
+| **Self-assignment LHS target** | `$fn` in `$fn = fn () { ... }`, `$fn = static fn () { ... }`, and `$fn = #[Attr] static fn () { ... }` *(prior outer assignments to `$fn` remain capturable)* |
 
 ## Forbidden: Explicit `use (...)` on `fn (...) { ... }`
 
@@ -151,6 +151,6 @@ Keep these constraints in mind:
 
 ## Editor & Formatter Support
 
-* **LSP autocomplete (`tphp lsp`):** `CompletionEnricher::shortClosureOuterVariableCompletions()` suggests outer variables (ranked above superglobals) when typing `$...` inside `fn (...) { ... }` bodies before `use (...)` has been emitted into the shadow file, stopping cleanly at nested long `function () {}` and `class` boundaries.
+* **LSP autocomplete (`tphp lsp`):** `CompletionEnricher::shortClosureOuterVariableCompletions()` reuses `ClosureCaptureScanner::collectOuterVars()` and `resolveOuterScanEnd()` to suggest outer variables (ranked above superglobals) when typing `$...` inside `fn (...) { ... }` bodies before `use (...)` has been emitted into the shadow file, excluding uninitialized `$fn = static fn () { ... }` / `#[Attr] static fn () { ... }` self-assignments and stopping cleanly at nested long `function () {}` and `class` boundaries.
 * **Formatter (`tphp fmt`):** Formats multi-line `fn (...) { ... }` bodies cleanly, preserving spacing before `{` and keeping closing `};`, `},`, `})`, and `}]` attached.
 * **Syntax highlighting:** The VS Code and PhpStorm TextMate grammars highlight `fn(...)`, `fn (...)`, `static fn`, `fn<T>`, and `function (...) use (...)` consistently.

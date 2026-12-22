@@ -27,6 +27,7 @@ For how generics are reified and enforced in `\WeakMap` memory at runtime, see t
 * **Variance keywords:** Use **`covariant`** and **`contravariant`** on class-like declarations (`class`, `interface`, `trait`, `enum`). `out` is strictly reserved for `@param-out` parameters, and declaration-site variance is forbidden on functions.
 * **Defaults:** Append `= DefaultType` (for example, `<covariant T of Animal = Dog>`).
 * **Reserved names:** Template parameter names cannot shadow PHP keywords or built-in types such as `int`, `string`, `array`, `return`, `class`, `self`, `static`, `parent`, or `mixed`.
+* **Duplicate & shadowed templates:** Duplicate parameter names within the same `<...>` list (`class Box<T, T>`, `function f<A, B, A>`, `type Pair<U, U>`) throw a `TranspileError` (`duplicate_template_parameter`). An inner template shadowing an outer one (`class Box<T> { public function map<T>(...) }`) remains valid PHP/`.tphp` and emits a yellow `shadowed_template_parameter` warning in `tphp lsp` (anonymous classes start a fresh scope and do not warn).
 
 <TypePHPSnippet title="BoundsVariance.tphp" lang="tphp" default-view="source">
 

@@ -18,7 +18,7 @@ Two practical divides matter most when adopting one of these tools in an existin
 
 | Project | Category | Output / Runtime | Mandatory Dev Build Step? | Modern PHP Compat? | Standard `.php` PHPDoc Interop? | Generic Strategy | Dedicated LSP / IDE Support | License |
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- | :--- | :--- |
-| **`typephp/lang` (`.tphp`)** | Typed PHP superset | PHP 8.3+ + PHPDoc (Zend Engine) | **No (JIT on the fly)**; AOT `tphp build` optional | **Yes (PHP 8.3+)** | **Yes (native):** call & extend `@template` / `@phpstan-type` `.php` directly | Runtime reified (`\WeakMap`) | **Yes** (`tphp lsp`, VS Code, PhpStorm) | MIT |
+| **`typephp/lang` (`.tphp`)** | Typed PHP superset | PHP 8.3+ + PHPDoc (Zend Engine) | **No (JIT on the fly)**; AOT `tphp build` optional | **Yes (PHP 8.3+)** | **Yes (native):** call & extend `@template` / `@phpstan-type` `.php` directly | Runtime reified (`\WeakMap`) *(or erased via `'enabled' => false` + `tphp check`)* | **Yes** (`tphp lsp`, VS Code, PhpStorm) | MIT |
 | **`Tyhp` (`.tyhp`)** *(beta)* | Typed PHP superset | Readable PHP 8.2 to 8.5 + small runtime pkgs | **Yes** (C#/.NET 9 compiler) | Broad (some PHP features restricted) | Via `.tyhpdef` declaration overlays | Compile-time (opt-in runtime checks) | **Yes** (`tyhp language_server`, VS Code, PhpStorm) | Apache-2.0 |
 | **`xphp`** | Generic superset transpiler | Vanilla PHP (Zend Engine) | **Yes** (generates `var/xphp/`; Symfony hooks `cache:warmup`) | Yes (transpiled) | Plain calls pass through; `<T>` needs `.xphp` templates | Compile-time monomorphization | **Yes** (PHAR LSP, VS Code, PhpStorm) | MIT |
 | **`mrsuh/php-generics`** | Generic transpiler | Generated PHP in `cache/` | **Yes** (`composer dump-generics`) | Yes (with build step) | No (`<T>` needs transpiled templates) | Monomorphization or erasure | No | MIT |
@@ -121,12 +121,12 @@ function register(positive-int $id, list<non-empty-string> $tags): void {}
 | **Ecosystem Interop** | Needs `.d.ts` declaration files (`@types/*`) for untyped JS packages | Reads `@template` and `@phpstan-type` PHPDocs straight from `.php` and `vendor/` files (`.stub` needed only for C built-ins/extensions) |
 | **Dev Build Step & Traces** | Requires `tsc` / bundler (`vite`, `tsx`, `esbuild`) + runtime source maps | **Zero dev build step** (JIT via StreamWrapper) and **1:1 exact line numbers** in stack traces |
 | **In-Place Typestates** | Static control-flow narrowing only (cannot verify shared aliases in RAM) | In-place `\WeakMap` transitions (`mutates <'auth'>`) enforced across every variable pointing to the instance |
-| **Offline Whole-Program Checking** | Built into `tsc` (catches type mismatches before running code) | Intentionally omitted in `tphp lsp` to avoid static false-positive noise; pair with **PHPStan, Psalm, or Mago** on `.php`/AOT output when desired |
+| **Offline Whole-Program Checking** | Built into `tsc` (catches type mismatches before running code) | Built-in CLI bridge **`tphp check`** running real PHPStan (inherits Larastan, Symfony, Doctrine & baselines; Psalm & Mago planned) with exact clickable `.tphp:line` remapping; `tphp lsp` stays fast and structural |
 
 ### Where Each Excels
 
 * **Where TypeScript excels:** Zero runtime overhead in production JS and catching type errors statically across unexecuted branches before code runs.
-* **Where TypePHP Lang excels:** Eliminating the gap between static types and real runtime payloads without writing duplicate Zod-style validators, preserving PHP's edit-and-run workflow (no dev build step), and keeping native PHP 8.3+ runtime checks active even if you ship an AOT `require-dev` build without `typephp/typephp`.
+* **Where TypePHP Lang excels:** Offering **three modes from one codebase**: erased static-only generics (`'enabled' => false` + `tphp check`), hybrid dev/test runtime checks with zero prod cost, or full live runtime reification, while eliminating the build step in dev, reusing existing `@template` `.php` libraries with zero overlays, and inheriting the full PHPStan plugin ecosystem via `tphp check`.
 
 ---
 

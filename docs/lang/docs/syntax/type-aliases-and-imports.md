@@ -199,6 +199,10 @@ $validator->inspect([
 
 </TypePHPSnippet>
 
+::: info Productive Recursion vs. Degenerate Direct Cycles
+Self-referential and mutually recursive aliases wrapped in a type constructor (`array<array-key, JsonValue>`, `list<Entry>`, `array{next: ?Node}`, `NestedArr[]`, `(Handler) => void`, `Closure(CallableRec): CallableRec`) are fully supported. Degenerate cycles with **no** wrapping constructor (`type Loop = Loop;`, `type A = ?B|int; type B = (A);`, or aliases referencing such a cycle directly) throw a `TranspileError` (`cyclic_type_alias`) instead of silently degrading to `mixed`.
+:::
+
 ## Validation Rules & Known Limitations
 
 `Transpiler` rejects invalid alias declarations immediately with a `TranspileError`:
@@ -207,6 +211,8 @@ $validator->inspect([
 * Standalone wildcard `*` is forbidden as an alias RHS (`*` is valid only inside generic type arguments).
 * `$this` is forbidden in aliases outside a class or non-static instance method/closure scope.
 * `type` / `import type` are forbidden inside property hooks.
+* Duplicate `type` or `import type` local names declared in the same scope throw `TranspileError` (`duplicate_type_alias`). Cross-scope shadowing remains allowed.
+* Degenerate unguarded cyclic aliases (`type Loop = Loop;`, `type A = B; type B = A;`) throw `TranspileError` (`cyclic_type_alias`).
 
 Keep these design limitations in mind:
 
@@ -216,4 +222,4 @@ Keep these design limitations in mind:
 
 ## IDE Support
 
-In VS Code and PhpStorm via `tphp lsp`, `CompletionEnricher` resolves exported aliases from your project, open buffers, and `vendor/` packages (both with and without `from Source;`), auto-inserts `import type Alias from Source;` when you pick an unimported alias at a usage site, and suppresses false-positive `unknown_class` diagnostics for in-scope aliases. See [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors).
+In VS Code and PhpStorm via `tphp lsp`, `CompletionEnricher` resolves exported aliases from your project, open buffers, and `vendor/` packages (both with and without `from Source;`), auto-inserts `import type Alias from Source;` when you pick an unimported alias at a usage site, and suppresses false-positive `unknown_class` diagnostics for in-scope aliases. `TphpStructureChecker` also warns (`unknown_imported_type_alias`) when `import type Missing from Source;` references an alias not exported by a resolvable target (including re-exports and inherited parents/traits). See [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors).

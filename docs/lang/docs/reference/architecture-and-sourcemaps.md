@@ -17,7 +17,7 @@ Only a small surface lives outside `src/Internal/`:
 | **`TypePHP\Lang\TranspileResult`** | Returned by `Lang::transpileWithMap()`; exposes `code`, `sourceMap`, and `diagnostics` (`list<TranspileError>`). |
 | **`TypePHP\Lang\SourceMap`** | Bidirectional UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd` and `relocations()`. |
 | **`TypePHP\Lang\Build\AfterBuildHook`** | Interface for explicit post-build hooks configured under `lang.hooks.after_build`. |
-| **`TypePHP\Lang\Exception\TranspileError`** | Structural transpilation error extending `\ParseError`. |
+| **`TypePHP\Lang\Exception\TranspileError`** | Structural transpilation error extending `\ParseError`, with optional `errorCode`, `startOffset`, and `endOffset` for exact UTF-16 token-range LSP underlines. |
 
 ### Programmatic Transpilation & Tolerant Mode
 
@@ -52,7 +52,7 @@ When `tolerant: true`, `Transpiler` uses `PatchSet::checkpoint()` and `rollback(
 * **Multi-line docblock:** Splices tags onto the last `@tag` line (or closing `*/` line when no closing prose follows), or demotes prose-only blocks (`/* ... */ /** @tags */`) cleanly even when prose contains `@` (such as email addresses), with zero added newlines.
 * **Multi-line type bodies:** Collapses internal newlines outside quoted string literals before hoisting, padding original spans inside bodies with exact `\n` / `\r\n` counts.
 * **AOT artifact stamping (`Builder`):** During `tphp build`, pure-PHP compiled outputs are additionally stamped inline right after `declare(strict_types=1);` with `/* @tphp-generated */` (zero line drift; mixed-HTML templates are skipped).
-* **Static-analyzer limitation on squished multi-tag lines:** Because PHPStan, Psalm, and Mago do not currently parse multiple `@tags` placed on the same line (`/** @template T @param T $x @return T */`), use `Lang::transpileWithMap(..., lspMode: true)` when generating temporary files for static analysis tools until multi-tag single-line parsing or a built-in `--multiline-docs` build mode is available.
+* **Static-analyzer integration (`tphp check`):** Because PHPStan, Psalm, and Mago are line-oriented and do not parse multiple `@tags` placed on the same line (`/** @template T @param T $x @return T */`), default runtime/AOT `tphp build` stays 1-to-1 squished while **`tphp check`** uses `lspMode: true` inside an isolated shadow workspace (`tphp-check-<hash>`) and remaps reported diagnostics back to exact `.tphp` paths/lines via `SourceMap` (including `relocations()`).
 
 ### LSP Mode (`expandMultiline: true` via `lspMode: true`)
 
@@ -83,15 +83,19 @@ src/
     ├── Formatter/            # Linear-time regex-free Formatter
     ├── Lsp/                  # JsonRpcTransport, UriMapper, ShadowWorkspace, ComposerProjectIndex,
     │                         # CompletionEnricher, HoverEnricher, DiagnosticFilter, TphpWalker,
-    │                         # GenericArityChecker, UnusedTemplateChecker, BackendLocator,
-    │                         # BackendInstaller, ProxyServer
-    └── Cli/                  # CommandRunner, ConfigInitCommand, BuildCommand, CleanCommand,
+    │                         # GenericArityChecker, UnusedTemplateChecker, TphpStructureChecker,
+    │                         # BackendLocator, BackendInstaller, ProxyServer
+    ├── Check/                # AnalyzerAdapter, PhpStanAdapter, CheckOutputFormatter,
+    │                         # CheckProgressRenderer, ShadowChecker
+    └── Cli/                  # CommandRunner, ConfigInitCommand, CheckCommand, BuildCommand, CleanCommand,
                               # BridgeRemoveCommand, FmtCommand, RunCommand, LspCommand,
                               # ShimInstaller, ShimInstallCommand, ShimUninstallCommand
 ```
 
 ## Post-v0.1 Roadmap
 
-* `tphp watch` / `tphp build --watch` and a built-in `--multiline-docs` / `SourceMap`-mapped static analysis mode (`phpstan`, `psalm`, `mago` via `lspMode: true`)
+* `PsalmAdapter` and `MagoAdapter` for `tphp check` (plugging straight into `AnalyzerAdapter` with zero `ShadowChecker` engine changes)
+* `tphp check` `--generate-baseline` redirection back to the project root (with `.tphp` paths)
+* `tphp watch` / `tphp build --watch`
 
 

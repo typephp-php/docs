@@ -86,6 +86,9 @@ if ($box instanceof Box < $limit) {}
 | **Nullsafe first-class callable (`$obj?->m<T>(...)`)** | PHP forbids combining `?->` with `(...)` Closure creation. |
 | **Empty generic args (`Box<>`, `Box< >`, `fn<>()`, `Box<> $b = ...`) or empty `()` type** | Structurally invalid. Legacy PHP inequality (`$a<>($b)`, `FOO<>($b)`) remains valid. |
 | **Unclosed `<...>`, `{...}`, `(...)`, `[...]` (including `foo<string([1])`) or dangling `\|`/`&`/`?`/`::`** | Structurally invalid; reported immediately with `.tphp` file and line. |
+| **Duplicate template parameter in the same `<...>` list (`class Box<T, T>`, `function f<A, A>`, `<T, T>(...) => ...`, `type Pair<U, U>`)** | Reports `duplicate_template_parameter` (exact token range in LSP) and fails `tphp run` / `tphp build`, preventing positional generic slot collisions. |
+| **Duplicate `type` / `import type` alias in the same scope (e.g. `type Row` + `import type { SomeRow as Row }`)** | Reports `duplicate_type_alias` instead of silently overwriting one definition. Cross-scope shadowing (e.g. class or method shadowing a file-level alias) remains valid. |
+| **Degenerate unguarded cyclic type aliases (`type Loop = Loop;`, `type A = ?B\|int; type B = (A);`)** | Reports `cyclic_type_alias` instead of silently degrading to `mixed`. Productive recursive aliases wrapped in a constructor (`JsonValue`, `Category`↔`Entry`, `TreeNode<T>`, `NestedArr[]`, callables) remain valid. |
 
 ## Related Documentation
 

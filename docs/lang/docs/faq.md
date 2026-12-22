@@ -146,11 +146,30 @@ No. `FmtCommand` passes `includeExtensions: false` so third-party extension `lan
 ### Why don't I see static type-mismatch errors in VS Code or PhpStorm?
 
 `typephp/lang` is runtime-first, so `DiagnosticFilter` intentionally suppresses static type-mismatch noise. In your editor you get:
-* **Red errors:** `.tphp` structural errors, PHP syntax errors, missing arguments (`argument_count_mismatch`), and unknown named arguments (`unknown_named_argument`).
-* **Yellow warnings:** `GenericArityChecker`, `UnusedTemplateChecker`, and undefined variables/classes/functions/members (suppressing false positives on in-scope aliases and TypePHP refinements).
+* **Red errors:** Exact-range `.tphp` structural errors (`duplicate_template_parameter`, `duplicate_type_alias`, `cyclic_type_alias`, syntax/lowering errors, all also enforced as `TranspileError` on `tphp run` / `tphp build`), PHP syntax errors, missing arguments (`argument_count_mismatch`), and unknown named arguments (`unknown_named_argument`).
+* **Yellow warnings:** `GenericArityChecker` (including static class-template bindings, conservative instance-method checks, and `vendor/composer/installed.json`), `UnusedTemplateChecker`, `TphpStructureChecker` (`shadowed_template_parameter`, `unknown_imported_type_alias`), and undefined variables/classes/functions/members (suppressing false positives on in-scope aliases and TypePHP refinements).
 
-### Can I run PHPStan, Psalm, or Mago after `tphp build` using hooks?
+### Can I use `.tphp` with erased generics only (zero runtime overhead)?
 
-Yes. You can invoke `phpstan` (or Psalm / Mago) automatically at the end of Phase 1 `tphp build` via a `lang.hooks.after_build` handler (`AfterBuildHook`).
+Yes. Even with `'enabled' => false` in `typephp.php` (and both `typephp/lang` and `typephp/typephp` in `require-dev`), Phase 1 still lowers `.tphp` to valid PHP 8.3+ native hints and standard PHPDoc annotations:
 
-However, note one important **current limitation**: to guarantee exact 1-to-1 line numbers in runtime stack traces, default Phase 1 AOT output squishes multi-tag docblocks onto a single line (`/** @template T @param T $x @return T */`). **Static analysis tools do not currently support multiple `@tags` squished onto one line** (they absorb trailing `@tags` into the first tag's description). Native PHP 8.3+ types and single-tag docblocks work as-is; for multi-tag `.tphp` declarations, you can use `Lang::transpileWithMap($source, $file, lspMode: true)` inside a hook to emit multi-line PHPDocs into a temporary directory for PHPStan (mapping lines back via `SourceMap`), with first-class built-in static-analysis integration planned for post-v0.1. See [CLI Commands, AOT Builds & Production Deployments](/lang/docs/toolchain/cli-and-builds).
+* **Static-only (erased):** `'enabled' => false` + `vendor/bin/tphp check` in CI gives PHPStan-checked erased generics with zero runtime cost.
+* **Hybrid:** `'enabled' => true` in dev/tests + `tphp check` in CI, with both packages in `require-dev` so production executes native PHP 8.3+ hints only.
+* **Full (static + runtime):** `tphp check` in CI + `typephp/typephp` in `require` for live `\WeakMap` reified generics, refinements, shapes, `out` params, and `mutates` typestates in production.
+
+*(Note: TypePHP-specific runtime annotations such as `@template-bind` call-site overrides and `mutates` / `@self-out` typestates are ignored by PHPStan and enforced only when `typephp/typephp` runtime checks are enabled.)*
+
+### How do I run PHPStan, Psalm, or Mago on `.tphp` files?
+
+Use **`vendor/bin/tphp check`** (Phase 1 ships with `PhpStanAdapter`; `PsalmAdapter` and `MagoAdapter` are on the post-v0.1 roadmap and plug into the same `AnalyzerAdapter` interface):
+
+```bash
+vendor/bin/tphp check                    # Auto-detects phpstan + prints resolved Paths
+vendor/bin/tphp check --format=json      # Normalized JSON output
+vendor/bin/tphp check --format=github    # GitHub Actions PR annotations (silent when clean)
+vendor/bin/tphp check --no-progress      # Disable transient stderr progress bar
+```
+
+Because default runtime and AOT `tphp build` output squishes multiple `@tags` onto one line to keep 1-to-1 line numbers (which line-oriented PHPDoc parsers do not split), `tphp check` compiles `.tphp` files with `lspMode: true` multi-line PHPDocs into an isolated `<tmp>/tphp-check-<hash>` directory, copies `phpstan.neon` / `phpstan.neon.dist` / `phpstan-baseline.neon` (rewriting `.tphp` → `.php` on shadow copies only), analyzes both `.tphp` and plain `.php` files together (inheriting Larastan, `phpstan-symfony`, `phpstan-doctrine`, etc.), and remaps every finding back to clickable `file.tphp:line` locations via `SourceMap`.
+
+You can also invoke `vendor/bin/tphp check` from CI or a `lang.hooks.after_build` handler (`AfterBuildHook`). See [Static Analysis (`tphp check`)](/lang/docs/toolchain/cli-and-builds#static-analysis-tphp-check).

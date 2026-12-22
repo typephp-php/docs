@@ -175,6 +175,7 @@ See [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance) for f
 
 ```bash
 vendor/bin/tphp fmt --check src/          # Verify PSR-12 + .tphp formatting in CI
+vendor/bin/tphp check                     # Run PHPStan via multi-line shadow PHP with exact .tphp lines
 vendor/bin/tphp build --strict            # AOT-compile .tphp -> .php into dist/ + verify prod readiness
 vendor/bin/tphp build --side-by-side      # AOT-compile side-by-side .php next to .tphp
 vendor/bin/tphp lsp                       # Launch the stdio phpantom_lsp proxy

@@ -48,6 +48,14 @@ When `typephp/lang` is installed in `require-dev` and removed in production (`co
 3. **Turn PHP's live heap and JIT workflow into an advantage:**
    Because types live at runtime alongside PHP's garbage-collected objects, you get capabilities static compilers struggle to express cleanly: in-place `mutates` typestates visible across shared aliases, generic bindings that survive untyped `mixed` layers, direct `<T>` calls on standard `@template` `.php` libraries without `.d.ts` overlays, and instant edit-and-run execution via JIT (`StreamWrapper` + `TphpAutoloader`) with `tphp build` kept strictly optional for production.
 
+### Three Ways to Run `.tphp`
+
+The exact same `.tphp` codebase supports three adoption modes via `typephp.php` and `composer.json`:
+
+* **Static-only (erased generics, zero runtime cost):** `'enabled' => false` + `vendor/bin/tphp check` (both packages in `require-dev`).
+* **Hybrid (runtime checks in dev/tests + static analysis in CI, zero prod cost):** `'enabled' => true` in dev/tests + `tphp check` in CI, AOT-built for prod with both packages in `require-dev`.
+* **Full (static + live runtime reification):** `tphp check` in CI + `typephp/typephp` in `require` so `\WeakMap` generics, refinements, shapes, `out`, and `mutates` stay active in production.
+
 ## The Two-Phase Pipeline
 
 Every `.tphp` file passes through two clean, decoupled stages:
