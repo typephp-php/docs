@@ -189,6 +189,7 @@ COPY --from=build /app /app
 4. **Framework-specific notes:**
    * **Symfony 7.4 / 8.x:** Install `composer require typephp/lang-symfony-bundle` (Flex auto-registers `TypePhpBundle` because `"type": "symfony-bundle"`). It auto-discovers `.tphp` controllers/services/Doctrine entities in dev and switches to `dist/` automatically in prod (`typephp/lang` absent or `TPHP_USE_DIST=1`), with zero per-request runtime overhead and zero edits to `Kernel.php`, `routes.yaml`, or `services.yaml`. Always run `--no-dev` cache warmup with `APP_ENV=prod APP_DEBUG=0` (otherwise `APP_ENV=dev` in `.env` attempts to boot `DebugBundle` after `--no-dev` removes it).
    * **Laravel 11 to 13:** Controllers, models, services, jobs, policies, and providers work out of the box via `::class` and PSR-4. Keep `routes/*.php`, `config/*.php`, and `database/migrations/*.php` as `.php` (the default `lang.paths`, `['src/**', 'app/**']`, covers `app/**` automatically), register `.tphp` Artisan commands (`->withCommands([...])`) and listeners (`Event::listen(...)`) explicitly, and run `php artisan optimize` after `composer install --no-dev`.
+   * For other attribute-driven libraries or ORMs that scan `*.php` on disk, see [Framework & Library Discovery Compatibility](/lang/docs/toolchain/autoloading-and-testing#framework-library-discovery-compatibility) to check status or report an integration request.
 
 ### Removing the Bridge (`tphp bridge:remove`)
 

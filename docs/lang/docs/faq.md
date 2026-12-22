@@ -32,6 +32,12 @@ Stale OPcache. Because `StreamWrapper` sets `$openedPath = $resolvedPath` (keepi
 * **Symfony 7.4 / 8.x:** Install `typephp/lang-symfony-bundle` (Flex auto-registers it because `"type": "symfony-bundle"`). It auto-discovers `.tphp` controllers, services, interfaces, and Doctrine ORM entities in dev, and reads compiled `dist/` files in prod without editing `Kernel.php`, `routes.yaml`, or `services.yaml`. Always run `--no-dev` cache warmup with `APP_ENV=prod APP_DEBUG=0` so Symfony does not attempt to load `DebugBundle`.
 * **Laravel 11 to 13:** Controllers, models, services, jobs, policies, and providers work out of the box via `::class` and PSR-4. Keep `routes/*.php`, `config/*.php`, and `database/migrations/*.php` as `.php`, set `'paths' => ['app/**']` under `'lang'` in `typephp.php`, register `.tphp` Artisan commands (`->withCommands([...])`) and listeners (`Event::listen(...)`) explicitly, and run `php artisan optimize` after `composer install --no-dev`.
 
+### Why wasn't my `.tphp` controller, command, entity, or attribute class auto-discovered?
+
+Some frameworks, ORMs, and attribute-driven libraries bypass Composer autoloading and scan directories directly for `*.php` files (via `glob()`, Symfony Finder, or `token_get_all()`). Those scanners silently ignore `.tphp` files unless configured with explicit `::class` references, backed by a framework bridge (like `typephp/lang-symfony-bundle` for Symfony 7.4/8.x and Doctrine ORM), or pointed at compiled `dist/` `.php` files.
+
+See the compatibility matrix and how to report unsupported scanners in [Framework & Library Discovery Compatibility](/lang/docs/toolchain/autoloading-and-testing#framework-library-discovery-compatibility).
+
 ### What is the difference between `typephp/lang`, `xphp`, and Swoole TypePHP?
 
 * **`typephp/lang` (`.tphp`):** MIT-licensed superset transpiling `.tphp` to PHP 8.3+ + PHPDoc on standard Zend Engine with `\WeakMap` reified generics, shapes, refinements, callables, typestates, and a built-in `tphp lsp` proxy.

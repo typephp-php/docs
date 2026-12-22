@@ -72,6 +72,40 @@ All PSR-4, `classmap`, and `files` mappings are persisted at build time as stati
 * **Never put raw `.tphp` files directly in `composer.json` `autoload.files`:** Once `typephp/lang` is uninstalled, `vendor/autoload.php` executes those paths directly on Zend Engine and crashes with a `ParseError`. Move them into `'lang.files'` in `typephp.php` and use `tphp_autoload.php` (`BuildAuditor` flags raw `.tphp` entries as errors under `--strict`).
 * **Avoid single `.tphp` file entries in `composer.json` `autoload.classmap` under side-by-side mode:** Composer's native `ClassMapGenerator` ignores `.tphp` files when `typephp/lang` is absent. Point `classmap` at the parent directory instead (or use `dist/` with `emit_autoload => true`).
 
+## Framework & Library Discovery Compatibility
+
+Any code resolved through Composer autoloading (`::class` references, PSR-4, classmap, and DI container IDs) works with `.tphp` automatically.
+
+However, some frameworks, ORMs, and attribute-driven libraries scan source directories directly on disk using `glob('*.php')`, Symfony Finder (`->name('*.php')`), or `token_get_all(file_get_contents($file))`. Because those scanners bypass `TphpAutoloader` and `StreamWrapper`, they silently skip `.tphp` files during auto-discovery (even though the exact same class works fine when referenced by `::class`).
+
+### Known Compatibility Matrix
+
+| Framework / Library | Discovery Mechanism | `.tphp` Status | Recommended Setup |
+| :--- | :--- | :--- | :--- |
+| **Symfony 7.4 / 8.x** | `services.yaml` (`resource: '../src/'`) and `routing.controllers` (`#[Route]`, `#[AsCommand]`, `#[AsEventListener]`, `#[AsMessageHandler]`) scan `*.php` | Needs bridge for auto-discovery | Install `typephp/lang-symfony-bundle` (zero edits to `Kernel.php`, `routes.yaml`, or `services.yaml`; switches to `dist/` in prod). Keep `config/*.php` as `.php`. |
+| **Doctrine ORM 3** | `AttributeDriver` scans `*.php` entity directories | Needs driver override | Handled automatically by `typephp/lang-symfony-bundle` (`TphpAttributeDriver`). For standalone Doctrine, subclass `AttributeDriver` to include `.tphp`. |
+| **Laravel 11 to 13** | Routes, models, services, jobs, policies, middleware, and providers resolve via `::class` + PSR-4 | **Works out of the box** | Ensure `lang.paths` covers `'app/**'` (included in defaults on newer releases). |
+| **Laravel Artisan & Events** | `app/Console/Commands/` and `app/Listeners/` auto-discovery filter `*.php` | Needs explicit registration | Register commands via `->withCommands([MyCommand::class])` in `bootstrap/app.php`, and listeners via `Event::listen(...)` in `AppServiceProvider`. |
+| **Laravel Migrations, Routes & Config** | `routes/*.php`, `config/*.php`, `database/migrations/*.php` filter `*.php` | `.php`-only | Keep these entrypoint files as `.php` (they still receive TypePHP Phase 2 PHPDoc checks if inside `'include'`). |
+| **Other attribute-driven libraries** *(attribute routers, command loaders, OpenAPI/schema generators, custom DI scanners)* | Varies; many scan directories for `*.php` | Depends on scanner | Configure explicit `::class` lists when supported, or point at compiled `dist/` output after `tphp build --strict --no-hooks`. |
+
+### Workarounds for `.php`-Only Scanners
+
+If you hit a library or framework feature that skips `.tphp` files:
+
+1. **Register by `::class`:** Passing the class name explicitly lets `TphpAutoloader` load the `.tphp` file normally.
+2. **Keep entrypoint/config files as `.php`:** Leave files like `routes/*.php`, `config/*.php`, and `migrations/*.php` as plain PHP (TypePHP still enforces PHPDoc contracts inside them when matched by `'include'`).
+3. **Target compiled `dist/` output in production:** Running `vendor/bin/tphp build --strict --no-hooks` emits plain `.php` files that every scanner reads natively.
+
+::: tip Report Incompatible Frameworks or Request an Integration
+If a framework, ORM, or attribute-driven library hardcodes `*.php` discovery and skips your `.tphp` files, please open an issue or feature request at [`typephp-php/lang` Issues](https://github.com/typephp-php/lang/issues).
+
+Including these three details helps get a workaround or companion bridge built quickly:
+* **Framework or package name and version**
+* **Which feature skipped `.tphp`** (routing, DI autowiring, entity/schema discovery, CLI commands, etc.)
+* **The config or scanner snippet** (if you found where it filters for `.php`)
+:::
+
 ## Running Pest & PHPUnit (`*Test.tphp`)
 
 Add `.tphp` suffixes to `phpunit.xml` so Pest and PHPUnit discover `.tphp` test files and source coverage paths:
