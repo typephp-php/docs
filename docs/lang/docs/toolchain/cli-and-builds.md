@@ -108,7 +108,7 @@ Because Phase 1 always lowers `.tphp` to valid PHP 8.3+ hints + standard PHPDocs
 * **Hybrid (dev/test runtime + CI static, zero prod cost):** Keep `'enabled' => true` locally and in tests, run `tphp check` in CI, and move both packages to `require-dev` so production executes native PHP 8.3+ hints only.
 * **Full (static + runtime reification):** Run `tphp check` in CI and keep `typephp/typephp` in `require` so `\WeakMap` generics, refinements, shapes, `out` params, and `mutates` typestates stay enforced live in production.
 
-*(Note: TypePHP-specific runtime annotations like `@template-bind` call-site overrides and `mutates` / `@self-out` typestates are ignored by PHPStan, so in pure static-only mode generic bindings come from PHPStan's normal inference.)*
+*(Note: `mutates` emits `@phpstan-self-out` everywhere, matching `@phpstan-type` and `@phpstan-import-type`, so PHPStan tracks typestate transitions on the call target variable, while `@param-out` works natively. Only `@template-bind` call-site overrides and cross-alias heap mutations remain runtime-only.)*
 
 ### Current `tphp check` Limitations
 

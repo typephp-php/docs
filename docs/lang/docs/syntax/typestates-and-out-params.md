@@ -41,11 +41,11 @@ Place **`mutates`** right after a non-static instance method signature (before `
 
 | `.tphp` Method Signature | Emitted PHP + PHPDoc |
 | :--- | :--- |
-| `public function login(): void mutates <'authenticated'>` | `/** @self-out self<'authenticated'> */ public function login(): void` |
-| `public function prepare(): $this mutates <'ready'>` | `/** @return $this @self-out self<'ready'> */ public function prepare(): static` |
-| `public function push<TNew>(TNew $x): void mutates <T \| TNew>` | `/** @template TNew @param TNew $x @self-out self<T \| TNew> */ public function push(mixed $x): void` |
-| `public function finish(bool $ok): void mutates ($ok is true ? self<'ok'> : self<'err'>)` | `/** @self-out ($ok is true ? self<'ok'> : self<'err'>) */ public function finish(bool $ok): void` |
-| `public function logout() mutates <'guest'>;` *(abstract/interface)* | `/** @self-out self<'guest'> */ public function logout();` |
+| `public function login(): void mutates <'authenticated'>` | `/** @phpstan-self-out self<'authenticated'> */ public function login(): void` |
+| `public function prepare(): $this mutates <'ready'>` | `/** @return $this @phpstan-self-out self<'ready'> */ public function prepare(): static` |
+| `public function push<TNew>(TNew $x): void mutates <T \| TNew>` | `/** @template TNew @param TNew $x @phpstan-self-out self<T \| TNew> */ public function push(mixed $x): void` |
+| `public function finish(bool $ok): void mutates ($ok is true ? self<'ok'> : self<'err'>)` | `/** @phpstan-self-out ($ok is true ? self<'ok'> : self<'err'>) */ public function finish(bool $ok): void` |
+| `public function logout() mutates <'guest'>;` *(abstract/interface)* | `/** @phpstan-self-out self<'guest'> */ public function logout();` |
 
 ### `mutates` Scope & Runtime Limitations
 

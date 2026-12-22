@@ -157,7 +157,7 @@ Yes. Even with `'enabled' => false` in `typephp.php` (and both `typephp/lang` an
 * **Hybrid:** `'enabled' => true` in dev/tests + `tphp check` in CI, with both packages in `require-dev` so production executes native PHP 8.3+ hints only.
 * **Full (static + runtime):** `tphp check` in CI + `typephp/typephp` in `require` for live `\WeakMap` reified generics, refinements, shapes, `out` params, and `mutates` typestates in production.
 
-*(Note: TypePHP-specific runtime annotations such as `@template-bind` call-site overrides and `mutates` / `@self-out` typestates are ignored by PHPStan and enforced only when `typephp/typephp` runtime checks are enabled.)*
+*(Note: `mutates` emits `@phpstan-self-out` everywhere so PHPStan checks typestate transitions on the call target variable, and `@param-out` works natively. Only `@template-bind` call-site overrides and cross-alias heap mutations remain runtime-only.)*
 
 ### How do I run PHPStan, Psalm, or Mago on `.tphp` files?
 
