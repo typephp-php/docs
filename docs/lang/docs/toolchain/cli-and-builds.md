@@ -1,20 +1,28 @@
 ---
 title: "CLI Commands, AOT Builds & Production Deployments"
-description: "Complete tphp CLI reference, production builds for require-dev deployments, AotRequireRewriter, AutoloadGenerator, BuildAuditor, AfterBuildHook, shim management, and proxied TypePHP commands."
+description: "Complete tphp CLI reference, zero-overhead production deployment plans (dist/ vs side-by-side), --no-hooks, bridge:remove, shim:install, OPcache notes, Symfony and Laravel guidance, and BuildAuditor checks."
 ---
 
 # CLI Commands, AOT Builds & Production Deployments
 
-`typephp/lang` ships a single unified CLI binary (`bin/tphp`, installed to `vendor/bin/tphp`) that handles `.tphp` execution, formatting, AOT builds, production auditing, LSP serving, shim cleanup, and TypePHP's runtime cache and audit report commands.
+`typephp/lang` ships a single unified CLI binary (`bin/tphp`, installed to `vendor/bin/tphp`) that handles `.tphp` execution, formatting, AOT builds, bridge management, production auditing, LSP serving, shim management, and TypePHP's runtime cache and audit report commands.
 
-## Global `tphp` Shims (`ShimInstaller` & `tphp shim:uninstall`)
+## Global `tphp` Shims (`ShimInstaller`, `tphp shim:install` & `tphp shim:uninstall`)
 
 During Composer's `post-autoload-dump` event in the root `typephp/lang` repo, `ShimInstaller` idempotently installs a user-global `tphp` launcher shim (and `tphp.bat` on Windows) under writable user `PATH` directories in `$HOME`:
 
 * Never runs during runtime `bootstrap.php`.
 * Never rewrites unchanged files or modifies shell rc files (`~/.bashrc`, `~/.zshrc`).
 * Leaves `vendor/bin/tphp` intact and delegates to `./bin/tphp` or `./vendor/bin/tphp` first.
-* Opt out anytime with `TPHP_NO_SHIM=1`.
+* Opt out of automatic installation anytime with `TPHP_NO_SHIM=1`.
+
+Because Composer never runs `post-autoload-dump` scripts from dependencies, projects installing `composer require --dev typephp/lang` can install the global shim explicitly once for shorter commands:
+
+```bash
+vendor/bin/tphp shim:install
+```
+
+`shim:install` reports each written file (`created`, `updated`, or `already up to date`), ignores `TPHP_NO_SHIM=1` when invoked explicitly, and prints a reminder if none of the installed directories are currently on `PATH`.
 
 Remove globally installed shims anytime with the idempotent `shim:uninstall` command:
 
@@ -24,8 +32,8 @@ vendor/bin/tphp shim:uninstall
 
 `ShimInstaller::uninstall()` only deletes launcher shims containing the `TYPEPHP_GLOBAL_SHIM` marker (and matching `tphp.bat` wrappers), even when `TPHP_NO_SHIM=1` is set, while preserving custom `tphp` binaries, symlinks, and project `bin/tphp` / `vendor/bin/tphp`.
 
-::: info Docker & Dependency Behavior
-Because Composer never runs `post-autoload-dump` scripts from dependencies (and container `$HOME/.local/bin` is rarely on `PATH`), always invoke **`vendor/bin/tphp`** in Dockerfiles and project CI scripts.
+::: info Docker & CI Behavior
+In Docker containers and CI scripts (where `$HOME/.local/bin` is rarely on `PATH`), always invoke **`vendor/bin/tphp`** directly.
 :::
 
 ## Command Reference
@@ -34,10 +42,12 @@ Because Composer never runs `post-autoload-dump` scripts from dependencies (and 
 | :--- | :--- |
 | **`tphp config:init`** *(alias: `tphp init`)* | Create `typephp.php` (`out_dir => 'dist'`) or append `'lang'`, and auto-scaffold/register `tphp_autoload.php` when `composer.json` exists (`--no-bridge`, `--init-bridge`, `--bridge=path`, `--no-composer-update`). |
 | **`tphp run <script.tphp>`** *(or `tphp <script.tphp>`)* | Execute a `.tphp` or `.php` script via JIT with filtered source stack traces. |
-| **`tphp build [options]`** | AOT-compile `.tphp` to `.php`, rewrite static requires, stamp `/* @tphp-generated */`, emit `<out_dir>/autoload.php`, run `BuildAuditor`, and invoke `after_build` hooks. |
+| **`tphp build [options]`** | AOT-compile `.tphp` to `.php`, rewrite static requires, stamp `/* @tphp-generated */`, emit `<out_dir>/autoload.php`, run `BuildAuditor`, and invoke `after_build` hooks (unless `--no-hooks`). |
 | **`tphp clean [--out=dir\|--side-by-side]`** | Remove generated `.php` artifacts (and orphaned `/* @tphp-generated */` files) without touching handwritten `.php` files. |
+| **`tphp bridge:remove [--bridge=path] [--no-composer-update] [--keep-file]`** | Idempotently unregister `tphp_autoload.php` from `composer.json` `"autoload.files"` and delete the generated bridge file. |
 | **`tphp fmt [--check\|--dry-run] [--tab-size=N] [--tabs] [paths...]`** | Format `.tphp` files using the linear-time PSR-12 + `.tphp` formatter. See [Formatter (`tphp fmt`)](/lang/docs/toolchain/formatter). |
 | **`tphp lsp [--backend=cmd] [--shadow-dir=dir] [--install-backend] [--no-auto-install]`** | Launch the stdio `phpantom_lsp` proxy server. See [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors). |
+| **`tphp shim:install`** | Idempotently install global `tphp` (and `tphp.bat`) launcher shims for shorter CLI commands. |
 | **`tphp shim:uninstall`** | Idempotently remove globally installed `tphp` (and `tphp.bat`) launcher shims. |
 | **`tphp cache:warm` / `cache:clear` / `cache:rebuild`** | Proxied TypePHP JIT transform cache commands. |
 | **`tphp report:show`** *(alias: `tphp report`)* / **`report:merge <files...> [-o file]`** / **`report:clear`** | Proxied TypePHP violation audit report commands. |
@@ -55,14 +65,14 @@ vendor/bin/tphp run src/script.tphp
 ## Ahead-of-Time Builds (`tphp build`)
 
 ```bash
-vendor/bin/tphp build                      # Uses lang.out_dir ('dist' by default)
-vendor/bin/tphp build --strict             # Fails (exit 1) on production-blocking errors
-vendor/bin/tphp build --init-bridge        # Scaffolds & registers tphp_autoload.php before auditing
-vendor/bin/tphp build --side-by-side       # Overrides out_dir to null (writes next to .tphp)
-vendor/bin/tphp build --out=build/php      # Custom output directory
-vendor/bin/tphp build --copy-php           # Mirror handwritten .php inside user lang.paths
-vendor/bin/tphp build --no-autoload        # Skip <out_dir>/autoload.php generation
-vendor/bin/tphp build --force              # Recompile all files even if mtimes match
+vendor/bin/tphp build                        # Uses lang.out_dir ('dist' by default)
+vendor/bin/tphp build --strict --no-hooks    # CI/Docker build + audit without deploy hooks
+vendor/bin/tphp build --init-bridge          # Scaffolds & registers tphp_autoload.php before auditing
+vendor/bin/tphp build --side-by-side         # Overrides out_dir to null (writes next to .tphp)
+vendor/bin/tphp build --out=build/php        # Custom output directory
+vendor/bin/tphp build --copy-php             # Mirror handwritten .php inside user lang.paths
+vendor/bin/tphp build --no-autoload          # Skip <out_dir>/autoload.php generation
+vendor/bin/tphp build --force                # Recompile all files even if mtimes match
 ```
 
 ### Build Flags
@@ -76,6 +86,7 @@ vendor/bin/tphp build --force              # Recompile all files even if mtimes 
 | **`--copy-php`** | Override `lang.copy_php` to mirror handwritten `.php` files inside user `lang.paths` into `out_dir`. |
 | **`--init-bridge` / `--bridge=path`** | Scaffold `tphp_autoload.php` (or custom path) and register it in `composer.json` `"autoload.files"` before auditing. |
 | **`--no-composer-update`** | Keep `--init-bridge` from editing `composer.json`. |
+| **`--no-hooks`** | Skip executing `lang.hooks.after_build` (ideal in CI and Docker build stages before runtime caches or services exist). |
 | **`--strict`** | Exit with code `1` if any `error`-severity production diagnostic is reported. |
 
 ### What `Builder::build()` Does
@@ -88,40 +99,107 @@ vendor/bin/tphp build --force              # Recompile all files even if mtimes 
 6. **Persisted `<out_dir>/autoload.php` (`AutoloadGenerator`):** Emitted idempotently when `out_dir !== null` and `emit_autoload` is `true` (excluded from `$emittedFiles` and `$compiled`; returned as `'autoload_file'`).
 7. **Orphan pruning:** Deletes orphaned `/* @tphp-generated */` `.php` files (and deleted `copy_php` mirrors matching `lang.paths`) inside safe `out_dir` directories without touching custom `AfterBuildHook` artifacts.
 8. **Production audit (`BuildAuditor`):** Surfaces warnings and production-blocking errors.
-9. **Post-build hooks:** Executes `lang.hooks.after_build` with `($emittedFiles, $resolvedOutDir)`.
+9. **Post-build hooks:** Executes `lang.hooks.after_build` with `($emittedFiles, $resolvedOutDir)` unless `--no-hooks` is passed.
 
-### Production Builds & Using `typephp/lang` as `require-dev`
+---
 
-> **Always Build Before Uninstalling:** Run `vendor/bin/tphp build --force --strict` **before** uninstalling `typephp/lang` or running `composer install --no-dev`. Never put an unguarded `tphp build` call inside `composer.json` lifecycle scripts (`post-install-cmd`, `post-update-cmd`, `post-autoload-dump`), because `vendor/bin/tphp` will not exist under `--no-dev`.
+## Zero-Overhead Production Deployment Strategy
 
-Choose your dependency setup:
-* **Zero runtime overhead:** Put `"typephp/lang"` in `"require-dev"` (and omit `"typephp/typephp"` from `"require"`). Production executes pure PHP 8.3+ with native types only (guard any `TypePHP::*` calls with `class_exists(TypePHP::class)`).
-* **Dev transpiler + Prod runtime checker:** Put `"typephp/lang"` in `"require-dev"` and `"typephp/typephp"` in `"require"`. Production keeps Phase 2 PHPDoc checks active on compiled `.php` files (ensure top-level `'include'` in `typephp.php` covers `'dist/**'` or `'dist/src/**'`).
+> **Always Build Before Uninstalling:** Run `vendor/bin/tphp build --force --strict --no-hooks` **before** running `composer install --no-dev`. Never put an unguarded `tphp build` call inside `composer.json` lifecycle scripts (`post-install-cmd`, `post-update-cmd`, `post-autoload-dump`), because `vendor/bin/tphp` will not exist under `--no-dev`.
 
-| Recipe | Best For | `out_dir` | `composer.json` | Deploy Sequence |
-| :--- | :--- | :--- | :--- | :--- |
-| **A. Isolated `dist/` + Bridge *(Default)*** | Apps with clean `src/`, `classmap`, `lang.files`, or `.tphp` vendor extensions | `'dist'` | `"files": ["tphp_autoload.php"]` *(auto-registered by `config:init` / `--init-bridge`)* | `vendor/bin/tphp build --force --strict` then `composer install --no-dev -o --classmap-authoritative` |
-| **B. Side-by-Side** | Packagist libraries & zero-bridge PSR-4/classmap apps | `null` *(or `--side-by-side`)* | Unchanged *(use `tphp_autoload.php` if using `lang.files`)* | `vendor/bin/tphp build --side-by-side --force --strict` then `composer install --no-dev -o` |
-| **C. Isolated `dist/` + PSR-4 Fallback** | PSR-4-only apps wanting zero bridge files | `'dist'` (`emit_autoload => false`) | `"App\\": ["dist/src/", "src/"]` | `vendor/bin/tphp build --no-autoload --force --strict` then `composer install --no-dev -o` |
+### Choose Your Dependency Setup
 
-> **Verifying `dist/` locally:** Set `TPHP_USE_DIST=1` to make the `tphp_autoload.php` bridge load the built `dist/autoload.php` instead of live `.tphp` sources, so you can smoke-test the production layout before removing dev dependencies. See [Composer Autoloading & Testing](/lang/docs/toolchain/autoloading-and-testing).
+* **Zero runtime overhead (pure native PHP 8.3+):** Put **both** `"typephp/lang"` and `"typephp/typephp"` in `"require-dev"`. Production executes compiled `.php` files with native PHP type hints only (no `StreamWrapper`, no `Transpiler`, no runtime checks). Guard any direct `TypePHP::*` calls with `class_exists(TypePHP::class)`.
+* **Zero transpilation overhead + live runtime checks:** Put `"typephp/lang"` in `"require-dev"` and `"typephp/typephp"` in `"require"`. Production skips Phase 1 transpilation completely while keeping Phase 2 PHPDoc checks active on compiled `.php` files (ensure top-level `'include'` in `typephp.php` covers `'dist/**'` or `'dist/src/**'` when using `out_dir => 'dist'`).
 
-**Multi-stage Docker example (Recipe A):**
+### Plan A: Isolated `dist/` Build *(Recommended Default)*
+
+Best for most apps. Keeps `src/` and `app/` clean, keeps `/dist/` out of Git, handles `lang.files`, multi-class files, and `_external/` extensions, and works seamlessly with `--classmap-authoritative`.
+
+```bash
+# 1. Compile .tphp -> dist/ and fail on production-blocking errors
+vendor/bin/tphp build --force --strict --no-hooks
+
+# 2. Remove dev dependencies (uninstalls typephp/lang and, if in require-dev, typephp/typephp)
+composer install --no-dev --optimize-autoloader --classmap-authoritative
+
+# 3. Warm framework caches in prod env
+# Symfony: APP_ENV=prod APP_DEBUG=0 php bin/console cache:clear
+# Laravel: php artisan optimize
+```
+
+* **Runtime bridge cost:** `tphp_autoload.php` -> `dist/autoload.php` runs **once per HTTP request** on PHP-FPM / `php -S` / Apache (two `class_exists(..., false)` checks, `getenv('TPHP_USE_DIST')`, `is_file()`, cached `realpath()` lookups, and one `ClassLoader::addClassMap()` merge), or **once per worker boot** on Laravel Octane, FrankenPHP worker mode, RoadRunner, and Swoole.
+* **Custom `out_dir`:** If you change `lang.out_dir` in `typephp.php` (for example, `'dist'` -> `'build'`), re-run `vendor/bin/tphp build --init-bridge` so `tphp_autoload.php` updates to point to `build/autoload.php`.
+
+### Plan B: Side-by-Side Build *(Literally Zero Bridge Code Per Request)*
+
+Best for Packagist libraries and ephemeral CI/Docker build stages where you want every compiled class baked straight into `vendor/composer/autoload_classmap.php` with **no** `tphp_autoload.php` executing at all.
+
+```bash
+# 1. Compile .php files right beside their .tphp sources
+vendor/bin/tphp build --side-by-side --force --strict --no-hooks
+
+# 2. Remove tphp_autoload.php (only if you have no standalone .tphp entries in lang.files)
+vendor/bin/tphp bridge:remove
+
+# 3. Remove dev dependencies and bake every class into Composer's authoritative classmap
+composer install --no-dev --optimize-autoloader --classmap-authoritative
+
+# 4. Optional (Docker/CI build stage ONLY): strip .tphp sources from final image
+find src app -name '*.tphp' -delete
+```
+
+* **Runtime bridge cost:** Literally zero `typephp` code runs on any request.
+* **Local dev note:** Never run step 4 in your working copy, and always run `vendor/bin/tphp clean --side-by-side` before resuming JIT `.tphp` edits locally (otherwise Composer loads stale side-by-side `.php` files ahead of `TphpAutoloader`).
+
+### Recipe C: Isolated `dist/` + Manual Composer `psr-4`
+
+If you have a PSR-4-only app and explicitly want to remove `tphp_autoload.php` (`vendor/bin/tphp bridge:remove`), set `'emit_autoload' => false` in `typephp.php`, and map `dist/src/` under `composer.json` `"autoload.psr-4"`:
+
+* `BuildAuditor` suppresses `autoload_bridge_not_registered` and `out_dir_without_autoload` automatically when `autoload.psr-4` points into `out_dir`.
+* **Dev-mode caveat:** Because Composer's `ClassLoader` runs ahead of `TphpAutoloader`, putting `dist/` in `composer.json` `"autoload.psr-4"` causes any existing compiled file in `dist/` to shadow live `.tphp` edits in dev (regardless of whether `dist/src/` is listed before or after `src/`). It also cannot load `lang.files`, multi-class files, or `_external/` extension files. For dev + prod parity without stale shadowing, stick with Plan A in dev and Plan A or Plan B in CI/Docker.
+
+### Multi-Stage Dockerfile Example (Plan A)
 
 ```dockerfile
 FROM php:8.4-cli AS build
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 WORKDIR /app
-COPY . /app
-RUN composer install --no-interaction --prefer-dist
-RUN vendor/bin/tphp build --force --strict
-RUN composer install --no-dev --optimize-autoloader --classmap-authoritative
+COPY . .
+RUN composer install --no-interaction --prefer-dist \
+ && vendor/bin/tphp build --force --strict --no-hooks \
+ && composer install --no-dev --optimize-autoloader --classmap-authoritative --no-interaction
 
-FROM php:8.4-fpm
+FROM php:8.4-fpm AS runtime
 WORKDIR /app
 COPY --from=build /app /app
+# Run framework cache warmup with prod env (e.g. APP_ENV=prod APP_DEBUG=0)
 ```
 
-*(To omit `src/` completely in the final image, enable `--copy-php` / `'copy_php' => true`, keep `composer.json` `autoload.files` free of copied `.php` paths, and copy `dist/`, `vendor/`, `tphp_autoload.php`, and your runtime entrypoints.)*
+*(To omit `src/` / `app/` completely in the final image, pass `--copy-php` or set `'copy_php' => true` in `typephp.php`, keep `composer.json` `autoload.files` free of copied `.php` paths, and copy only `dist/`, `vendor/`, `tphp_autoload.php`, and runtime entrypoints. For Plan B, swap in `--side-by-side` and `vendor/bin/tphp bridge:remove` before the second `composer install`.)*
+
+### Production Checklist
+
+1. **Reset OPcache on deploy or `--no-dev` switches:**
+   `typephp/typephp`'s `StreamWrapper` intentionally sets `$openedPath = $resolvedPath` so `__FILE__`, `__DIR__`, and stack traces point to real source paths. Because OPcache keys bytecode by original file path + `mtime`, **always restart PHP-FPM / FrankenPHP / Octane / `php -S` (and clear `opcache.file_cache` if enabled)** after running `composer install --no-dev` or toggling `typephp` off; otherwise unchanged `vendor/` files can keep serving previously instrumented opcodes (`TypePHP\Internal\Checker\ParamChecker` not found). On immutable prod deploys, enable `opcache.validate_timestamps=0`.
+2. **Smoke-test with `TPHP_USE_DIST=1`:**
+   Run your CI suite against the built `dist/` tree (`TPHP_USE_DIST=1`) before removing dev dependencies.
+3. **Check `require` vs `require-dev` for packages used in `.tphp`:**
+   Make sure libraries used at runtime (such as `doctrine/collections` or `ramsey/collection`) are listed in `require`, not only pulled in transitively via a `require-dev` package.
+4. **Framework-specific notes:**
+   * **Symfony 7.4 / 8.x:** Install `composer require typephp/lang-symfony-bundle` (Flex auto-registers `TypePhpBundle` because `"type": "symfony-bundle"`). It auto-discovers `.tphp` controllers/services/Doctrine entities in dev and switches to `dist/` automatically in prod (`typephp/lang` absent or `TPHP_USE_DIST=1`), with zero per-request runtime overhead and zero edits to `Kernel.php`, `routes.yaml`, or `services.yaml`. Always run `--no-dev` cache warmup with `APP_ENV=prod APP_DEBUG=0` (otherwise `APP_ENV=dev` in `.env` attempts to boot `DebugBundle` after `--no-dev` removes it).
+   * **Laravel 11 to 13:** Controllers, models, services, jobs, policies, and providers work out of the box via `::class` and PSR-4. Keep `routes/*.php`, `config/*.php`, and `database/migrations/*.php` as `.php` (the default `lang.paths`, `['src/**', 'app/**']`, covers `app/**` automatically), register `.tphp` Artisan commands (`->withCommands([...])`) and listeners (`Event::listen(...)`) explicitly, and run `php artisan optimize` after `composer install --no-dev`.
+
+### Removing the Bridge (`tphp bridge:remove`)
+
+```bash
+vendor/bin/tphp bridge:remove                              # Unregisters & deletes tphp_autoload.php
+vendor/bin/tphp bridge:remove --bridge=bootstrap/tphp.php  # Custom bridge path
+vendor/bin/tphp bridge:remove --keep-file                  # Only unregister from composer.json
+vendor/bin/tphp bridge:remove --no-composer-update         # Only delete the bridge file
+```
+
+`BridgeRemoveCommand` preserves indentation, LF/CRLF endings, and empty `{}` JSON objects in `composer.json`, drops empty `"files"` / `"autoload"` containers cleanly, validates that the target file is a generated TypePHP bridge before mutating `composer.json` (atomic refusal on non-bridge files or invalid `composer.json`), and reminds you to run `composer dump-autoload`.
 
 ### Production Audit Checks (`BuildAuditor` & `AotRequireRewriter`)
 
@@ -161,7 +239,7 @@ vendor/bin/tphp clean --side-by-side   # Cleans side-by-side compiled + orphaned
 
 ## Post-Build Hooks (`AfterBuildHook`)
 
-Hooks listed under `lang.hooks.after_build` execute **only on explicit `tphp build`**, never during JIT transpilation.
+Hooks listed under `lang.hooks.after_build` execute **only on explicit `tphp build`** (skipped when `--no-hooks` is passed), never during JIT transpilation.
 
 Accepted entry types:
 

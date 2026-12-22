@@ -21,6 +21,7 @@ code --install-extension ReymartCalicdan.typephp-lang
 * Uses an `esbuild`-bundled `vscode-languageclient` with automatic WSL workspace activation.
 * Ships full `.tphp` TextMate highlighting (PHPDoc tags/types, generic type aliases, multi-line PHPDoc shapes/generics, `#tphp-closure-declaration` for `fn(...)`, `fn (...)`, `static fn`, `fn<T>`, `function (...) use (...)`, and `new Box<Dog>()`).
 * Includes CodeLens hydration middleware (`provideCodeLenses` / `resolveCodeLens`) converting `editor.action.showReferences` arguments into live `vscode.Uri`, `vscode.Position`, and `vscode.Location` instances while filtering commandless lenses.
+* Requires **PHP 8.3+** and launches Composer-installed `tphp lsp` via `php -r` + `vendor/autoload.php` so Windows never holds an open lock on `vendor\bin\tphp` during `composer update`.
 
 ### PhpStorm / JetBrains IDEs (`37465-typephp--tphp-`)
 
@@ -33,6 +34,7 @@ Install **[TypePHP (.tphp) on the JetBrains Marketplace](https://plugins.jetbrai
 * Source repo: [`typephp-php/typephp-phpstorm`](https://github.com/typephp-php/typephp-phpstorm)
 * Built on JetBrains' native IntelliJ Platform LSP API (`com.intellij.modules.lsp`, zero LSP4IJ dependency).
 * Includes the synced `.tphp` TextMate grammar (`TextMateBundleProvider`), custom `.tphp` SVG icon (`IconProvider`), `TypePhpDocblockEnterHandler`, and automatic WSL command patching (`dev.typephp.lang`).
+* Requires **PHP 8.3+** and launches Composer-installed `tphp lsp` via `php -r` + `vendor/autoload.php` so Windows never holds an open lock on `vendor\bin\tphp` during `composer update`.
 
 ---
 
@@ -70,7 +72,8 @@ If not found (and auto-download is enabled), `BackendInstaller` downloads the ma
 
 `typephp/lang` runs a **100% regex-free** Volar-style stdio proxy (`ProxyServer`) over `phpantom_lsp`. `ShadowWorkspace`, `UriMapper`, and `ComposerProjectIndex` keep your git working tree clean:
 
-* Mirrors `composer.json`, `composer.lock`, `vendor/` (handling Windows directory symlinks safely via `rmdir()`), handwritten `.php` symlinks, and `lspMode: true` compiled `.tphp` to `.php` files inside `/tmp/tphp-lsp-<hash>`.
+* Mirrors `composer.json`, `composer.lock`, `vendor/` (falling back to unprivileged **NTFS junctions** via `mklink /J` on Windows without Admin or Developer Mode), handwritten `.php` symlinks, and `lspMode: true` compiled `.tphp` to `.php` files inside canonicalized `/tmp/tphp-lsp-<hash>`.
+* Strips Windows verbatim extended-length URI prefixes (`//?/`, `/?/`, `///?/`, and percent-encoded backslashes) in `UriMapper::uriToPath()` and canonicalizes `sys_get_temp_dir()` so Go to Definition, References, and CodeLenses always map back to real project files rather than opening `%TEMP%` shadow copies.
 * Ignores `dist/` and `build/` in `SKIP_DIRS`, so AOT build directories never pollute LSP indexing, completions, or hover resolution.
 * Uses lossless `{}` vs. `[]` JSON-RPC framing (`JsonRpcTransport`).
 * Normalizes Windows-to-WSL UNC URIs (`file://wsl.localhost/<distro>/...`, `file://wsl$/<distro>/...`).

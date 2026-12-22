@@ -82,7 +82,7 @@ For runtime enforcement options (`enabled`, `on_violation`, `array_validation`, 
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| **`lang.paths`** | `list<string>` | `['src/**']` | Source globs or paths scanned by `tphp build`, `tphp clean`, and `tphp fmt`. Missing concrete prefixes are skipped cleanly. |
+| **`lang.paths`** | `list<string>` | `['src/**', 'app/**']` | Source globs or paths scanned by `tphp build`, `tphp clean`, and `tphp fmt`. Missing concrete prefixes are skipped cleanly. |
 | **`lang.exclude`** | `list<string>` | Inherits top-level `'exclude'` | Patterns pruned during `.tphp` scanning (such as `vendor/**` or `.git`). When omitted, inherits `typephp.php`'s top-level `'exclude'`. |
 | **`lang.out_dir`** | `?string` | `'dist'` | Output target for `tphp build` and `tphp clean`. `'dist'` writes an isolated build tree; `null` writes side-by-side `.php` files. |
 | **`lang.emit_autoload`** | `bool` | `true` | Generates `<out_dir>/autoload.php` idempotently whenever `out_dir !== null` (ignored for side-by-side builds). Injects compiled classes directly into Composer's `ClassLoader` with standalone fallback. |
@@ -95,6 +95,9 @@ For runtime enforcement options (`enabled`, `on_violation`, `array_validation`, 
 
 * **`'dist'` (default isolated output):** Mirrors compiled `.php` files into `dist/` without cluttering `src/` or causing stale side-by-side `.php` files to shadow `.tphp` edits in local development. Add `/dist/` to `.gitignore`.
 * **`null` (side-by-side `.php`):** Writes `src/Foo.php` right next to `src/Foo.tphp`. Best for Packagist libraries that want Composer's native PSR-4 and classmap loaders to work with zero bridge files when published. Remember to run `tphp clean` before resuming JIT edits in local dev.
+* **Switching `out_dir` (for example `'dist'` -> `'build'`):** Re-run `vendor/bin/tphp build --init-bridge` so `tphp_autoload.php` updates to point to `build/autoload.php`.
+* **Laravel directory layout:** Laravel stores application code in `app/` rather than `src/`. The default `lang.paths` (`['src/**', 'app/**']`) now covers `app/**` automatically, so Laravel users no longer need to add `'app/**'` manually.
+* **Skipping hooks in CI/Docker:** Pass `--no-hooks` to `tphp build` to skip `lang.hooks.after_build`.
 
 ::: tip Out-of-Root & Extension Files in Isolated Builds
 During isolated `out_dir` builds, `Builder` checks both raw and canonicalized project roots and maps out-of-root or symlinked extension files into `<out_dir>/_external/...` (neutralizing drive colons and `..` segments) so directory structure is preserved without filename collisions.

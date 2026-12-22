@@ -52,6 +52,7 @@ All PSR-4, `classmap`, and `files` mappings are persisted at build time as stati
 
 1. **`dist/autoload.php` (`AutoloadGenerator`):** Generated idempotently on every `tphp build`. Persists an exact-cased, sorted, `__DIR__`-relative static `$__tphpClassMap` across all compiled `.tphp` files (PSR-4, `classmap`, `_external/` extensions) plus any `copy_php` mirrors (compiled `.tphp` takes precedence).
    * When Composer is loaded, `dist/autoload.php` injects `$__tphpClassMap` directly into the project's active `Composer\Autoload\ClassLoader` via `ClassLoader::getRegisteredLoaders()` + `$loader->addClassMap($__tphpClassMap)`. That means **zero extra SPL autoloaders**, OPcache shared-memory caching, native `$loader->findFile()`, and full compatibility with `--optimize-autoloader`, `--classmap-authoritative`, and `--apcu-autoloader`.
+   * **Per-request vs. per-worker cost:** On PHP-FPM / `php -S` / Apache, `tphp_autoload.php` -> `dist/autoload.php` runs once per HTTP request during `require 'vendor/autoload.php'` (microseconds for typical apps: two `class_exists(..., false)` checks, `getenv()`, `is_file()`, cached `realpath()` calls, and one `addClassMap()` merge). On long-running workers (Octane, FrankenPHP worker mode, RoadRunner, Swoole), it runs only once at worker boot.
    * When executed standalone without Composer, it falls back cleanly to a lowercased `spl_autoload_register(..., prepend: true)` with `require_once`.
    * Appends direct static `require_once` statements for `lang.files` (falling back to relative handwritten `.php` paths when `copy_php` is `false`).
 2. **`tphp_autoload.php` bridge (`--init-bridge` / `config:init`):** Registered under `composer.json` `"autoload.files"`. Because Composer runs vendor `autoload.files` (`typephp/lang/src/bootstrap.php`) before root `autoload.files`:
@@ -63,7 +64,7 @@ All PSR-4, `classmap`, and `files` mappings are persisted at build time as stati
 ### Side-by-Side Mode (`'out_dir' => null` / `--side-by-side`)
 
 * Writes `src/Box.php` right next to `src/Box.tphp`.
-* Once you run `tphp build --side-by-side` followed by `composer install --no-dev --optimize-autoloader --classmap-authoritative`, Composer's native PSR-4 and `autoload_classmap.php` own every class directly with zero bridge file needed (unless you use `lang.files`, in which case `tphp_autoload.php` handles those).
+* Once you run `tphp build --side-by-side --no-hooks` (plus `vendor/bin/tphp bridge:remove` if you have no standalone `.tphp` entries in `lang.files`) followed by `composer install --no-dev --optimize-autoloader --classmap-authoritative`, Composer's native PSR-4 and `autoload_classmap.php` own every class directly with literally zero bridge code executing per request.
 * **Local dev staleness caveat:** Because Composer autoloading prefers side-by-side `.php` over `.tphp`, remember to run `tphp clean --side-by-side` before resuming JIT edits locally.
 
 ### Composer Autoload Caveats for Production

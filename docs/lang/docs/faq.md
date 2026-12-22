@@ -17,10 +17,20 @@ Both run on the exact same `typephp/typephp` runtime engine. Use DocBlock-only `
 
 ### Can I install `typephp/lang` as a `require-dev` dependency like TypeScript?
 
-Yes. Put `"typephp/lang"` in `"require-dev"` and run `vendor/bin/tphp build --force --strict` **before** uninstalling `typephp/lang` (`composer install --no-dev`).
+Yes. Put `"typephp/lang"` in `"require-dev"` and run `vendor/bin/tphp build --force --strict --no-hooks` **before** running `composer install --no-dev`:
 
-* If you want **zero runtime overhead** in production, leave `"typephp/typephp"` out of `"require"`: `composer install --no-dev` removes both packages and production executes pure compiled PHP 8.3+ with native PHP types only.
-* If you want **Phase 2 PHPDoc contracts enforced in production**, add `"typephp/typephp"` to `"require"` (and ensure `'include'` in `typephp.php` covers `'dist/**'` when using `out_dir => 'dist'`).
+* **Plan A (isolated `dist/`, default):** Zero transpilation, zero `StreamWrapper`, and zero runtime checks (when `typephp/typephp` is also in `require-dev`). `tphp_autoload.php` -> `dist/autoload.php` runs once per PHP-FPM request (microseconds) or once per worker boot on Octane / FrankenPHP / RoadRunner / Swoole.
+* **Plan B (side-by-side, zero bridge):** Run `vendor/bin/tphp build --side-by-side --force --strict --no-hooks`, then `vendor/bin/tphp bridge:remove` (if you have no standalone `.tphp` entries in `lang.files`), then `composer install --no-dev -o --classmap-authoritative`. Literally zero `typephp` code runs on any request.
+* **Keep runtime checks in prod:** Put `"typephp/typephp"` in `"require"` and make sure `'include'` in `typephp.php` covers `'dist/**'` when using `out_dir => 'dist'`.
+
+### Why did I still see `TypePHP\Internal\Checker\ParamChecker` not found after `composer install --no-dev`?
+
+Stale OPcache. Because `StreamWrapper` sets `$openedPath = $resolvedPath` (keeping `__FILE__`, `__DIR__`, and stack traces accurate), OPcache caches instrumented bytecode under the original file path and `mtime`. Unchanged `vendor/` files can keep serving instrumented opcodes after `--no-dev` until you **restart PHP-FPM / FrankenPHP / Octane / `php -S`** (and clear `opcache.file_cache` if enabled).
+
+### How do I use `.tphp` with Symfony or Laravel?
+
+* **Symfony 7.4 / 8.x:** Install `typephp/lang-symfony-bundle` (Flex auto-registers it because `"type": "symfony-bundle"`). It auto-discovers `.tphp` controllers, services, interfaces, and Doctrine ORM entities in dev, and reads compiled `dist/` files in prod without editing `Kernel.php`, `routes.yaml`, or `services.yaml`. Always run `--no-dev` cache warmup with `APP_ENV=prod APP_DEBUG=0` so Symfony does not attempt to load `DebugBundle`.
+* **Laravel 11 to 13:** Controllers, models, services, jobs, policies, and providers work out of the box via `::class` and PSR-4. Keep `routes/*.php`, `config/*.php`, and `database/migrations/*.php` as `.php`, set `'paths' => ['app/**']` under `'lang'` in `typephp.php`, register `.tphp` Artisan commands (`->withCommands([...])`) and listeners (`Event::listen(...)`) explicitly, and run `php artisan optimize` after `composer install --no-dev`.
 
 ### What is the difference between `typephp/lang`, `xphp`, and Swoole TypePHP?
 
@@ -112,7 +122,7 @@ No. `dist/autoload.php` persists the static classmap and `require_once` statemen
 
 ### Why isn't `tphp` globally available inside Docker or after `composer require --dev typephp/lang`?
 
-Composer runs `post-autoload-dump` scripts only on the **root** `composer.json`, never on dependencies, and `ShimInstaller` only installs inside writable user `$HOME` directories (such as `~/.local/bin`), which standard Docker `PATH`s exclude. Always invoke **`vendor/bin/tphp`** in Dockerfiles and project scripts. If you want to remove previously installed global shims on your machine, run `tphp shim:uninstall`.
+Composer runs `post-autoload-dump` scripts only on the **root** `composer.json`, never on dependencies, and `ShimInstaller` only installs inside writable user `$HOME` directories (such as `~/.local/bin`), which standard Docker `PATH`s exclude. After installing as a dev dependency locally, run **`vendor/bin/tphp shim:install`** once for short global `tphp` commands (and `tphp shim:uninstall` to remove them). In Dockerfiles and CI scripts, always invoke **`vendor/bin/tphp`**.
 
 ### Does editing `'lang'` in `typephp.php` invalidate TypePHP's runtime cache?
 

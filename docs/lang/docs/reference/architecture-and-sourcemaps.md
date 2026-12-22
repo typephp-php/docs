@@ -86,7 +86,8 @@ src/
     │                         # GenericArityChecker, UnusedTemplateChecker, BackendLocator,
     │                         # BackendInstaller, ProxyServer
     └── Cli/                  # CommandRunner, ConfigInitCommand, BuildCommand, CleanCommand,
-                              # FmtCommand, RunCommand, LspCommand, ShimInstaller, ShimUninstallCommand
+                              # BridgeRemoveCommand, FmtCommand, RunCommand, LspCommand,
+                              # ShimInstaller, ShimInstallCommand, ShimUninstallCommand
 ```
 
 ## Post-v0.1 Roadmap

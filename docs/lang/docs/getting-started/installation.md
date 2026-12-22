@@ -30,7 +30,7 @@ composer require --dev typephp/lang
 ```
 
 ::: warning Build Before Uninstalling `typephp/lang`
-When `typephp/lang` is installed in `require-dev` and removed in production (`composer install --no-dev`), PHP can no longer autoload or transpile `.tphp` files on the fly. **Always run `vendor/bin/tphp build --force --strict` before uninstalling `typephp/lang` or deploying with `--no-dev`.** See [CLI Commands, AOT Builds & Hooks](/lang/docs/toolchain/cli-and-builds) for deployment recipes.
+When `typephp/lang` is installed in `require-dev` and removed in production (`composer install --no-dev`), PHP can no longer autoload or transpile `.tphp` files on the fly. **Always run `vendor/bin/tphp build --force --strict --no-hooks` before uninstalling `typephp/lang` or deploying with `--no-dev`, and restart PHP / clear `opcache.file_cache` afterward.** See [CLI Commands, AOT Builds & Production Deployments](/lang/docs/toolchain/cli-and-builds) for Plan A (`dist/`), Plan B (`--side-by-side` + `bridge:remove`), Symfony, and Laravel deployment recipes.
 :::
 
 ## Pre-1.0 Stability Notice
@@ -87,7 +87,7 @@ During Composer's `post-autoload-dump` event in the `typephp/lang` root reposito
 * Opt out with `TPHP_NO_SHIM=1`, and remove any installed global shims anytime with `tphp shim:uninstall`.
 
 ::: info Composer Dependency & Docker Caveat
-Composer only runs `post-autoload-dump` scripts from your **root** `composer.json`, never from dependencies. When you install `typephp/lang` via `composer require --dev typephp/lang` (or inside a Docker container where `~/.local/bin` is not on `PATH` or `$HOME` is not writable), invoke **`vendor/bin/tphp`** directly in scripts and Dockerfiles (or add `/app/vendor/bin` to `PATH`).
+Composer only runs `post-autoload-dump` scripts from your **root** `composer.json`, never from dependencies. When installing `composer require --dev typephp/lang` locally, run **`vendor/bin/tphp shim:install`** once if you want short global `tphp` commands (and `tphp shim:uninstall` to remove them). In Docker containers and CI scripts, always invoke **`vendor/bin/tphp`** directly.
 :::
 
 ## Automatic Bootstrapping & Mixing `.php` / `.tphp`
