@@ -499,8 +499,55 @@
       </div>
     </section>
 
+    <!-- Zero Line-Drift .tphp Stack Traces (Framed Switcher) -->
+    <section id="traces" class="tp-section">
+      <div class="tp-container">
+        <div class="tp-section-head">
+          <span class="tp-kicker">Developer Experience</span>
+          <h2 class="tp-section-title">Exact .tphp line numbers. Zero line-drift.</h2>
+          <p class="tp-section-sub">
+            Phase 1 transpilation preserves exact 1-to-1 line numbers on every emitted file, so
+            Laravel, Symfony Exception Handler, Pest, and PHPUnit always highlight the exact failing
+            line inside your original <code>.tphp</code> source, even when enforcing generics on
+            <code>vendor/</code> PHPDoc libraries like Doctrine <code>ArrayCollection</code>.
+          </p>
+        </div>
+
+        <div class="tp-trace-tabs" role="tablist" aria-label="Framework error traces">
+          <button
+            v-for="trace in traces"
+            :key="trace.id"
+            type="button"
+            role="tab"
+            :aria-selected="activeTraceId === trace.id"
+            :class="['tp-trace-tab', { active: activeTraceId === trace.id }]"
+            @click="activeTraceId = trace.id"
+          >
+            {{ trace.label }}
+          </button>
+        </div>
+
+        <div class="tp-window-frame">
+          <div class="tp-window-bar">
+            <div class="tp-window-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <span class="tp-window-title">{{ activeTrace.caption }}</span>
+          </div>
+          <div class="tp-window-body">
+            <img
+              :src="activeTrace.image"
+              :alt="activeTrace.alt"
+              class="tp-trace-img"
+              loading="lazy"
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Quick Start & Config -->
-    <section id="quick-start" class="tp-section">
+    <section id="quick-start" class="tp-section tp-section-alt">
       <div class="tp-container">
         <div class="tp-section-head">
           <span class="tp-kicker">Quick Start</span>
@@ -555,7 +602,7 @@
     </section>
 
     <!-- IDE & LSP -->
-    <section id="lsp" class="tp-section tp-section-alt">
+    <section id="lsp" class="tp-section">
       <div class="tp-container">
         <div class="tp-section-head">
           <span class="tp-kicker">IDE &amp; LSP</span>
@@ -1221,6 +1268,33 @@ $profile->tag = '   ';`,
 
 const activeDemoId = ref<string>(demos[0].id);
 const activeDemo = computed(() => demos.find((d) => d.id === activeDemoId.value) ?? demos[0]);
+
+const traces = [
+  {
+    id: 'laravel',
+    label: 'Laravel 13',
+    caption: 'Laravel 13 (PHP 8.5): Exact HomeController.tphp line 22 attribution',
+    image: '/screenshots/tphp-lang/laravel-error-screen.png',
+    alt: 'Laravel 13 exception trace highlighting line 22 of HomeController.tphp with TypePHP generic TypeError',
+  },
+  {
+    id: 'symfony',
+    label: 'Symfony + Doctrine',
+    caption: 'Symfony Exception Handler: Doctrine ArrayCollection<array-key, Dog> enforced in WebController.tphp line 25',
+    image: '/screenshots/tphp-lang/symfony-error-screen.png',
+    alt: 'Symfony exception trace highlighting line 25 of WebController.tphp with Doctrine ArrayCollection generic TypeError',
+  },
+  {
+    id: 'pest',
+    label: 'Pest CLI',
+    caption: 'Pest PHP: Native .tphp test failure on SomeTest.tphp line 4',
+    image: '/screenshots/tphp-lang/pestpest-error-screen.png',
+    alt: 'Pest CLI test failure trace highlighting line 4 of SomeTest.tphp on list<int> typed local violation',
+  },
+];
+
+const activeTraceId = ref<string>(traces[0].id);
+const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.value) ?? traces[0]);
 
 const configSnippet = `<?php
 
@@ -2281,6 +2355,77 @@ const cliCommands = [
   line-height: 1.45;
 }
 
+/* Framed Screenshot Showcase */
+.tp-trace-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  margin-bottom: 20px;
+}
+.tp-trace-tab {
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.tp-trace-tab:hover {
+  color: var(--vp-c-text-1);
+}
+.tp-trace-tab.active {
+  background: #0284c7;
+  color: #ffffff;
+}
+.tp-window-frame {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--vp-c-bg-soft);
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.18);
+}
+:global(html.dark) .tp-window-frame {
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.5);
+}
+.tp-window-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--vp-c-bg-mute);
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+.tp-window-dots {
+  display: inline-flex;
+  gap: 6px;
+}
+.tp-window-dots span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vp-c-border);
+}
+.tp-window-title {
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  color: var(--vp-c-text-2);
+}
+.tp-window-body {
+  background: var(--vp-c-bg);
+}
+.tp-trace-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 /* CTA & Footer */
 .tp-cta-section {
   padding: 72px 0;
@@ -2441,6 +2586,16 @@ const cliCommands = [
   }
   .tp-cta-box {
     padding: 36px 18px;
+  }
+  .tp-trace-tabs {
+    display: flex;
+    width: 100%;
+  }
+  .tp-trace-tab {
+    flex: 1 1 auto;
+    text-align: center;
+    padding: 7px 8px;
+    font-size: 12px;
   }
 }
 @media (max-width: 480px) {
