@@ -98,7 +98,7 @@
           </div>
           <div class="tp-metric-cell">
             <span class="tp-metric-value">Built-in</span>
-            <span class="tp-metric-label">PSR-12 formatter &amp; phpantom_lsp proxy</span>
+            <span class="tp-metric-label"><code>tphp check</code> (PHPStan), formatter &amp; LSP proxy</span>
           </div>
         </div>
       </div>
@@ -113,10 +113,12 @@
             Doesn't pretend PHP is a compiled language. Leans into what PHP is actually good at.
           </h2>
           <p class="tp-section-sub">
-            <code>typephp/lang</code> does not apologize for lacking a built-in static type checker
-            or try to turn PHP into TypeScript, Rust, or C++. PHP shines at dynamic runtime
-            behavior, instant iteration, Composer ecosystems, and live boundary enforcement..
-            so <code>.tphp</code> builds straight on those strengths instead of fighting them.
+            Instead of reinventing a custom static type checker from scratch, <code>typephp/lang</code>
+            delegates offline static analysis straight to <strong>PHPStan</strong> via
+            <code>tphp check</code> (inheriting Larastan, Symfony, Doctrine, and baselines with exact
+            <code>.tphp:line</code> reporting) and leans into PHP's runtime for reified generics,
+            shapes, and typestates, or lets you set <code>'enabled' =&gt; false</code> for
+            zero-overhead erased generics.
           </p>
         </div>
 
@@ -418,22 +420,22 @@
           </article>
 
           <article class="tp-bento-card tp-bento-narrow">
-            <div class="tp-bento-tag">Optional AOT Builds</div>
-            <h3 class="tp-bento-title">Build Hooks &amp; Extensions</h3>
+            <div class="tp-bento-tag">Incremental AOT</div>
+            <h3 class="tp-bento-title">Manifest-Backed Builds &amp; Hooks</h3>
             <p class="tp-bento-desc">
-              Skip building completely during development.. when deploying, compile incrementally to
-              isolated <code>out_dir</code> (<code>'dist'</code>) or side-by-side <code>.php</code>
-              with <code>BuildAuditor</code> checks. Registered <code>ExtensionInterface</code>
-              packages can whitelist <code>lang.paths</code> safely without touching your exclusions
-              or hooks.
+              Skip building completely in dev, when deploying compile incrementally to isolated
+              <code>dist/</code> or <code>--side-by-side</code> with a content-hashed
+              <code>BuildManifest</code> (safe across <code>git checkout</code>, version bumps,
+              and tampered outputs) plus <code>BuildAuditor</code> and
+              <code>ExtensionInterface</code> whitelisting.
             </p>
             <div class="tp-code-chip">
               <code>'out_dir' =&gt; 'dist'</code>
               <span class="tp-chip-arrow">↳</span>
-              <code class="tp-chip-result">AfterBuildHook::afterBuild($files, 'dist')</code>
+              <code class="tp-chip-result">.tphp-build-manifest.json + dist/autoload.php</code>
             </div>
-            <a href="/lang/docs/toolchain/extensions" class="tp-bento-link">
-              Extensions &amp; lang.paths →
+            <a href="/lang/docs/toolchain/cli-and-builds" class="tp-bento-link">
+              AOT builds &amp; prod recipes →
             </a>
           </article>
 
@@ -441,23 +443,58 @@
             <div class="tp-bento-tag">CLI &amp; Tooling</div>
             <h3 class="tp-bento-title">One Unified <code>tphp</code> CLI for Everything</h3>
             <p class="tp-bento-desc">
-              Run scripts via JIT, format with a linear-time regex-free PSR-12 formatter,
-              AOT-build artifacts, audit production readiness with <code>--strict</code>, launch
-              the stdio LSP server, and proxy TypePHP's <code>cache:*</code> and
-              <code>report:*</code> commands from one binary.
+              Run scripts via JIT, run static analysis via <code>tphp check</code> (PHPStan),
+              format with a regex-free fail-safe PSR-12 formatter, run manifest-backed incremental
+              AOT builds with <code>--strict</code> auditing, launch the stdio LSP server, and proxy
+              TypePHP's <code>cache:*</code> and <code>report:*</code> commands from one binary.
             </p>
             <div class="tp-terminal-preview" aria-label="tphp CLI preview">
+              <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp check</div>
+              <div class="tp-term-line">  <span class="tp-term-ok">PASS</span> No errors found. <span class="tp-term-dim">(phpstan · 0.34s)</span></div>
               <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp fmt --check src/</div>
               <div class="tp-term-line">  <span class="tp-term-ok">✓</span> All 18 file(s) already formatted.</div>
               <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp build --strict</div>
-              <div class="tp-term-line">  <span class="tp-term-ok">✓ Build complete</span> <span class="tp-term-dim">•</span> Scanned: 18 <span class="tp-term-dim">•</span> Compiled: 18 <span class="tp-term-dim">•</span> Emitted: dist/autoload.php</div>
-              <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp report</div>
-              <div class="tp-term-line tp-term-header">  TYPEPHP Violation Audit Report <span class="tp-term-dim">(0 violations)</span></div>
+              <div class="tp-term-line">  <span class="tp-term-ok">✓ Build complete</span> <span class="tp-term-dim">•</span> Scanned: 18 <span class="tp-term-dim">•</span> Compiled: 1 <span class="tp-term-dim">•</span> Skipped: 17 <span class="tp-term-dim">•</span> dist/autoload.php</div>
             </div>
             <a href="/lang/docs/toolchain/cli-and-builds" class="tp-bento-link">
               CLI commands &amp; builds →
             </a>
           </article>
+        </div>
+
+        <div class="tl-native-stubs-card">
+          <div class="tl-native-stubs-copy">
+            <div class="tl-interop-head">
+              <span class="tl-interop-pill active">Static Analysis · PHPStan</span>
+              <span class="tl-interop-tools">Larastan · Symfony · Doctrine · Baselines</span>
+            </div>
+            <h3 class="tl-interop-title">Full PHPStan Analysis via <code>tphp check</code>: With Exact <code>.tphp</code> Lines</h3>
+            <p class="tl-interop-desc">
+              Run real PHPStan on <code>.tphp</code> and <code>.php</code> files together inside an
+              isolated multi-line shadow workspace with automatic <code>phpstan-baseline.neon</code>
+              <code>.tphp</code> path rewriting, clickable <code>file.tphp:line</code> diagnostics,
+              and <code>--format=json|github</code> CI output. Pair it with runtime checks in
+              dev/prod, or set <code>'enabled' =&gt; false</code> for pure erased static-only generics.
+            </p>
+            <div class="tp-eco-pills">
+              <span>Erased Static-Only</span>
+              <span>Hybrid Dev/Prod</span>
+              <span>Full Runtime Reified</span>
+              <span>--format=github</span>
+            </div>
+            <a href="/lang/docs/toolchain/static-analysis" class="tp-bento-link">
+              Explore tphp check &amp; CI setup →
+            </a>
+          </div>
+          <div class="tp-terminal-preview tl-native-stubs-code" aria-label="tphp check output preview">
+            <div class="tp-term-line"><span class="tp-term-dim">$</span> tphp check --format=text</div>
+            <div class="tp-term-line tp-term-header">  TPHP Check  <span class="tp-term-dim">phpstan · 0.42s</span></div>
+            <div class="tp-term-line">  <span class="tp-term-dim">Paths</span>  src, app</div>
+            <div class="tp-term-line">  <span class="tp-term-dim">╭─</span> src/Session.tphp <span class="tp-term-dim">· 1 error</span></div>
+            <div class="tp-term-line">  <span class="tp-term-dim">│</span>  ✗ Parameter #1 $s expects Session&lt;'auth'&gt;, Session&lt;'guest'&gt; given.</div>
+            <div class="tp-term-line">  <span class="tp-term-dim">│</span>     <span class="tp-term-header">src/Session.tphp:21</span>  <span class="tp-term-dim">[argument.type]</span></div>
+            <div class="tp-term-line">  <span class="tp-term-dim">╰─</span></div>
+          </div>
         </div>
       </div>
     </section>
@@ -543,8 +580,9 @@
             <p class="tp-first-desc">
               Available on the Visual Studio Marketplace as
               <code>ReymartCalicdan.typephp-lang</code>. Adds <code>.tphp</code> TextMate
-              highlighting, <code>editor.action.showReferences</code> CodeLens hydration, snippet
-              sanitization, and WSL workspace support.
+              highlighting, live <code>.tphp</code>/<code>.php</code>/Composer file watchers,
+              <code>editor.action.showReferences</code> CodeLens hydration, multi-root &amp; WSL
+              support, and non-locking Windows launching.
             </p>
             <div class="tl-card-links">
               <a
@@ -571,9 +609,10 @@
             <h3 class="tp-first-title">typephp-phpstorm</h3>
             <p class="tp-first-desc">
               Available on the JetBrains Marketplace built on PhpStorm's native IntelliJ Platform
-              LSP API (zero LSP4IJ dependency), with synced TextMate grammar, custom
-              <code>.tphp</code> icon, <code>TypePhpDocblockEnterHandler</code>, and automatic WSL
-              command patching.
+              LSP API (zero LSP4IJ dependency), with exclusive <code>Ctrl+Alt+L</code> LSP
+              formatting, a status bar widget, project settings under
+              <strong>Tools → TypePHP (.tphp)</strong>, <code>TypePhpDocblockEnterHandler</code>,
+              and automatic WSL/GUI <code>PATH</code> resolution.
             </p>
             <div class="tl-card-links">
               <a
@@ -599,14 +638,16 @@
             <span class="tp-first-index">Built-in Linters</span>
             <h3 class="tp-first-title">High-Signal Diagnostics Only</h3>
             <p class="tp-first-desc">
-              Red errors for <code>.tphp</code> / PHP syntax and structural call issues
-              (missing/unknown named args). Yellow warnings for
-              <code>GenericArityChecker</code>, <code>UnusedTemplateChecker</code>, and
-              undefined symbols, suppressing in-scope alias false positives.
+              Red errors for exact-range <code>.tphp</code> structural/cycle/duplicate issues, PHP
+              syntax, and missing/unknown named args. Yellow warnings from
+              <code>GenericArityChecker</code>, <code>UnusedTemplateChecker</code>,
+              <code>TphpStructureChecker</code>, and undefined symbols, with zero static mismatch
+              noise.
             </p>
             <span class="tl-lint-pills">
               <code>non_generic_type_arguments</code>
               <code>unused_template_parameter</code>
+              <code>cyclic_type_alias</code>
             </span>
           </article>
         </div>
@@ -664,6 +705,7 @@
           <a href="/lang/docs/syntax/generics-and-variance">Generics &amp; Variance</a>
           <a href="/lang/docs/syntax/multi-line-short-closures">Multi-Line Short Closures</a>
           <a href="/lang/docs/toolchain/cli-and-builds">CLI &amp; AOT Builds</a>
+          <a href="/lang/docs/toolchain/static-analysis">Static Analysis (tphp check)</a>
           <a href="/lang/docs/toolchain/formatter">Formatter (tphp fmt)</a>
           <a href="/lang/docs/ide/lsp-and-editors">LSP &amp; Editors</a>
         </div>
@@ -1189,7 +1231,7 @@ return [
     'exclude' => ['vendor/**', 'storage/**', 'var/**', 'cache/**'],
 
     'lang' => [
-        'paths' => ['src/**'],
+        'paths' => ['src/**', 'app/**'],
         // Omit to inherit top-level 'exclude' above
         // 'dist' = isolated AOT build output (default; emits dist/autoload.php)
         // null   = side-by-side .php (for Packagist libraries)
@@ -1212,13 +1254,14 @@ const configHtml = computed(() => highlightPhp(configSnippet));
 const cliCommands = [
   { usage: 'tphp config:init', desc: "Create typephp.php or append 'lang', and scaffold tphp_autoload.php (alias: init)" },
   { usage: 'tphp run <script.tphp>', desc: 'Execute .tphp/.php via JIT with filtered source traces' },
-  { usage: 'tphp fmt [--check] [--tabs]', desc: 'Regex-free PSR-12 + .tphp formatter (CI check supported)' },
-  { usage: 'tphp build [--strict] [--side-by-side] [--out=dir] [--force]', desc: 'AOT-compile .tphp -> .php, emit autoload.php, audit, and run after_build hooks' },
-  { usage: 'tphp clean [--side-by-side] [--out=dir]', desc: 'Remove generated .php artifacts safely (keeps handwritten .php)' },
+  { usage: 'tphp check [--tool=phpstan] [--format=text|json|github]', desc: 'Run PHPStan across .tphp/.php with .tphp baseline support & clickable lines' },
+  { usage: 'tphp fmt [--check] [--tabs]', desc: 'Regex-free fail-safe PSR-12 + .tphp formatter (CI check supported)' },
+  { usage: 'tphp build [--strict] [--side-by-side] [--force] [--no-incremental]', desc: 'Incremental manifest-backed AOT build, dist/autoload.php, audit & hooks' },
+  { usage: 'tphp clean [--side-by-side] [--out=dir] [--shadow]', desc: 'Remove generated .php artifacts & manifests or temporary shadow workspaces' },
+  { usage: 'tphp bridge:remove [--keep-file]', desc: 'Unregister and remove tphp_autoload.php from composer.json and disk' },
   { usage: 'tphp lsp [--install-backend]', desc: 'Start the stdio phpantom_lsp proxy server' },
-  { usage: 'tphp shim:uninstall', desc: 'Remove globally installed tphp / tphp.bat shims safely' },
-  { usage: 'tphp cache:warm | clear | rebuild', desc: 'Proxied TypePHP JIT transform cache commands' },
-  { usage: 'tphp report | merge | clear', desc: 'Proxied TypePHP violation audit report commands' },
+  { usage: 'tphp shim:install | shim:uninstall', desc: 'Install or remove global tphp / tphp.bat launcher shims safely' },
+  { usage: 'tphp cache:warm | clear | rebuild · report | merge | clear', desc: 'Proxied TypePHP JIT transform cache and violation audit report commands' },
 ];
 </script>
 
@@ -1336,6 +1379,7 @@ const cliCommands = [
 .tp-demo-desc :deep(code),
 .tp-footer-tagline code,
 .tl-interop-desc code,
+.tp-metric-label code,
 .tl-interop-list code {
   font-family: var(--vp-font-family-mono);
   font-size: 0.88em;

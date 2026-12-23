@@ -279,7 +279,7 @@ export default withMermaid(
             applicationCategory: 'DeveloperApplication',
             softwareRequirements: 'PHP 8.3+, typephp/typephp',
             description:
-              'Structural .tphp to PHP 8.3+ transpiler, Composer autoloader, AOT builder, PSR-12 formatter, and stdio LSP proxy powered by typephp/typephp.',
+              'Structural .tphp to PHP 8.3+ transpiler, Composer autoloader, incremental AOT builder, static analysis bridge (tphp check), PSR-12 formatter, and stdio LSP proxy powered by typephp/typephp.',
             url: canonicalUrl,
             downloadUrl: 'https://packagist.org/packages/typephp/lang',
             installUrl: 'https://packagist.org/packages/typephp/lang',
@@ -340,6 +340,14 @@ export default withMermaid(
                 acceptedAnswer: {
                   '@type': 'Answer',
                   text: 'Yes. Put typephp/lang in require-dev and run vendor/bin/tphp build --force --strict before uninstalling it (composer install --no-dev). Optionally also require typephp/typephp directly to keep Phase 2 runtime enforcement in production.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'How do I run PHPStan on .tphp files with tphp check, including erased generics?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Run vendor/bin/tphp check: it mirrors your project into an isolated shadow workspace with expanded multi-line PHPDocs, rewrites .tphp paths in phpstan-baseline.neon on shadow copies only, and remaps diagnostics to clickable file.tphp:line locations. With enabled set to false in typephp.php you get erased static-only generics at zero runtime cost; hybrid and full runtime modes keep live typephp/typephp enforcement in dev or production.',
                 },
               },
               {
@@ -534,7 +542,6 @@ export default withMermaid(
 
     markdown: {
       math: true,
-      // Optional: silences the existing `phpstan.neon` fallback warning
       languageAlias: {
         neon: 'yaml',
       },
@@ -727,6 +734,7 @@ export default withMermaid(
               { text: 'Built-In PHP, C Extensions & Stubs', link: '/lang/docs/toolchain/native-php-and-stubs' },
               { text: 'Composer Autoloading & Testing', link: '/lang/docs/toolchain/autoloading-and-testing' },
               { text: 'CLI, AOT Builds & Deployments', link: '/lang/docs/toolchain/cli-and-builds' },
+              { text: 'Static Analysis (tphp check)', link: '/lang/docs/toolchain/static-analysis' },
               { text: 'Formatter (tphp fmt)', link: '/lang/docs/toolchain/formatter' },
               { text: 'Extensions (lang.paths)', link: '/lang/docs/toolchain/extensions' },
             ],

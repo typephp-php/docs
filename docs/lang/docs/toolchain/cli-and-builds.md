@@ -65,57 +65,15 @@ vendor/bin/tphp run src/script.tphp
 
 ## Static Analysis (`tphp check`)
 
-`tphp check` lets you run PHP static analysis against `.tphp` and `.php` files **without giving up 1-to-1 line numbers in runtime/AOT builds**.
+Run PHPStan across `.tphp` and `.php` files together (with expanded multi-line PHPDocs, native `.tphp` `phpstan-baseline.neon` rewriting, and clickable `file.tphp:line` remapping):
 
 ```bash
-vendor/bin/tphp check                            # Auto-detects analyzer & config
-vendor/bin/tphp check --tool=phpstan             # Explicit analyzer (currently: phpstan)
-vendor/bin/tphp check app/ src/Box.tphp          # Check specific paths (.tphp mapped automatically)
-vendor/bin/tphp check --format=json              # Machine-readable JSON output
-vendor/bin/tphp check --format=github            # GitHub Actions PR annotations (CI)
-vendor/bin/tphp check --no-progress              # Disable transient progress bar/spinner
-vendor/bin/tphp check --fresh                    # Rebuild the shadow workspace from scratch
-vendor/bin/tphp check --shadow-dir=/tmp/tphp-sa  # Custom scratch directory
-vendor/bin/tphp check app -- --level=8           # Pass raw analyzer flags after `--`
+vendor/bin/tphp check                            # Auto-detects phpstan & phpstan.neon*
+vendor/bin/tphp check --format=github            # GitHub Actions PR annotations
+vendor/bin/tphp check app -- --level=max         # Forward raw flags after `--`
 ```
 
-### Flags
-
-| Flag | Behavior |
-| :--- | :--- |
-| **`--tool=auto\|phpstan`** | Select the analyzer (`auto` prefers a tool with a matching config file, then first installed binary). |
-| **`--format=text\|json\|github`** | `text` (default): rounded-card TUI grouped per file with clickable `path:line[:col]` links, `Paths` summary, and timing. `json`: normalized `{ tool, ok, diagnostics }`. `github`: GitHub Actions `::error` / `::warning` workflow commands for PR diffs (prints nothing when clean). |
-| **`--no-progress`** | Disables the live `stderr` progress bar and spinner. Auto-disabled on `--format=json\|github`, `CI=1`, `TERM=dumb`, non-TTY pipes, and non-VT100 Windows consoles. |
-| **`--shadow-dir=dir`** | Override the isolated scratch directory (defaults to `<tmp>/tphp-check-<hash>`, separate from `tphp lsp`'s `tphp-lsp-<hash>`). |
-| **`--fresh`** | Safely deletes and rebuilds the scratch directory (preserving symlinked/NTFS-junction `vendor/` targets) before syncing. |
-| **`[paths...]`** | Optional explicit files/directories (`.tphp` paths map to their shadow `.php` counterparts). Non-existent targets fail fast with a clean error before syncing. |
-| **`-- <extra-args>`** | Forwarded verbatim to the underlying analyzer (for example, `-- --level=8 --memory-limit=1G`). |
-
-### How `ShadowChecker` Works
-
-1. **No silent level-`0` surprises:** If no static analyzer is installed, or if no analyzer config (`phpstan.neon`, `phpstan.neon.dist`, `phpstan.dist.neon`, or `--configuration`/`-c`) and no explicit CLI paths are given, `tphp check` fails fast before creating a shadow directory with an actionable install or `phpstan.neon` / `-- --level=max` command hint (avoiding misleading level-`0` `PASS` results on broken generic or refinement types).
-2. **Isolated, versioned shadow workspace:** Mirrors `composer.json`, `composer.lock`, `vendor/` (symlink or unprivileged Windows NTFS junction), handwritten `.php` files, `*.stub` files, and `lspMode: true` expanded multi-line `.tphp` → `.php` files inside `<tmp>/tphp-check-<hash>`. Prunes deleted shadow files, skips top-level `storage/`, `var/`, and `cache/`, and tracks `.tphp-version` (`Transpiler::CACHE_VERSION`) so upgrades automatically refresh stale shadow files.
-3. **Transitive ancestor invalidation & strict `TranspileError` pre-check:** Reuses `HierarchySymbolScanner::extractFileRelations()` so edits to `.tphp` or `.php` ancestors refresh child shadow files automatically. Checked `.tphp` files containing `TranspileError`s fail immediately with exact line/column locations instead of feeding broken PHP to the analyzer.
-4. **Config mirroring & `.tphp` baseline support:** **Copies** (never symlinks) `*.neon`, `*.neon.dist`, `psalm.xml*`, and `mago.toml` files into `$shadowRoot` so relative `paths:`, `includes:`, and `bootstrapFiles:` resolve inside the shadow workspace. `PhpStanAdapter` supports `phpstan.neon`, `phpstan.neon.dist`, and `phpstan.dist.neon`, and rewrites `.tphp` → `.php` inside shadow copies of NEON `path:`, `paths:` (block & inline `[...]`), `excludePaths:` (`analyse:` / `analyseAndScan:`), `scanFiles:`, and `bootstrapFiles:` entries, so `phpstan-baseline.neon` and `ignoreErrors` work with native `.tphp` paths while leaving your real config files, comments, `message:` patterns, and `fileExtensions` untouched.
-5. **Honest `Paths` display & lazy `SourceMap` remapping:** Displays explicit CLI targets or resolved `parameters.paths` (supporting `--configuration` / `-c`, `includes:` merging, and `paths!:` overrides) right under the header on both `PASS` and `FAIL`. Computes `SourceMap` lazily **only for `.tphp` files that report diagnostics**, using `relocations()` when the analyzer omits columns so errors on hoisted `@template`, `@param`, `@return`, `@var`, `@phpstan-type`, and `@phpstan-self-out` (`mutates`) lines map back to exact `.tphp` lines.
-6. **Checks `.php` and `.tphp` together:** Plain `.php` files are analyzed alongside `.tphp` files and reported under their real relative `.php` paths. Because `tphp check` delegates directly to PHPStan, it immediately inherits your existing PHPStan ecosystem (`Larastan`, `phpstan-symfony`, `phpstan-doctrine`, `phpstan-phpunit`, baselines, and strict rules).
-7. **Clickable output & scrubbed errors:** Keeps `file.tphp:line[:col]` uninterrupted in a single ANSI span so Ctrl+Click / Cmd+Click jumps straight to that line in VS Code, PhpStorm, Windows Terminal, iTerm2, Ghostty, and WezTerm, and scrubs internal temporary shadow directory prefixes (including Windows mixed slashes/casing) from raw analyzer errors.
-
-### Static-Only (Erased), Hybrid, or Dual Enforcement
-
-Because Phase 1 always lowers `.tphp` to valid PHP 8.3+ hints + standard PHPDocs, you can pick the enforcement level per project or environment:
-
-* **Static-only (erased generics, zero runtime cost):** Set `'enabled' => false` in `typephp.php`, run `vendor/bin/tphp check` in CI/dev, and keep both `typephp/lang` and `typephp/typephp` in `require-dev`.
-* **Hybrid (dev/test runtime + CI static, zero prod cost):** Keep `'enabled' => true` locally and in tests, run `tphp check` in CI, and move both packages to `require-dev` so production executes native PHP 8.3+ hints only.
-* **Full (static + runtime reification):** Run `tphp check` in CI and keep `typephp/typephp` in `require` so `\WeakMap` generics, refinements, shapes, `out` params, and `mutates` typestates stay enforced live in production.
-
-*(Note: `mutates` emits `@phpstan-self-out` everywhere, matching `@phpstan-type` and `@phpstan-import-type`, so PHPStan tracks typestate transitions on the call target variable, while `@param-out` works natively. Only `@template-bind` call-site overrides and cross-alias heap mutations remain runtime-only.)*
-
-### Current `tphp check` Limitations
-
-* **PHPStan adapter shipped today; Psalm & Mago planned:** `ShadowChecker` is static-analyzer-agnostic via `AnalyzerAdapter`; `PsalmAdapter` and `MagoAdapter` are on the post-v0.1 roadmap.
-* **`--generate-baseline` not yet wrapped:** Running `tphp check -- --generate-baseline` writes inside `$shadowRoot` rather than your project root.
-* **Inline NEON map entries:** Block-style `path:` / `paths:` / `excludePaths:` / `scanFiles:` / `bootstrapFiles:` and inline `[...]` lists rewrite `.tphp` → `.php` automatically; inline NEON map items (e.g. `- { message: '...', path: '...' }`) are not rewritten.
+See the dedicated [Static Analysis (`tphp check`)](/lang/docs/toolchain/static-analysis) guide for all flags, the three enforcement modes (erased static-only / hybrid / full runtime), NEON rewriting rules, static-vs-runtime parity, and CI workflow examples.
 
 ## Ahead-of-Time Builds (`tphp build`)
 

@@ -176,7 +176,7 @@ Because default runtime and AOT `tphp build` output squishes multiple `@tags` on
 
 If neither a `phpstan.neon*` config nor explicit CLI paths are provided, `tphp check` fails fast with an actionable setup hint instead of silently running at PHPStan level `0`.
 
-You can also invoke `vendor/bin/tphp check` from CI or a `lang.hooks.after_build` handler (`AfterBuildHook`). See [Static Analysis (`tphp check`)](/lang/docs/toolchain/cli-and-builds#static-analysis-tphp-check).
+You can also invoke `vendor/bin/tphp check` from CI or a `lang.hooks.after_build` handler (`AfterBuildHook`). See [Static Analysis (`tphp check`)](/lang/docs/toolchain/static-analysis).
 
 ### Where do `tphp lsp` and `tphp check` store temporary files, and how do I clean them?
 
