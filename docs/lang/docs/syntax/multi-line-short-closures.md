@@ -112,8 +112,9 @@ The scanner never captures any of the following:
 | **`$this`** | `$this->service` |
 | **Superglobals** | `$GLOBALS`, `$_SERVER`, `$_GET`, `$_POST`, `$_FILES`, `$_COOKIE`, `$_SESSION`, `$_REQUEST`, `$_ENV` |
 | **Parameters** | `fn (int $x) { return $x; }` |
-| **Control & declaration locals** | `foreach` key/value, `catch ($e)`, `global $g`, `static $s` |
-| **Unconditional depth-0 assignments & typed locals** | `$tmp = 1;`, `[$a, $b] = $pair;`, `list($a, $b) = $pair;`, `positive-int $count = 5;`, `int $a, $b;`, `class-string $cls = ...;` *(RHS reads like `positive-int $count = $count + 1;` and conditional branch reads still capture)* |
+| **Control & declaration locals** | `foreach` key/value, `for` loop initializers (`for ($i = 0, $j = $start; ...)` in braced, braceless, and alternative syntax; outer reads like `for ($i = $i + 1; ...)` and empty inits `for (; $i < $n; ...)` still capture), `catch ($e)`, `global $g`, `static $s` |
+| **Unconditional assignments, chained writes & typed locals** | `$tmp = 1;`, `$a = $b = 1;`, `[$a, $b] = $pair;`, `list($a, $b) = $pair;`, `positive-int $count = 5;`, `int $a, $b;`, `class-string $cls = ...;` *(RHS reads like `positive-int $count = $count + 1;` still capture)* |
+| **Block-local writes** | Writes used only inside their own branch (`if ($flag) { $tmp = $start + 1; return $tmp; }`) |
 | **Static property accesses** | `Foo::$bar` |
 | **Nested long closure internals** | Variables used inside `function () {}` unless listed in its `use (...)` |
 | **Self-assignment LHS target** | `$fn` in `$fn = fn () { ... }`, `$fn = static fn () { ... }`, and `$fn = #[Attr] static fn () { ... }` *(prior outer assignments to `$fn` remain capturable)* |
@@ -146,7 +147,7 @@ Keep these constraints in mind:
 1. **By-value only:** Outer variables are always captured by value (matching PHP's `fn () => expr`). Use `function (...) use (&$var) { ... }` whenever you need by-reference or explicit capture.
 2. **Dynamic variable access:** `compact('foo')`, `get_defined_vars()`, `$$name`, and `extract()` cannot be statically detected via token scanning.
 3. **Externally included top-level variables:** Because `collectOuterVars()` scans only tokens visible before `fn (...) { ... }` in the enclosing scope, variables injected by a separate `require` / `include` file at bare top-level scope will not be auto-captured. Use `function (...) use ($var) { ... }` instead.
-4. **Conditional shadowing of existing outer names:** If a variable with the same name exists in the outer scope and is first assigned only inside a branch (`if`, `try`, `switch`) within `fn (...) { ... }`, it is conservatively captured by value. Pure depth-0 assignments (`$tmp = ...;`, `[$a, $b] = ...;`) are treated as locals.
+4. **Conditional writes read outside their branch:** Assignments inside a nested block (`if`, `try`, `for`, `foreach`, `catch`) stay local to that block and do not capture an outer variable of the same name when only read inside that block. However, if the variable is read **after** the conditional block (`if ($flag) { $tmp = 99; } return $tmp;`) or in another `switch` `case` (`case 1: $tmp = 10; ... case 2: return $tmp;`), it is conservatively captured by value so runtime semantics match PHP.
 5. **Requires `fn` keyword:** Block bodies cannot omit `fn` (`<T>(T $x) { ... }` is invalid; write `fn<T>(T $x) { ... }`). Shorthand without `fn` is valid only for single-expression arrows (`<T>(T $x): T => $x`).
 
 ## Editor & Formatter Support

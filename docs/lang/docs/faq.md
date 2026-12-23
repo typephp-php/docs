@@ -132,11 +132,11 @@ Composer runs `post-autoload-dump` scripts only on the **root** `composer.json`,
 
 ### Does editing `'lang'` in `typephp.php` invalidate TypePHP's runtime cache?
 
-No. The `'lang'` section is excluded from TypePHP's JIT transform cache fingerprint. Meanwhile, upgrading `typephp/lang` bumps `Transpiler::CACHE_VERSION`, which automatically invalidates stale cached `.tphp` outputs even when source file `mtime`s have not changed.
+No. The `'lang'` section is excluded from TypePHP's JIT transform cache fingerprint. Meanwhile, upgrading `typephp/lang` bumps `Transpiler::CACHE_VERSION`, which automatically invalidates both TypePHP's JIT transform cache and `tphp build`'s incremental build manifest (`.tphp-build-manifest.json` in `out_dir`, or `<tmp>/tphp-build-<hash>.json` for `--side-by-side`) even when source file `mtime`s have not changed. Pass `--no-incremental` to `tphp build` if you want a stateless one-shot build without a manifest.
 
 ### Does `tphp fmt` reformat vendor extensions or broken files?
 
-No. `FmtCommand` passes `includeExtensions: false` so third-party extension `lang.paths` are never touched, and `Formatter` returns input unchanged if delimiters are unbalanced, if the file is a mixed HTML template, or if tolerant re-transpilation reports any error.
+No. `FmtCommand` passes `includeExtensions: false` so third-party extension `lang.paths` are never touched, and `Formatter` returns input unchanged (and `[]` LSP edits) if delimiters are unbalanced, if an interpolated string/heredoc is unclosed, if the file is a mixed HTML template, if tolerant `.tphp` transpilation reports any error, or if `nikic/php-parser` detects a plain PHP syntax error.
 
 ### How do I opt out of the global `tphp` shim or auto-downloading `phpantom_lsp`?
 

@@ -15,7 +15,7 @@ Only a small surface lives outside `src/Internal/`:
 | :--- | :--- |
 | **`TypePHP\Lang\Lang`** | Public facade for booting, registering autoload paths, reading/setting `'lang'` build config, and invoking `transpile()` / `transpileWithMap()`. |
 | **`TypePHP\Lang\TranspileResult`** | Returned by `Lang::transpileWithMap()`; exposes `code`, `sourceMap`, and `diagnostics` (`list<TranspileError>`). |
-| **`TypePHP\Lang\SourceMap`** | Bidirectional UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd`, `relocations()`, `isSyntheticInsertion()`, and `findRelocationContaining()`. |
+| **`TypePHP\Lang\SourceMap`** | Bidirectional O(log N) binary-searched UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd`, `relocations()`, `isSyntheticInsertion()`, and `findRelocationContaining()`. |
 | **`TypePHP\Lang\Build\AfterBuildHook`** | Interface for explicit post-build hooks configured under `lang.hooks.after_build`. |
 | **`TypePHP\Lang\Exception\TranspileError`** | Structural transpilation error extending `\ParseError`, with optional `errorCode`, `startOffset`, and `endOffset` for exact UTF-16 token-range LSP underlines. |
 
@@ -79,8 +79,9 @@ src/
     │                         # StrictTypesEnforcer, DocblockMerger, HierarchySymbolScanner,
     │                         # ClosureCaptureScanner, Transpiler
     ├── Autoload/             # ComposerAutoloadMap, ClassMapScanner, TphpAutoloader
-    ├── Build/                # Config, AotRequireRewriter, AutoloadGenerator, BuildAuditor, Builder
-    ├── Formatter/            # Linear-time regex-free Formatter
+    ├── Build/                # Config, BuildManifest, AotRequireRewriter, AutoloadGenerator, BuildAuditor, Builder
+    ├── Formatter/            # Linear-time regex-free Formatter (with nikic/php-parser fail-safe validation)
+    ├── Util/                 # PathUtil, Utf16
     ├── Lsp/                  # JsonRpcTransport, UriMapper, ShadowWorkspace, ComposerProjectIndex,
     │                         # CompletionEnricher, HoverEnricher, DiagnosticFilter, TphpWalker,
     │                         # GenericArityChecker, UnusedTemplateChecker, TphpStructureChecker,

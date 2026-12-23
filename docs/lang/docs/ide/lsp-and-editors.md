@@ -18,10 +18,10 @@ code --install-extension ReymartCalicdan.typephp-lang
 ```
 
 * Source repo: [`typephp-php/typephp-vscode`](https://github.com/typephp-php/typephp-vscode)
-* Uses an `esbuild`-bundled `vscode-languageclient` with automatic WSL workspace activation.
-* Ships full `.tphp` TextMate highlighting (PHPDoc tags/types, generic type aliases, multi-line PHPDoc shapes/generics, `#tphp-closure-declaration` for `fn(...)`, `fn (...)`, `static fn`, `fn<T>`, `function (...) use (...)`, and `new Box<Dog>()`).
+* Uses an `esbuild`-bundled `vscode-languageclient` with multi-root workspace resolution, automatic WSL workspace activation, and file watchers (`**/*.tphp`, `**/*.php`, `**/composer.{json,lock}`) so external creates, renames, and deletes sync into the shadow workspace immediately even for unopened files.
+* Ships full `.tphp` TextMate highlighting (PHPDoc tags/types, generic type aliases, multi-line PHPDoc shapes/generics, `#tphp-closure-declaration` for `fn(...)`, `fn (...)`, `static fn`, `fn<T>`, `function (...) use (...)`, `new Box<Dog>()`, double-quoted `<<<"EOT"` heredocs, and backtick strings).
 * Includes CodeLens hydration middleware (`provideCodeLenses` / `resolveCodeLens`) converting `editor.action.showReferences` arguments into live `vscode.Uri`, `vscode.Position`, and `vscode.Location` instances while filtering commandless lenses.
-* Requires **PHP 8.3+** and launches Composer-installed `tphp lsp` via `php -r` + `vendor/autoload.php` so Windows never holds an open lock on `vendor\bin\tphp` during `composer update`.
+* Requires **PHP 8.3+**, includes macOS/Linux GUI `PATH` fallbacks (Homebrew, Herd) and Windows `%APPDATA%\Composer\vendor\bin\tphp` global shim discovery, and launches Composer-installed `tphp lsp` via `php -r` + `vendor/autoload.php` so Windows never holds an open lock on `vendor\bin\tphp` during `composer update`.
 
 ### PhpStorm / JetBrains IDEs (`37465-typephp--tphp-`)
 
@@ -32,8 +32,9 @@ Install **[TypePHP (.tphp) on the JetBrains Marketplace](https://plugins.jetbrai
 3. Open any `.tphp` file in a project with `typephp/lang` installed. No manual server path configuration is required.
 
 * Source repo: [`typephp-php/typephp-phpstorm`](https://github.com/typephp-php/typephp-phpstorm)
-* Built on JetBrains' native IntelliJ Platform LSP API (`com.intellij.modules.lsp`, zero LSP4IJ dependency).
-* Includes the synced `.tphp` TextMate grammar (`TextMateBundleProvider`), custom `.tphp` SVG icon (`IconProvider`), `TypePhpDocblockEnterHandler`, and automatic WSL command patching (`dev.typephp.lang`).
+* Built on JetBrains' native IntelliJ Platform LSP API (`com.intellij.modules.lsp`, zero LSP4IJ dependency) with exclusive `.tphp` LSP formatting (`Ctrl+Alt+L` / `Cmd+Opt+L` via `LspCustomization` + `LspFormattingSupport`) and a Language Services status bar widget (`LspClientWidgetItem`).
+* Exposes project settings under **Settings / Preferences -> Tools -> TypePHP (.tphp)** (`enabled`, `phpPath`, `tphpPath`, `backendPath`, `autoDownloadBackend`) with live client stop/restart on apply.
+* Includes the synced `.tphp` TextMate grammar (`TextMateBundleProvider`, including `<<<"EOT"` heredocs and backticks), custom `.tphp` SVG icon (`IconProvider`), `TypePhpDocblockEnterHandler`, automatic macOS/Linux/Windows GUI `PATH` PHP detection (Homebrew, Herd, Windows) and Composer global shim discovery, and WSL command/flag patching (`dev.typephp.lang`).
 * Requires **PHP 8.3+** and launches Composer-installed `tphp lsp` via `php -r` + `vendor/autoload.php` so Windows never holds an open lock on `vendor\bin\tphp` during `composer update`.
 
 ---
@@ -74,7 +75,7 @@ If not found (and auto-download is enabled), `BackendInstaller` downloads the ma
 
 * Mirrors `composer.json`, `composer.lock`, `vendor/` (falling back to unprivileged **NTFS junctions** via `mklink /J` on Windows without Admin or Developer Mode), handwritten `.php` symlinks, and `lspMode: true` compiled `.tphp` to `.php` files inside canonicalized `/tmp/tphp-lsp-<hash>`. Stamps `.tphp-version` (`Transpiler::CACHE_VERSION`) inside the shadow directory so `typephp/lang` upgrades auto-refresh stale files, and supports `tphp clean --shadow` for safe cleanup.
 * Strips Windows verbatim extended-length URI prefixes (`//?/`, `/?/`, `///?/`, and percent-encoded backslashes) in `UriMapper::uriToPath()` and canonicalizes `sys_get_temp_dir()` so Go to Definition, References, and CodeLenses always map back to real project files rather than opening `%TEMP%` shadow copies.
-* Ignores `dist/` and `build/` in `SKIP_DIRS`, so AOT build directories never pollute LSP indexing, completions, or hover resolution.
+* Ignores `dist/`, `build/`, `.tphp-check/`, and project-root `storage/`, `var/`, and `cache/` directories (in both `syncAll()` and `syncPhpFile()`, while still syncing nested application folders like `src/Storage/` and `src/cache/`), so framework caches and AOT builds never pollute LSP indexing, completions, or hover resolution.
 * Uses lossless `{}` vs. `[]` JSON-RPC framing (`JsonRpcTransport`).
 * Normalizes Windows-to-WSL UNC URIs (`file://wsl.localhost/<distro>/...`, `file://wsl$/<distro>/...`).
 * Mirrors `workspace/didChangeWatchedFiles` events and polls Composer metadata out of band (`composer.json`, `composer.lock`, `vendor/composer/installed.json`, `vendor/composer/autoload_psr4.php`).
@@ -116,7 +117,7 @@ The proxy supports both LSP 3.17 pull diagnostics (`textDocument/diagnostic`) an
 
 | Severity | Source | What It Reports |
 | :--- | :--- | :--- |
-| **Red Error (`1`)** | `Transpiler`, PHP parser, `DiagnosticFilter` | `.tphp` structural errors with exact UTF-16 token-range underlines (`duplicate_template_parameter`, `duplicate_type_alias`, `cyclic_type_alias`, syntax/lowering errors; tolerant mode continues transpiling the enclosing body so IDE features stay responsive while cascading PHP parse noise is suppressed), PHP syntax errors, missing arguments (`argument_count_mismatch`), and unknown named arguments (`unknown_named_argument`). |
+| **Red Error (`1`)** | `Transpiler`, PHP parser, `DiagnosticFilter` | `.tphp` structural errors with exact UTF-16 token-range underlines (including UTF-16 code-unit line-fallback ranges on lines with multi-byte UTF-8 or emoji characters; `duplicate_template_parameter`, `duplicate_type_alias`, `cyclic_type_alias`, syntax/lowering errors; tolerant mode continues transpiling the enclosing body so IDE features stay responsive while cascading PHP parse noise is suppressed), PHP syntax errors, missing arguments (`argument_count_mismatch`), and unknown named arguments (`unknown_named_argument`). |
 | **Yellow Warning (`2`)** | `GenericArityChecker` | `non_generic_type_arguments` and `invalid_type_argument_count` on userland and `vendor/` classes, interfaces, traits, enums, functions, static methods (inheriting class template slots when referencing an unshadowed class template, e.g. `Box::pick<string>(...)`), and instance methods (via conservative receiver resolution across `$this`, typed params/locals, `new`, `$this->prop->`, `Enum::Case->`, known return classes, and closure `use (...)`). Reads same-file, open unsaved buffers, `ComposerProjectIndex` (including `vendor/composer/installed.json`), and Reflection. |
 | **Yellow Warning (`2`)** | `UnusedTemplateChecker` | `unused_template_parameter` when a declared `<T>` on a function, method, closure, arrow, multi-line `fn`, non-empty classlike, or generic `type` alias is never used. Respects inner shadowing, duplicate names in the same scope (no stacked warning alongside `duplicate_template_parameter`), cross-template bounds/defaults, PHPDoc tags, `mutates`/`@self-out`, attributed anonymous classes, untyped property hooks, and empty marker classes (`class Marker<T> {}`). |
 | **Yellow Warning (`2`)** | `TphpStructureChecker` | `shadowed_template_parameter` when an inner `<T>` shadows an enclosing template parameter (ignoring sibling methods and anonymous classes), and `unknown_imported_type_alias` when `import type Missing from Source;` references an alias not exported by a resolvable class, method, or function (including open unsaved buffers, re-exports, inherited parents/traits, and `vendor/` packages via `ComposerProjectIndex`). |

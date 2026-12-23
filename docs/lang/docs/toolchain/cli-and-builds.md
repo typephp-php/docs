@@ -120,14 +120,15 @@ Because Phase 1 always lowers `.tphp` to valid PHP 8.3+ hints + standard PHPDocs
 ## Ahead-of-Time Builds (`tphp build`)
 
 ```bash
-vendor/bin/tphp build                        # Uses lang.out_dir ('dist' by default)
+vendor/bin/tphp build                        # Incremental AOT build (lang.out_dir, 'dist' by default)
 vendor/bin/tphp build --strict --no-hooks    # CI/Docker build + audit without deploy hooks
 vendor/bin/tphp build --init-bridge          # Scaffolds & registers tphp_autoload.php before auditing
 vendor/bin/tphp build --side-by-side         # Overrides out_dir to null (writes next to .tphp)
 vendor/bin/tphp build --out=build/php        # Custom output directory
 vendor/bin/tphp build --copy-php             # Mirror handwritten .php inside user lang.paths
 vendor/bin/tphp build --no-autoload          # Skip <out_dir>/autoload.php generation
-vendor/bin/tphp build --force                # Recompile all files even if mtimes match
+vendor/bin/tphp build --force                # Recompile all files and refresh the build manifest
+vendor/bin/tphp build --no-incremental       # Stateless one-shot build without reading/writing a manifest
 ```
 
 ### Build Flags
@@ -136,7 +137,8 @@ vendor/bin/tphp build --force                # Recompile all files even if mtime
 | :--- | :--- |
 | **`--out=dir` / `-o dir`** | Override `lang.out_dir`. Rejects empty values and cannot be combined with `--side-by-side`. |
 | **`--side-by-side`** | Force `out_dir => null` (side-by-side `.php` next to `.tphp`). Cannot be combined with `--out`/`-o`. |
-| **`--force` / `-f`** | Recompile (and re-copy if `--copy-php`) all files regardless of `mtime`. |
+| **`--force` / `-f`** | Recompile (and re-copy if `--copy-php`) all files and refresh the incremental build manifest. |
+| **`--no-incremental`** | Bypass and skip writing the incremental build manifest (stateless one-shot build). |
 | **`--emit-autoload` / `--no-autoload`** | Override `lang.emit_autoload` for isolated builds. |
 | **`--copy-php`** | Override `lang.copy_php` to mirror handwritten `.php` files inside user `lang.paths` into `out_dir`. |
 | **`--init-bridge` / `--bridge=path`** | Scaffold `tphp_autoload.php` (or custom path) and register it in `composer.json` `"autoload.files"` before auditing. |
@@ -147,11 +149,15 @@ vendor/bin/tphp build --force                # Recompile all files even if mtime
 ### What `Builder::build()` Does
 
 1. **Discovers sources:** Scans user `lang.paths` and registered extension `lang.paths`, skipping missing concrete prefixes and pruning excluded subtrees (`vendor/**`, `.git`) via `RecursiveCallbackFilterIterator`. Out-of-root or symlinked extension files under `out_dir` are mapped to `<out_dir>/_external/...`.
-2. **Incremental check + transitive ancestor invalidation + require re-checking:** Resets `HierarchySymbolScanner`, extracts declared symbols and direct `extends` / `implements` / trait `use` parents (including anonymous classes) across build sources, and supplies authoritative `.tphp` source overrides so child files never read stale side-by-side `.php` parents. Skips unchanged `.tphp` files only when `$outMtime >= max($srcMtime, $maxAncestorMtime)` across all transitive `.tphp` and external `.php` ancestors (so editing an ancestor automatically recompiles affected subclasses without `--force`, while unrelated files stay skipped and steady-state rebuilds skip even with future parent mtimes). If a skipped `.php` file contains `require` or `include`, `AotRequireRewriter` still re-checks it so newly added `lang.paths` targets get rewritten and `--strict` diagnostics stay accurate.
+2. **Manifest-backed incremental build (`BuildManifest`):** Persists `<out_dir>/.tphp-build-manifest.json` in isolated builds (or `<tmp>/tphp-build-<hash>.json` in `--side-by-side` mode, keeping your git tree clean). On subsequent runs:
+   * Uses fast `mtime` + `size` stat checks with racy-second `sha1` verification, catching older-mtime `git checkout` rollbacks and same-second same-length edits while avoiding spurious recompiles and subclass cascades on `touch()`.
+   * Automatically invalidates on `Transpiler::CACHE_VERSION` bumps, corrupt manifests, `rewrite_requires` / `copy_php` option toggles, compiled source-set changes, tampered output `.php` files, and transitive `.tphp` or external plain `.php` ancestor content changes (even when an ancestor's `mtime` moves backward).
+   * Reuses cached declared symbols across `Builder`, `AutoloadGenerator`, and `BuildAuditor` (eliminating redundant full-project reads and tokenizing on warm builds).
+   * Re-checks `AotRequireRewriter` on skipped files with `require`/`include` when `lang.paths` or `copy_php` changes so newly added targets get rewritten and `--strict` diagnostics stay accurate.
 3. **AOT `require`/`include` rewriting (`AotRequireRewriter`):** Pure `\PhpToken` rewriter (never runs during JIT `Transpiler::transpile()`) converting static literal `require`, `require_once`, `include`, and `include_once` paths ending in `.tphp` to `.php` when the target is in the build. Handles `__DIR__`, `dirname(__DIR__[, N])`, `dirname(__FILE__[, N])`, `DIRECTORY_SEPARATOR`, and project-root relative side-by-side paths with zero line drift.
 4. **Generated artifact marker (`/* @tphp-generated */`):** Stamps pure-PHP emitted files inline immediately after `declare(strict_types=1);` (preserving CLI shebangs and 1-to-1 line numbers; skipping mixed-HTML templates).
-5. **Opt-in `copy_php` mirroring:** Mirrors handwritten `.php` files inside user `lang.paths` when `copy_php` is enabled (compiled `.tphp` outputs always take precedence; never copies `vendor/`).
-6. **Persisted `<out_dir>/autoload.php` (`AutoloadGenerator`):** Emitted idempotently when `out_dir !== null` and `emit_autoload` is `true` (excluded from `$emittedFiles` and `$compiled`; returned as `'autoload_file'`).
+5. **Opt-in `copy_php` mirroring:** Incrementally mirrors handwritten `.php` files inside user `lang.paths` when `copy_php` is enabled, tracking source/output content hashes (so older-mtime `git checkout` edits re-copy) and caching declared symbols (compiled `.tphp` outputs always take precedence; never copies `vendor/`).
+6. **Persisted `<out_dir>/autoload.php` (`AutoloadGenerator`):** Emitted idempotently when `out_dir !== null` and `emit_autoload` is `true`, reusing cached declared symbols from the build manifest (excluded from `$emittedFiles` and `$compiled`; returned as `'autoload_file'`).
 7. **Orphan pruning:** Deletes orphaned `/* @tphp-generated */` `.php` files (and deleted `copy_php` mirrors matching `lang.paths`) inside safe `out_dir` directories without touching custom `AfterBuildHook` artifacts.
 8. **Production audit (`BuildAuditor`):** Surfaces warnings and production-blocking errors.
 9. **Post-build hooks:** Executes `lang.hooks.after_build` with `($emittedFiles, $resolvedOutDir)` unless `--no-hooks` is passed.
@@ -291,7 +297,7 @@ vendor/bin/tphp clean --shadow         # Removes current project's tphp-lsp-* & 
 vendor/bin/tphp clean --shadow --all   # Removes all managed tphp-lsp-* & tphp-check-* shadow dirs in temp
 ```
 
-* Deletes generated `.php` artifacts (including `dist/autoload.php` in isolated mode, and orphaned `/* @tphp-generated */` files whose `.tphp` source was deleted in side-by-side mode) while leaving handwritten `.php` files untouched.
+* Deletes generated `.php` artifacts (including `dist/autoload.php` in isolated mode, and orphaned `/* @tphp-generated */` files whose `.tphp` source was deleted in side-by-side mode) plus the incremental build manifest (`.tphp-build-manifest.json` in `out_dir`, or the temp manifest in side-by-side mode, without affecting the reported `.php` removal count), while leaving handwritten `.php` files untouched.
 * Checks directory emptiness before `rmdir()` and rejects missing/empty `-o`/`--out=` values or conflicting `--side-by-side` + `--out`/`-o`.
 * `Builder::assertSafeCleanDir()` refuses unsafe isolated `--out` targets pointing at the filesystem root, project root, parent directories, `vendor/`, or configured user/extension source roots.
 * `--shadow` (plus optional `--all`) uses `ShadowWorkspace::deleteDirectorySafe()` to remove temporary `<tmp>/tphp-lsp-<hash>` and `<tmp>/tphp-check-<hash>` directories safely while unlinking symlinks and removing Windows NTFS junctions (`vendor/`) without ever traversing into real project files. Cannot be combined with `--out`/`-o` or `--side-by-side` (and `--all` requires `--shadow`).

@@ -37,12 +37,14 @@ Follows PSR-12 / PER-CS 2.0 conventions along with `.tphp`-specific constructs:
 * PHP 8.5 pipe chains (`|>`) and typed local declarations
 * **Multi-line short closures (`fn (...) { ... }`):** keeps `};`, `},`, `})`, and `}]` attached and preserves clean spacing before `{`
 * PHP 8.4 property hooks and asymmetric visibility
+* **Interpolated strings, backticks & heredocs/nowdocs:** Coalesces double-quoted interpolated strings (`"hello $name"`, `"hello {$user->name}!"`, nested strings inside `{$...}`), backtick shell strings, and heredocs/nowdocs (including interpolated and PHP 7.3+ flexible indented blocks) verbatim without inserting spaces or breaking newlines.
+* **Operators:** Distinguishes binary subtraction (`$a - 1`, `$a - $b`, `($a + $b) - 1`) from unary `+`/`-` (`-10`, `-$a`, `+$a`, `-($a + $b)`, `-foo()`, `(int) -1`), keeps prefix/postfix `++`/`--` tight (`++$j`, `$i++`, `$i++ + 1`), and keeps the Elvis operator `?:` intact alongside regular ternary `? :`.
 
 ## Safety Guarantees & Limitations
 
 * **Skips unchanged files:** Never rewrites files whose output already matches disk content, keeping file `mtime`s and caches intact.
 * **Never touches vendor extensions:** `FmtCommand` passes `includeExtensions: false`, so registered third-party extension `lang.paths` are never reformatted.
-* **Fail-safe on invalid or mixed files:** Returns input completely unchanged if delimiters are unbalanced, if the file is a mixed HTML template, or if tolerant re-transpilation reports any error.
+* **Fail-safe on invalid or mixed files:** Returns input completely unchanged (and `[]` LSP edits) if delimiters are unbalanced, if an interpolated string/heredoc is unclosed, if the file is a mixed HTML template, if tolerant `.tphp` transpilation reports any error, **or if `nikic/php-parser` detects a plain PHP syntax error** in the transpiled output.
 * **Docblock & comment contents:** Re-indents block comments cleanly to match their surrounding scope, but does not rewrite or re-align `@tag` internals inside PHPDoc comments.
 * **`.tphp` files only:** Targets `.tphp` files; plain `.php` files are ignored (use Pint or PHP-CS-Fixer for `.php`).
 
