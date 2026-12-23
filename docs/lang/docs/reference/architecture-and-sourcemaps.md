@@ -15,7 +15,7 @@ Only a small surface lives outside `src/Internal/`:
 | :--- | :--- |
 | **`TypePHP\Lang\Lang`** | Public facade for booting, registering autoload paths, reading/setting `'lang'` build config, and invoking `transpile()` / `transpileWithMap()`. |
 | **`TypePHP\Lang\TranspileResult`** | Returned by `Lang::transpileWithMap()`; exposes `code`, `sourceMap`, and `diagnostics` (`list<TranspileError>`). |
-| **`TypePHP\Lang\SourceMap`** | Bidirectional UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd` and `relocations()`. |
+| **`TypePHP\Lang\SourceMap`** | Bidirectional UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd`, `relocations()`, `isSyntheticInsertion()`, and `findRelocationContaining()`. |
 | **`TypePHP\Lang\Build\AfterBuildHook`** | Interface for explicit post-build hooks configured under `lang.hooks.after_build`. |
 | **`TypePHP\Lang\Exception\TranspileError`** | Structural transpilation error extending `\ParseError`, with optional `errorCode`, `startOffset`, and `endOffset` for exact UTF-16 token-range LSP underlines. |
 
@@ -52,7 +52,7 @@ When `tolerant: true`, `Transpiler` uses `PatchSet::checkpoint()` and `rollback(
 * **Multi-line docblock:** Splices tags onto the last `@tag` line (or closing `*/` line when no closing prose follows), or demotes prose-only blocks (`/* ... */ /** @tags */`) cleanly even when prose contains `@` (such as email addresses), with zero added newlines.
 * **Multi-line type bodies:** Collapses internal newlines outside quoted string literals before hoisting, padding original spans inside bodies with exact `\n` / `\r\n` counts.
 * **AOT artifact stamping (`Builder`):** During `tphp build`, pure-PHP compiled outputs are additionally stamped inline right after `declare(strict_types=1);` with `/* @tphp-generated */` (zero line drift; mixed-HTML templates are skipped).
-* **Static-analyzer integration (`tphp check`):** Because PHPStan, Psalm, and Mago are line-oriented and do not parse multiple `@tags` placed on the same line (`/** @template T @param T $x @return T */`), default runtime/AOT `tphp build` stays 1-to-1 squished while **`tphp check`** uses `lspMode: true` inside an isolated shadow workspace (`tphp-check-<hash>`) and remaps reported diagnostics back to exact `.tphp` paths/lines via `SourceMap` (including `relocations()`).
+* **Static-analyzer integration (`tphp check`):** Because PHPStan, Psalm, and Mago are line-oriented and do not parse multiple `@tags` placed on the same line (`/** @template T @param T $x @return T */`), default runtime/AOT `tphp build` stays 1-to-1 squished while **`tphp check`** uses `lspMode: true` inside an isolated `<tmp>/tphp-check-<hash>` workspace and remaps reported diagnostics back to exact `.tphp` paths/lines via `SourceMap` (including `relocations()`).
 
 ### LSP Mode (`expandMultiline: true` via `lspMode: true`)
 

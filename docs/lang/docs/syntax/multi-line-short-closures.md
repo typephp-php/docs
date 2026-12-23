@@ -59,7 +59,7 @@ Click **Compiled** to see `$taxRate` bubble up from the inner `$withTax` closure
 * `fn<T>(T $x): T { ... }` (generic multi-line short closures)
 * Shape return types (`fn (): array{val: int} { return ['val' => 1]; }`)
 * Body-scoped `type` aliases hoisted onto the closure itself
-* Nested `fn (...) { ... }` closures (captures bubble up automatically)
+* Nested `fn (...) { ... }` closures and mixed nesting inside single-expression arrows (`fn ($x) => fn () { ... }`) bubble up captures and parameters automatically
 * `use ()` is omitted completely when nothing is captured, and placed strictly after `)` and before `: ReturnType`
 
 <TypePHPSnippet title="GenericClosureWithAlias.tphp" lang="tphp" default-view="source">
@@ -100,7 +100,7 @@ print_r($process([1, 2, 3]));
 `ClosureCaptureScanner` performs pure `\PhpToken` analysis during Phase 1 transpilation:
 
 1. **Captures outer variables by value** wherever they are read inside the closure body, including inside **string interpolation** (`"{$this->tag}:{$this->$prop}"`) and **dynamic property reads** (`$obj->$prop`).
-2. **Bubbles captures upward** through nested `fn (...) { ... }` closures so outer closures capture variables needed only by inner ones.
+2. **Bubbles captures upward** through nested `fn (...) { ... }` closures (including mixed nesting inside single-expression `fn (...) => ...` arrows) so outer closures capture variables and parameters needed only by inner ones.
 3. **Filters against enclosing scope** (`collectOuterVars()`), avoiding spurious `use ($undefined)` warnings on conditional locals or genuine undefined variable typos.
 
 ### Automatically Excluded Variables

@@ -146,7 +146,7 @@ Because Phase 1 outputs ordinary PHP 8.3+ plus standard PHPDocs, both styles sha
 | **Typed property** | `/** @var list<T> */ public array $items = [];` | `public list<T> $items = [];` |
 | **Arrow callable** | `/** @param \Closure(T): R $fn */ \Closure $fn` | `(T) => R $fn` |
 | **Multi-line short closure** | `function (...) use ($a, $b) { ... }` | `fn (...) { ... }` |
-| **Typestate** | `/** @self-out self<'auth'> */` | `mutates <'auth'>` |
+| **Typestate** | `/** @phpstan-self-out self<'auth'> */` | `mutates <'auth'>` |
 | **Out parameter** | `/** @param-out positive-int $id */ mixed &$id` | `out positive-int &$id` |
 | **Runtime engine** | `typephp/typephp` | `typephp/typephp` *(identical)* |
 
@@ -178,6 +178,7 @@ vendor/bin/tphp fmt --check src/          # Verify PSR-12 + .tphp formatting in 
 vendor/bin/tphp check                     # Run PHPStan via multi-line shadow PHP with exact .tphp lines
 vendor/bin/tphp build --strict            # AOT-compile .tphp -> .php into dist/ + verify prod readiness
 vendor/bin/tphp build --side-by-side      # AOT-compile side-by-side .php next to .tphp
+vendor/bin/tphp clean --shadow            # Remove temporary tphp-lsp-* / tphp-check-* shadow dirs
 vendor/bin/tphp lsp                       # Launch the stdio phpantom_lsp proxy
 vendor/bin/tphp cache:rebuild             # Rebuild TypePHP's JIT transform cache
 ```

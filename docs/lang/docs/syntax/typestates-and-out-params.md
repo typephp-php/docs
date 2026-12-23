@@ -51,6 +51,7 @@ Place **`mutates`** right after a non-static instance method signature (before `
 
 * **Non-static instance methods only:** `@self-out` transitions require a `$this` object instance. Using `mutates` on `static` methods, standalone functions, closures, or property hooks throws a `TranspileError`.
 * **Post-return transition only:** `mutates` updates `$this`'s `\WeakMap` generic binding when the method returns normally. If the method throws an uncaught exception, the typestate transition is not applied.
+* **Static analysis vs. runtime aliasing:** `tphp check` (PHPStan) enforces `@phpstan-self-out` transitions on the variable the method is called on; cross-alias heap enforcement across separate variables referencing the same object remains runtime-only via `typephp/typephp`'s `\WeakMap`.
 
 ## Live Example: `mutates` & `out` Together
 

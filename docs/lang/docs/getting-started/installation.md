@@ -52,7 +52,7 @@ When `typephp/lang` is installed in `require-dev` and removed in production (`co
 
 The exact same `.tphp` codebase supports three adoption modes via `typephp.php` and `composer.json`:
 
-* **Static-only (erased generics, zero runtime cost):** `'enabled' => false` + `vendor/bin/tphp check` (both packages in `require-dev`).
+* **Static-only (erased generics, zero runtime cost):** `'enabled' => false` + `vendor/bin/tphp check` (both `typephp/lang` and `typephp/typephp` in `require-dev`).
 * **Hybrid (runtime checks in dev/tests + static analysis in CI, zero prod cost):** `'enabled' => true` in dev/tests + `tphp check` in CI, AOT-built for prod with both packages in `require-dev`.
 * **Full (static + live runtime reification):** `tphp check` in CI + `typephp/typephp` in `require` so `\WeakMap` generics, refinements, shapes, `out`, and `mutates` stay active in production.
 

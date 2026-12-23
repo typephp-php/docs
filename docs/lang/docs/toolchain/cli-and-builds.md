@@ -43,7 +43,7 @@ In Docker containers and CI scripts (where `$HOME/.local/bin` is rarely on `PATH
 | **`tphp config:init`** *(alias: `tphp init`)* | Create `typephp.php` (`out_dir => 'dist'`) or append `'lang'`, and auto-scaffold/register `tphp_autoload.php` when `composer.json` exists (`--no-bridge`, `--init-bridge`, `--bridge=path`, `--no-composer-update`). |
 | **`tphp run <script.tphp>`** *(or `tphp <script.tphp>`)* | Execute a `.tphp` or `.php` script via JIT with filtered source stack traces. |
 | **`tphp build [options]`** | AOT-compile `.tphp` to `.php`, rewrite static requires, stamp `/* @tphp-generated */`, emit `<out_dir>/autoload.php`, run `BuildAuditor`, and invoke `after_build` hooks (unless `--no-hooks`). |
-| **`tphp clean [--out=dir\|--side-by-side]`** | Remove generated `.php` artifacts (and orphaned `/* @tphp-generated */` files) without touching handwritten `.php` files. |
+| **`tphp clean [--out=dir\|--side-by-side\|--shadow [--all]]`** | Remove generated `.php` build artifacts (keeps handwritten `.php`) or temporary shadow workspaces. |
 | **`tphp bridge:remove [--bridge=path] [--no-composer-update] [--keep-file]`** | Idempotently unregister `tphp_autoload.php` from `composer.json` `"autoload.files"` and delete the generated bridge file. |
 | **`tphp fmt [--check\|--dry-run] [--tab-size=N] [--tabs] [paths...]`** | Format `.tphp` files using the linear-time PSR-12 + `.tphp` formatter. See [Formatter (`tphp fmt`)](/lang/docs/toolchain/formatter). |
 | **`tphp check [options] [paths...] [-- <args>]`** | Run static analysis (PHPStan today; Psalm & Mago planned) via multi-line shadow PHP with exact clickable `.tphp:line` reporting. |
@@ -65,7 +65,7 @@ vendor/bin/tphp run src/script.tphp
 
 ## Static Analysis (`tphp check`)
 
-`tphp check` lets you run battle-tested PHP static analysis directly against `.tphp` and `.php` files **without giving up 1-to-1 line numbers in runtime/AOT builds**.
+`tphp check` lets you run PHP static analysis against `.tphp` and `.php` files **without giving up 1-to-1 line numbers in runtime/AOT builds**.
 
 ```bash
 vendor/bin/tphp check                            # Auto-detects analyzer & config
@@ -84,21 +84,22 @@ vendor/bin/tphp check app -- --level=8           # Pass raw analyzer flags after
 | Flag | Behavior |
 | :--- | :--- |
 | **`--tool=auto\|phpstan`** | Select the analyzer (`auto` prefers a tool with a matching config file, then first installed binary). |
-| **`--format=text\|json\|github`** | `text` (default): rounded-card TUI grouped per file with clickable `path:line[:col]` links and a `Paths` line. `json`: normalized `{ tool, ok, diagnostics }`. `github`: GitHub Actions `::error` / `::warning` workflow commands for PR diffs (prints nothing when clean). |
+| **`--format=text\|json\|github`** | `text` (default): rounded-card TUI grouped per file with clickable `path:line[:col]` links, `Paths` summary, and timing. `json`: normalized `{ tool, ok, diagnostics }`. `github`: GitHub Actions `::error` / `::warning` workflow commands for PR diffs (prints nothing when clean). |
 | **`--no-progress`** | Disables the live `stderr` progress bar and spinner. Auto-disabled on `--format=json\|github`, `CI=1`, `TERM=dumb`, non-TTY pipes, and non-VT100 Windows consoles. |
 | **`--shadow-dir=dir`** | Override the isolated scratch directory (defaults to `<tmp>/tphp-check-<hash>`, separate from `tphp lsp`'s `tphp-lsp-<hash>`). |
-| **`--fresh`** | Safely deletes and rebuilds the scratch directory before syncing. |
-| **`[paths...]`** | Optional explicit files/directories (`.tphp` paths map to their shadow `.php` counterparts). Non-existent targets fail fast with a clean error before invoking the analyzer. |
+| **`--fresh`** | Safely deletes and rebuilds the scratch directory (preserving symlinked/NTFS-junction `vendor/` targets) before syncing. |
+| **`[paths...]`** | Optional explicit files/directories (`.tphp` paths map to their shadow `.php` counterparts). Non-existent targets fail fast with a clean error before syncing. |
 | **`-- <extra-args>`** | Forwarded verbatim to the underlying analyzer (for example, `-- --level=8 --memory-limit=1G`). |
 
 ### How `ShadowChecker` Works
 
-1. **Isolated shadow workspace:** Mirrors `composer.json`, `composer.lock`, `vendor/` (symlink or unprivileged Windows NTFS junction), handwritten `.php` files, `*.stub` files, and `lspMode: true` expanded multi-line `.tphp` → `.php` files inside `<tmp>/tphp-check-<hash>`, pruning stale deleted files and skipping top-level `storage/`, `var/`, and `cache/` directories.
-2. **Transitive ancestor invalidation & strict `TranspileError` pre-check:** Reuses `HierarchySymbolScanner::extractFileRelations()` so edits to `.tphp` or `.php` ancestors refresh child shadow files automatically. Checked `.tphp` files containing `TranspileError`s fail immediately with exact line/column locations instead of feeding broken PHP to the analyzer.
-3. **Config mirroring & `.tphp` baseline support:** **Copies** (never symlinks) `*.neon`, `*.neon.dist`, `psalm.xml*`, and `mago.toml` files into `$shadowRoot` so relative `paths:`, `includes:`, and `bootstrapFiles:` resolve inside the shadow workspace. `PhpStanAdapter` supports `phpstan.neon`, `phpstan.neon.dist`, and `phpstan.dist.neon`, and rewrites `.tphp` → `.php` inside shadow copies of NEON `path:`, `paths:` (block & inline `[...]`), `excludePaths:` (`analyse:` / `analyseAndScan:`), `scanFiles:`, and `bootstrapFiles:` entries, so `phpstan-baseline.neon` and `ignoreErrors` work with native `.tphp` paths while leaving your real config files, comments, `message:` patterns, and `fileExtensions` untouched.
-4. **Honest `Paths` display & lazy `SourceMap` remapping:** Displays explicit CLI targets or resolved `parameters.paths` (supporting `--configuration` / `-c`, `includes:` merging, and `paths!:` overrides) right under the header on both `PASS` and `FAIL` so a green run never hides a misconfigured folder. Computes `SourceMap` lazily **only for `.tphp` files that report diagnostics**, using `relocations()` when the analyzer omits columns so errors on hoisted `@template`, `@param`, `@return`, `@var`, and `@phpstan-type` lines map back to the exact `.tphp` line.
-5. **Checks `.php` and `.tphp` together:** Plain `.php` files are analyzed alongside `.tphp` files and reported under their real relative `.php` paths. Because `tphp check` delegates directly to PHPStan, it immediately inherits your existing PHPStan ecosystem (`Larastan`, `phpstan-symfony`, `phpstan-doctrine`, `phpstan-phpunit`, baselines, and strict rules).
-6. **Clean error output:** Keeps `file.tphp:line[:col]` uninterrupted in a single ANSI span so Ctrl+Click / Cmd+Click jumps straight to that line in VS Code, PhpStorm, Windows Terminal, iTerm2, Ghostty, and WezTerm, and scrubs internal temporary shadow directory prefixes from raw analyzer errors.
+1. **No silent level-`0` surprises:** If no static analyzer is installed, or if no analyzer config (`phpstan.neon`, `phpstan.neon.dist`, `phpstan.dist.neon`, or `--configuration`/`-c`) and no explicit CLI paths are given, `tphp check` fails fast before creating a shadow directory with an actionable install or `phpstan.neon` / `-- --level=max` command hint (avoiding misleading level-`0` `PASS` results on broken generic or refinement types).
+2. **Isolated, versioned shadow workspace:** Mirrors `composer.json`, `composer.lock`, `vendor/` (symlink or unprivileged Windows NTFS junction), handwritten `.php` files, `*.stub` files, and `lspMode: true` expanded multi-line `.tphp` → `.php` files inside `<tmp>/tphp-check-<hash>`. Prunes deleted shadow files, skips top-level `storage/`, `var/`, and `cache/`, and tracks `.tphp-version` (`Transpiler::CACHE_VERSION`) so upgrades automatically refresh stale shadow files.
+3. **Transitive ancestor invalidation & strict `TranspileError` pre-check:** Reuses `HierarchySymbolScanner::extractFileRelations()` so edits to `.tphp` or `.php` ancestors refresh child shadow files automatically. Checked `.tphp` files containing `TranspileError`s fail immediately with exact line/column locations instead of feeding broken PHP to the analyzer.
+4. **Config mirroring & `.tphp` baseline support:** **Copies** (never symlinks) `*.neon`, `*.neon.dist`, `psalm.xml*`, and `mago.toml` files into `$shadowRoot` so relative `paths:`, `includes:`, and `bootstrapFiles:` resolve inside the shadow workspace. `PhpStanAdapter` supports `phpstan.neon`, `phpstan.neon.dist`, and `phpstan.dist.neon`, and rewrites `.tphp` → `.php` inside shadow copies of NEON `path:`, `paths:` (block & inline `[...]`), `excludePaths:` (`analyse:` / `analyseAndScan:`), `scanFiles:`, and `bootstrapFiles:` entries, so `phpstan-baseline.neon` and `ignoreErrors` work with native `.tphp` paths while leaving your real config files, comments, `message:` patterns, and `fileExtensions` untouched.
+5. **Honest `Paths` display & lazy `SourceMap` remapping:** Displays explicit CLI targets or resolved `parameters.paths` (supporting `--configuration` / `-c`, `includes:` merging, and `paths!:` overrides) right under the header on both `PASS` and `FAIL`. Computes `SourceMap` lazily **only for `.tphp` files that report diagnostics**, using `relocations()` when the analyzer omits columns so errors on hoisted `@template`, `@param`, `@return`, `@var`, `@phpstan-type`, and `@phpstan-self-out` (`mutates`) lines map back to exact `.tphp` lines.
+6. **Checks `.php` and `.tphp` together:** Plain `.php` files are analyzed alongside `.tphp` files and reported under their real relative `.php` paths. Because `tphp check` delegates directly to PHPStan, it immediately inherits your existing PHPStan ecosystem (`Larastan`, `phpstan-symfony`, `phpstan-doctrine`, `phpstan-phpunit`, baselines, and strict rules).
+7. **Clickable output & scrubbed errors:** Keeps `file.tphp:line[:col]` uninterrupted in a single ANSI span so Ctrl+Click / Cmd+Click jumps straight to that line in VS Code, PhpStorm, Windows Terminal, iTerm2, Ghostty, and WezTerm, and scrubs internal temporary shadow directory prefixes (including Windows mixed slashes/casing) from raw analyzer errors.
 
 ### Static-Only (Erased), Hybrid, or Dual Enforcement
 
@@ -114,7 +115,7 @@ Because Phase 1 always lowers `.tphp` to valid PHP 8.3+ hints + standard PHPDocs
 
 * **PHPStan adapter shipped today; Psalm & Mago planned:** `ShadowChecker` is static-analyzer-agnostic via `AnalyzerAdapter`; `PsalmAdapter` and `MagoAdapter` are on the post-v0.1 roadmap.
 * **`--generate-baseline` not yet wrapped:** Running `tphp check -- --generate-baseline` writes inside `$shadowRoot` rather than your project root.
-* **Inline/custom `ignoreErrors` paths outside standard NEON keys:** Block-style `path:` / `paths:` / `excludePaths:` / `scanFiles:` / `bootstrapFiles:` and inline `[...]` lists are rewritten automatically; inline NEON map items (e.g. `- { message: '...', path: '...' }`) are not rewritten.
+* **Inline NEON map entries:** Block-style `path:` / `paths:` / `excludePaths:` / `scanFiles:` / `bootstrapFiles:` and inline `[...]` lists rewrite `.tphp` → `.php` automatically; inline NEON map items (e.g. `- { message: '...', path: '...' }`) are not rewritten.
 
 ## Ahead-of-Time Builds (`tphp build`)
 
@@ -286,11 +287,14 @@ vendor/bin/tphp bridge:remove --no-composer-update         # Only delete the bri
 vendor/bin/tphp clean                  # Cleans configured out_dir ('dist' by default)
 vendor/bin/tphp clean --out=build/php  # Cleans custom isolated out_dir
 vendor/bin/tphp clean --side-by-side   # Cleans side-by-side compiled + orphaned @tphp-generated files
+vendor/bin/tphp clean --shadow         # Removes current project's tphp-lsp-* & tphp-check-* shadow dirs
+vendor/bin/tphp clean --shadow --all   # Removes all managed tphp-lsp-* & tphp-check-* shadow dirs in temp
 ```
 
 * Deletes generated `.php` artifacts (including `dist/autoload.php` in isolated mode, and orphaned `/* @tphp-generated */` files whose `.tphp` source was deleted in side-by-side mode) while leaving handwritten `.php` files untouched.
 * Checks directory emptiness before `rmdir()` and rejects missing/empty `-o`/`--out=` values or conflicting `--side-by-side` + `--out`/`-o`.
 * `Builder::assertSafeCleanDir()` refuses unsafe isolated `--out` targets pointing at the filesystem root, project root, parent directories, `vendor/`, or configured user/extension source roots.
+* `--shadow` (plus optional `--all`) uses `ShadowWorkspace::deleteDirectorySafe()` to remove temporary `<tmp>/tphp-lsp-<hash>` and `<tmp>/tphp-check-<hash>` directories safely while unlinking symlinks and removing Windows NTFS junctions (`vendor/`) without ever traversing into real project files. Cannot be combined with `--out`/`-o` or `--side-by-side` (and `--all` requires `--shadow`).
 
 ## Post-Build Hooks (`AfterBuildHook`)
 

@@ -149,6 +149,8 @@ No. `FmtCommand` passes `includeExtensions: false` so third-party extension `lan
 * **Red errors:** Exact-range `.tphp` structural errors (`duplicate_template_parameter`, `duplicate_type_alias`, `cyclic_type_alias`, syntax/lowering errors, all also enforced as `TranspileError` on `tphp run` / `tphp build`), PHP syntax errors, missing arguments (`argument_count_mismatch`), and unknown named arguments (`unknown_named_argument`).
 * **Yellow warnings:** `GenericArityChecker` (including static class-template bindings, conservative instance-method checks, and `vendor/composer/installed.json`), `UnusedTemplateChecker`, `TphpStructureChecker` (`shadowed_template_parameter`, `unknown_imported_type_alias`), and undefined variables/classes/functions/members (suppressing false positives on in-scope aliases and TypePHP refinements).
 
+`F2` Rename (`textDocument/prepareRename` & `textDocument/rename`) is enabled whenever the upstream LSP supports `renameProvider`, while live static type inference runs via `vendor/bin/tphp check`.
+
 ### Can I use `.tphp` with erased generics only (zero runtime overhead)?
 
 Yes. Even with `'enabled' => false` in `typephp.php` (and both `typephp/lang` and `typephp/typephp` in `require-dev`), Phase 1 still lowers `.tphp` to valid PHP 8.3+ native hints and standard PHPDoc annotations:
@@ -157,7 +159,7 @@ Yes. Even with `'enabled' => false` in `typephp.php` (and both `typephp/lang` an
 * **Hybrid:** `'enabled' => true` in dev/tests + `tphp check` in CI, with both packages in `require-dev` so production executes native PHP 8.3+ hints only.
 * **Full (static + runtime):** `tphp check` in CI + `typephp/typephp` in `require` for live `\WeakMap` reified generics, refinements, shapes, `out` params, and `mutates` typestates in production.
 
-*(Note: `mutates` emits `@phpstan-self-out` everywhere so PHPStan checks typestate transitions on the call target variable, and `@param-out` works natively. Only `@template-bind` call-site overrides and cross-alias heap mutations remain runtime-only.)*
+*(Note: `mutates` emits `@phpstan-self-out` everywhere so PHPStan tracks typestate transitions on the call target variable, and `@param-out` works natively. Only `@template-bind` call-site overrides and cross-alias heap mutations remain runtime-only.)*
 
 ### How do I run PHPStan, Psalm, or Mago on `.tphp` files?
 
@@ -172,4 +174,17 @@ vendor/bin/tphp check --no-progress      # Disable transient stderr progress bar
 
 Because default runtime and AOT `tphp build` output squishes multiple `@tags` onto one line to keep 1-to-1 line numbers (which line-oriented PHPDoc parsers do not split), `tphp check` compiles `.tphp` files with `lspMode: true` multi-line PHPDocs into an isolated `<tmp>/tphp-check-<hash>` directory, copies `phpstan.neon` / `phpstan.neon.dist` / `phpstan-baseline.neon` (rewriting `.tphp` → `.php` on shadow copies only), analyzes both `.tphp` and plain `.php` files together (inheriting Larastan, `phpstan-symfony`, `phpstan-doctrine`, etc.), and remaps every finding back to clickable `file.tphp:line` locations via `SourceMap`.
 
+If neither a `phpstan.neon*` config nor explicit CLI paths are provided, `tphp check` fails fast with an actionable setup hint instead of silently running at PHPStan level `0`.
+
 You can also invoke `vendor/bin/tphp check` from CI or a `lang.hooks.after_build` handler (`AfterBuildHook`). See [Static Analysis (`tphp check`)](/lang/docs/toolchain/cli-and-builds#static-analysis-tphp-check).
+
+### Where do `tphp lsp` and `tphp check` store temporary files, and how do I clean them?
+
+They maintain separate persistent scratch workspaces in your OS temp directory (`<tmp>/tphp-lsp-<hash>` and `<tmp>/tphp-check-<hash>`), linking `vendor/` via symlinks or Windows NTFS junctions for fast incremental `mtime` checks and auto-refreshing via `.tphp-version` whenever `Transpiler::CACHE_VERSION` bumps on upgrade.
+
+To remove them safely without ever recursing into real `vendor/` directories:
+
+```bash
+vendor/bin/tphp clean --shadow        # Current project's shadow workspaces
+vendor/bin/tphp clean --shadow --all  # All managed shadow workspaces in temp
+```

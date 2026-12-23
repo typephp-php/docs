@@ -72,7 +72,7 @@ If not found (and auto-download is enabled), `BackendInstaller` downloads the ma
 
 `typephp/lang` runs a **100% regex-free** Volar-style stdio proxy (`ProxyServer`) over `phpantom_lsp`. `ShadowWorkspace`, `UriMapper`, and `ComposerProjectIndex` keep your git working tree clean:
 
-* Mirrors `composer.json`, `composer.lock`, `vendor/` (falling back to unprivileged **NTFS junctions** via `mklink /J` on Windows without Admin or Developer Mode), handwritten `.php` symlinks, and `lspMode: true` compiled `.tphp` to `.php` files inside canonicalized `/tmp/tphp-lsp-<hash>`.
+* Mirrors `composer.json`, `composer.lock`, `vendor/` (falling back to unprivileged **NTFS junctions** via `mklink /J` on Windows without Admin or Developer Mode), handwritten `.php` symlinks, and `lspMode: true` compiled `.tphp` to `.php` files inside canonicalized `/tmp/tphp-lsp-<hash>`. Stamps `.tphp-version` (`Transpiler::CACHE_VERSION`) inside the shadow directory so `typephp/lang` upgrades auto-refresh stale files, and supports `tphp clean --shadow` for safe cleanup.
 * Strips Windows verbatim extended-length URI prefixes (`//?/`, `/?/`, `///?/`, and percent-encoded backslashes) in `UriMapper::uriToPath()` and canonicalizes `sys_get_temp_dir()` so Go to Definition, References, and CodeLenses always map back to real project files rather than opening `%TEMP%` shadow copies.
 * Ignores `dist/` and `build/` in `SKIP_DIRS`, so AOT build directories never pollute LSP indexing, completions, or hover resolution.
 * Uses lossless `{}` vs. `[]` JSON-RPC framing (`JsonRpcTransport`).
@@ -100,8 +100,12 @@ If not found (and auto-download is enabled), `BackendInstaller` downloads the ma
 * Deduplicates `@param`/`@param-out`/`@return` descriptions individually against non-header upstream lines (ignoring `**template**`, `**$var**`, and `**return**` header pills), filters stale cached upstream descriptions against the live unsaved source docblock, and preserves live instantiated generic pills and Composer package badges.
 * Passes local variables, internal PHP symbols, and unrecognized hovers through untouched.
 
-## CodeLens, Formatting & Passthrough
+## Rename (`F2`), CodeLens, Formatting & Passthrough
 
+* **Safe `F2` / `Shift+F6` rename refactoring (`prepareRename` & `rename`):** Enabled whenever the upstream PHP LSP advertises `renameProvider`. `ProxyServer` translates `textDocument/prepareRename` and `textDocument/rename` positions into shadow coordinates and safely remaps both `changes` and `documentChanges` (`TextDocumentEdit` and `RenameFile` ops) back to real `.tphp` and `.php` URIs:
+  * Preserves the client's `clientVersion` on open `TextDocumentEdit`s (never leaking probe-bumped `upstreamVersion`), and preserves `.tphp` extensions on PSR-4 `RenameFile` operations.
+  * Drops edits inside synthetic generated-only PHP spans via `SourceMap::isSyntheticInsertion()` (such as auto-captured `use ($count)`, synthetic `@var` names, or lowered `mixed`), while resolving transformed expressions like `(Dog) => list<Dog>` via `SourceMap::findRelocationContaining()`.
+  * Verifies `substr($source, $start, $len) === $genSlice` before keeping any `.tphp` edit and deduplicates overlapping spans (such as a parameter signature plus its `@param` tag) so `.tphp` files are never corrupted.
 * **CodeLens remapping:** Remaps `editor.action.showReferences` arguments (`arguments[0]` URI, `arguments[1]` position, `arguments[2]` locations array) back to real `.tphp` URIs and positions on both `textDocument/codeLens` and `codeLens/resolve`, and drops empty or commandless lenses.
 * **Native formatting:** Serves `textDocument/formatting` and `textDocument/rangeFormatting` directly via `Formatter` using minimal line-diff LSP `TextEdit`s without forwarding upstream.
 * **Generic passthrough:** Rewrites URIs and UTF-16 ranges across requests such as `documentHighlight`, `callHierarchy/*`, and `foldingRange`.
@@ -122,6 +126,6 @@ All four `.tphp` linters share `TphpWalker`, a single recursive-descent `.tphp` 
 
 ## Current LSP Limitations
 
-* **Disabled LSP capabilities:** `renameProvider` (`F2` rename across shadow files), `codeActionProvider` (quick fixes), `semanticTokensProvider`, and `inlayHintProvider` are disabled by default.
+* **Disabled LSP capabilities:** `codeActionProvider` (quick fixes), `semanticTokensProvider`, and `inlayHintProvider` are disabled by default. `renameProvider` tracks upstream PHP symbol renaming (`classes`, `methods`, `properties`, `functions`, `variables`), while renaming `.tphp`-specific `<T>` template parameters or `type` / `import type` alias declarations directly depends on upstream PHPDoc rename support.
 * **Conservative `GenericArityChecker` & `TphpStructureChecker` exclusions:** To guarantee zero false positives, arity checking bails out silently on internal PHP/SPL/extension symbols (and `.stub` files), unresolved symbols or receivers, dynamic member/variable calls (`$obj->$m<T>()`, `$fn<T>()`), branched or conditional variable reassignments, `__call` / `__callStatic`, `@method`, and `import type` aliases. Likewise, `unknown_imported_type_alias` bails out silently whenever the `from` target cannot be located on disk or in open buffers.
 * **`.stub` hover enrichment:** `HoverEnricher` enriches userland and vendor `.php` / `.tphp` source files; `.stub` declaration files (see [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs)) are not currently parsed for hover enrichment.
