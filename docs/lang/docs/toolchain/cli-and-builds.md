@@ -75,6 +75,8 @@ vendor/bin/tphp check app -- --level=max         # Forward raw flags after `--`
 
 See the dedicated [Static Analysis (`tphp check`)](/lang/docs/toolchain/static-analysis) guide for all flags, the three enforcement modes (erased static-only / hybrid / full runtime), NEON rewriting rules, static-vs-runtime parity, and CI workflow examples.
 
+> Note that `tphp check` analyzes plain `.php` and `.tphp` files equally, while `@template-bind`, inline unassigned `new Box<T>()`, and persistent typed-local reassignments remain runtime-only under PHPStan.
+
 ## Ahead-of-Time Builds (`tphp build`)
 
 ```bash

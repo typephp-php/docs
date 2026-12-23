@@ -23,6 +23,10 @@ vendor/bin/tphp check --shadow-dir=/tmp/tphp-sa  # Custom scratch directory
 vendor/bin/tphp check app -- --level=max         # Forward raw flags after `--`
 ```
 
+::: info Analyzes Plain `.php` and `.tphp` Files Equally
+`tphp check` is not limited to `.tphp` files. Plain `.php` files are mirrored into the same shadow workspace and analyzed side by side with `.tphp` files in one unified PHPStan pass, including cross-file calls in both directions (`.php` ↔ `.tphp`). Diagnostics in plain `.php` files are reported under their original relative `.php` paths untouched.
+:::
+
 ::: tip Zero Silent Level-`0` Runs
 If no static analyzer is installed, or if no config file (`phpstan.neon`, `phpstan.neon.dist`, `phpstan.dist.neon`, or `--configuration`/`-c`) and no explicit CLI paths are provided, `tphp check` fails fast **before** creating a shadow directory with an actionable install or `phpstan.neon` / `-- --level=max` hint rather than silently passing at level `0`.
 :::
@@ -102,7 +106,79 @@ Comments, `message:` regex patterns, `fileExtensions`, and unrelated keys remain
 | **Type aliases & imports** | `@phpstan-type`, `@phpstan-import-type` | Checked | Enforced |
 | **Out parameters (`out Type &$v`)** | `@param-out` (`mixed &$v`) | Checked | Enforced |
 | **Typestates (`mutates`)** | `@phpstan-self-out` | Checked on the call target variable | Enforced across **all shared aliases** in RAM |
-| **Call-site binding (`fn<T>()`, `new Box<T>()`)** | `@template-bind`, `@var` | Inferred statically (`@template-bind` is TypePHP-specific) | Enforced explicitly (incl. wildcard `*` slots) |
+| **Typed local variables (`Type $x = ...;`)** | `/** @var Type $x */ $x = ...;` | One-shot assertion/narrowing at the assignment site only (not persistent across reassignments) | Persistent contract across reassignment, compound ops, and destructuring |
+| **Assigned generic `new` (`$b = new Box<T>()`)** | `/** @var Box<T> $b */ $b = new Box();` | Recognized on `$b` as an inline `@var` tag | Prebound before `__construct()` executes |
+| **Unassigned / inline generic `new` (`foo(new Box<T>())`)** | `/** @var Box<T> */ new Box()` | **Ignored** (PHPStan only reads `@var` on assignments/properties/standalone vars) | Prebound before `__construct()` executes |
+| **Call-site binding (`fn<T>()`, `$o->m<T>()`, FCCs)** | `/** @template-bind <T> */` | **Ignored** (falls back to PHPStan's normal argument inference) | Enforced explicitly (incl. wildcard `*` slots) |
+
+## PHPStan-Specific Limitations & Workarounds
+
+Because `tphp check` delegates directly to PHPStan using standard PHPDoc tags, three `.tphp` constructs behave differently under PHPStan than under TypePHP's runtime engine:
+
+### 1. Explicit Call-Site Generics (`@template-bind`) Are Ignored
+
+TypePHP lowers call-site bindings on functions, methods, static calls, closures, and generic first-class callables to the TypePHP-specific `@template-bind` tag:
+
+```tphp
+// .tphp
+emptyBox<Dog>();
+$box->map<string>($fn);
+$id = id<positive-int>(...);
+
+// Emitted PHP (expanded in tphp check)
+/** @template-bind <Dog> */
+emptyBox();
+$box-> /** @template-bind <string> */ map($fn);
+$id = (static fn (mixed ...$__tphpArgs): mixed => /** @template-bind <positive-int> */ id(...$__tphpArgs));
+```
+
+PHPStan does not recognize `@template-bind`, so those explicit `<...>` arguments are ignored. PHPStan falls back strictly to normal argument/context-based generic inference (for example, `id<positive-int>(-5)` is inferred from `-5` rather than rejected against `positive-int`, and `emptyBox<Dog>()` stays unresolved unless captured into a typed variable, property, or return slot).
+
+* **Workaround:** Assign factory results to a typed local (`Box<Dog> $box = emptyBox<Dog>();`), type the enclosing function's parameter/return signature, or rely on `typephp/typephp` runtime enforcement for explicit `@template-bind` checks.
+
+### 2. Unassigned / Inline Generic `new Box<T>(...)` Annotations Are Ignored
+
+When a generic `new` expression is **assigned straight to a variable** (`$b = new Box<int>(1);`), `.tphp` emits `/** @var Box<int> $b */ $b = new Box(1);`, which PHPStan understands.
+
+However, when `new Box<T>(...)` appears **inline without a variable assignment** (function arguments, `return` statements, chained dereferences, bare `new Box<int>;`, or property defaults), `.tphp` emits an inline unnamed `@var`:
+
+```tphp
+// .tphp
+consume(new Box<Dog>(new Dog()));
+return new Box<positive-int>(1);
+$val = new Box<int>(1)->get();
+
+// Emitted PHP
+consume(/** @var Box<Dog> */ new Box(new Dog()));
+return /** @var Box<positive-int> */ new Box(1);
+$val = (/** @var Box<int> */ new Box(1))->get();
+```
+
+PHPStan only supports `@var` on variable assignments, properties, and standalone variable statements, not inline on arbitrary expressions. As a result, PHPStan ignores the inline `/** @var ... */` and infers generics purely from constructor arguments (meaning `new Box<Dog>()` with no arguments stays unresolved, and `new Box<positive-int>(-5)` is inferred as `Box<-5>` rather than failing against `positive-int`).
+
+* **Workaround:** Assign to a local variable first when PHPStan needs the explicit generic argument:
+
+```tphp
+$box = new Box<Dog>(new Dog());
+consume($box);
+```
+
+### 3. Typed Local Variables Are Treated as One-Shot `@var` Assertions, Not Persistent Contracts
+
+At runtime, TypePHP treats `positive-int $x = 1;` as a persistent lexical variable contract across subsequent assignments (`$x = -5;` throws a `TypeError`).
+
+PHPStan, however, treats the emitted `/** @var Type $x */ $x = ...;` tag as a **one-shot type assertion / narrowing cast** at that single assignment point:
+
+```tphp
+positive-int $count = getCount(); // Emits: /** @var positive-int $count */ $count = getCount();
+$count = -5;                      // PHPStan accepts this! It simply re-infers $count as -5.
+$count = 'oops';                  // PHPStan accepts this too until a downstream consumer expects int.
+```
+
+* By default, PHPStan only validates an inline `@var` tag against the **native** type of the RHS expression (and against PHPDoc types too when `reportWrongPhpDocTypeInVarTag: true` is enabled in `phpstan.neon`). In PHPStan's model, `@var` is meant for narrowing/overriding an expression's type at that line, PHPStan **trusts** it and does **not** persist it as an invariant across later reassignments.
+* For uninitialized declarations (`positive-int $count;`, emitted as `/** @var positive-int $count */ null;`), PHPStan sees a standalone `@var` before `null;` and does not bind later assignments to `positive-int`.
+
+* **Workaround:** Use typed **parameters**, **return types**, and **class properties** for contracts PHPStan must enforce everywhere, or keep `typephp/typephp` enabled in dev/tests (Hybrid / Full mode) to enforce persistent local variable contracts at runtime.
 
 ## Output Formats & CI Integration
 
@@ -178,6 +254,8 @@ vendor/bin/tphp clean --shadow --all  # All managed tphp-lsp-* & tphp-check-* di
 ```
 
 ## Current Limitations & Roadmap
+
+For `.tphp`-specific semantic differences under PHPStan, see [PHPStan-Specific Limitations & Workarounds](#phpstan-specific-limitations-workarounds) above.
 
 * **PHPStan adapter shipped today; Psalm & Mago planned:** `ShadowChecker` is analyzer-agnostic via `AnalyzerAdapter` (`src/Internal/Check/AnalyzerAdapter.php`). `PsalmAdapter` and `MagoAdapter` are on the post-v0.1 roadmap.
 * **`--generate-baseline` not yet redirected:** Running `tphp check -- --generate-baseline` currently writes inside `$shadowRoot` rather than your project root.
