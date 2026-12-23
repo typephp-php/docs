@@ -95,7 +95,31 @@ Both non-promoted and promoted constructor property defaults are transpiled usin
 
 * **Covariant `{ get; }` overrides:** Narrowed native hints are preserved (for example, `mixed` to `int`).
 * **Invariant `mixed` or template ancestor properties:** Overriding property hints (and their `set(...)` parameter hints) erase to `mixed` while emitting full `@var` and `@param` tags.
-* **Untyped ancestor properties:** When overriding an untyped property (`public $untyped;`), the native PHP hint is stripped completely (`/** @var positive-int */ public $untyped;`, or `public $item` on promoted constructor properties with `@param`), matching PHP's rule forbidding native types on subclasses of untyped properties.
+* **Untyped ancestor properties (including `vendor/` frameworks like Laravel Eloquent):** When overriding an untyped property (`protected $fillable = [];`, including properties defined inside ancestor traits like `GuardsAttributes`), `HierarchySymbolScanner` walks `ClassLoader::getRegisteredLoaders()`, `spl_autoload_functions()`, and Reflection, even when Composer's `ClassLoader` is wrapped (e.g. Symfony `DebugClassLoader`) and regardless of `'exclude' => ['vendor/**']`, and **strips the native PHP hint completely** while keeping the `@var` contract. Plain native types (like `protected array $casts = [];`) are stripped the same way.
+* **Multi-property declarations:** Comma-separated declarations (such as `protected list<string> $custom = ['a', 'b'], $fillable = [];`) inspect invariance across **every** property name in the declaration (`'untyped'` takes precedence over `'mixed'`), skipping safely past commas inside default expressions.
+* **Automatic rebuild on `vendor/` updates:** During incremental `tphp build`, external `.php` ancestors (and their traits) are content-hashed in `.tphp-build-manifest.json` (`external_ancestors`), so a `composer update` that changes an ancestor's property or method signature automatically recompiles affected `.tphp` subclasses.
+
+#### Example: Laravel Eloquent `Model::$fillable` & `Model::$casts`
+
+```tphp:line-numbers
+class User extends \Illuminate\Database\Eloquent\Model
+{
+    protected list<string> $fillable = ['name', 'email'];
+    protected array $casts = ['meta' => 'array'];
+}
+
+// Emitted PHP (zero fatal inheritance error; @var enforced by TypePHP & PHPStan):
+class User extends \Illuminate\Database\Eloquent\Model
+{
+    /** @var list<string> */ protected $fillable = ['name', 'email'];
+    /** @var array */ protected $casts = ['meta' => 'array'];
+}
+```
+
+::: info Two PHP Boundaries to Keep in Mind
+* **No `readonly` or asymmetric visibility on untyped overrides:** PHP requires a native type for `readonly` and `public private(set)` and forbids adding a native type when overriding an untyped parent property. Keep those modifiers for properties declared on your own class (or typed parents).
+* **Standalone traits:** Because a trait does not know which class will `use` it when transpiled independently, a trait property intended to override an untyped parent property (like `Model::$fillable`) should stay untyped with `/** @var list<string> */`.
+:::
 
 <TypePHPSnippet title="PropertyVariance.tphp" lang="tphp" default-view="source">
 

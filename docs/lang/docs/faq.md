@@ -105,6 +105,12 @@ PHP class and alias names cannot contain `-`. Instead of emitting invalid PHP or
 
 Yes. Add `.stub` files declaring PHPDoc contracts under `'stubs'` in `typephp.php` (zero C extensions or FFI required). `TypePHP` detects `Reflection::isInternal()` on stubbed PHP core, SPL (`ArrayObject`, `SplFixedArray`, `WeakMap`), native functions (`array_map`, `usort`, `array_push`), and loaded C extensions (`ext-json`, `ext-pdo`, `ext-redis`), and wraps matching call sites automatically while leaving unstubbed calls at native C speed. See [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs).
 
+### Won't adding types to Laravel properties like `protected list<string> $fillable` cause a PHP fatal error?
+
+No. `HierarchySymbolScanner` inspects ancestor classes and traits across `ClassLoader::getRegisteredLoaders()`, `spl_autoload_functions()`, and Reflection, even inside `vendor/` and even when Composer's `ClassLoader` is wrapped (like Symfony `DebugClassLoader`). When a property overrides an untyped parent property such as `Model::$fillable` or `Model::$casts` (including inside multi-property declarations like `$custom = [], $fillable = []`), `.tphp` strips the native PHP hint automatically and emits `/** @var list<string> */ protected $fillable = ...;`, keeping PHP, TypePHP, and PHPStan happy.
+
+Two PHP rules still apply: you cannot add `readonly` or asymmetric visibility (`private(set)`) when overriding an untyped parent property, and standalone traits meant to override untyped parent properties should use `/** @var ... */` without a native type. See [Property Variance & Override Compatibility](/lang/docs/syntax/properties-hooks-and-constants#property-variance-override-compatibility).
+
 ---
 
 ## Autoloading, Builds & Tooling
