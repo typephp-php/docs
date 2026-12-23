@@ -13,6 +13,23 @@ export interface RunResult {
 
 export interface TransformResult {
   transformedCode: string;
+  compiledPhp?: string;
+  isTphp?: boolean;
+}
+
+export interface TphpCompletionItem {
+  label: string;
+  kind: number;
+  detail: string;
+  insertText: string;
+  additionalEdits: Array<{ from: number; to: number; insert: string }>;
+}
+
+export interface TphpCompletionResult {
+  from: number;
+  to: number;
+  inTypePosition: boolean;
+  items: TphpCompletionItem[];
 }
 
 export interface LintResult {
@@ -23,7 +40,7 @@ export interface LintResult {
 }
 
 interface QueueItem {
-  action: 'RUN' | 'TRANSFORM' | 'LINT';
+  action: 'RUN' | 'TRANSFORM' | 'LINT' | 'FORMAT' | 'COMPLETE';
   payload: any;
   resolve: (val: any) => void;
   reject: (err: any) => void;
@@ -41,6 +58,7 @@ class TypePHPEngine {
   private isProcessing: boolean = false;
   private activeItem: QueueItem | null = null;
   private lintRevision: number = 0;
+  private completeRevision: number = 0;
   private runRevision: number = 0;
   private baseUrl: string = '/docs/';
   private cancelledRunIds: Set<number> = new Set();
@@ -80,7 +98,7 @@ class TypePHPEngine {
       try {
         listener(status, this.currentProgress);
       } catch (err) {
-        console.error('[TypePHPEngine StatusListener Error]', err);
+
       }
     }
   }
@@ -163,6 +181,32 @@ class TypePHPEngine {
               if (this.activeItem && this.activeItem.action === 'TRANSFORM') {
                 this.activeItem.resolve({
                   transformedCode: data.transformedCode,
+                  compiledPhp: data.compiledPhp,
+                  isTphp: data.isTphp,
+                });
+                this.activeItem = null;
+                this.isProcessing = false;
+                this.processNext();
+              }
+              break;
+            case 'FORMAT_RESULT':
+              if (this.activeItem && this.activeItem.action === 'FORMAT') {
+                this.activeItem.resolve(
+                  typeof data.formattedCode === 'string' ? data.formattedCode : this.activeItem.payload.code
+                );
+                this.activeItem = null;
+                this.isProcessing = false;
+                this.processNext();
+              }
+              break;
+
+            case 'COMPLETE_RESULT':
+              if (this.activeItem && this.activeItem.action === 'COMPLETE') {
+                this.activeItem.resolve({
+                  from: typeof data.from === 'number' ? data.from : 0,
+                  to: typeof data.to === 'number' ? data.to : 0,
+                  inTypePosition: Boolean(data.inTypePosition),
+                  items: Array.isArray(data.items) ? data.items : [],
                 });
                 this.activeItem = null;
                 this.isProcessing = false;
@@ -338,6 +382,46 @@ class TypePHPEngine {
       this.queue.push({
         action: 'TRANSFORM',
         payload: { code, config: cleanConfig, files: cleanFiles, activeFile },
+        resolve,
+        reject,
+      });
+      this.processNext();
+    });
+  }
+
+  public async format(code: string, activeFile: string = 'playground.tphp'): Promise<string> {
+    await this.init();
+    return new Promise((resolve, reject) => {
+      this.queue.push({
+        action: 'FORMAT',
+        payload: { code, activeFile },
+        resolve,
+        reject,
+      });
+      this.processNext();
+    });
+  }
+
+  public async complete(
+    code: string,
+    activeFile: string,
+    files: Record<string, string>,
+    line: number,
+    character: number
+  ): Promise<TphpCompletionResult> {
+    await this.init();
+    this.queue = this.queue.filter((item) => {
+      if (item.action === 'COMPLETE') {
+        item.resolve({ from: 0, to: 0, inTypePosition: false, items: [] });
+        return false;
+      }
+      return true;
+    });
+    const requestId = ++this.completeRevision;
+    return new Promise((resolve, reject) => {
+      this.queue.push({
+        action: 'COMPLETE',
+        payload: { code, activeFile, files: JSON.parse(JSON.stringify(files)), line, character, requestId },
         resolve,
         reject,
       });

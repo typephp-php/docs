@@ -1,17 +1,36 @@
 <template>
   <div class="file-tabs-bar" role="tablist" aria-label="Workspace files">
-    <div class="file-tabs-scroll">
+    <button
+      v-if="canScrollLeft"
+      type="button"
+      class="file-tabs-nav prev"
+      title="Scroll file tabs left"
+      aria-label="Scroll file tabs left"
+      @click="scrollTabs(-1)"
+    >
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+        <polyline points="15 18 9 12 15 6" />
+      </svg>
+    </button>
+
+    <div
+      ref="scrollRef"
+      class="file-tabs-scroll"
+      @scroll="updateScrollState"
+      @wheel="onTabsWheel"
+    >
       <div
         v-for="fileName in fileNames"
         :key="fileName"
+        :data-file="fileName"
         role="tab"
         :aria-selected="activeFile === fileName"
-        :draggable="fileName !== 'index.php' && editingFile !== fileName"
+        :draggable="editingFile !== fileName"
         :class="[
           'file-tab',
           {
             active: activeFile === fileName,
-            pinned: fileName === 'index.php',
+            entry: fileName === entryFile,
             dragging: draggedFile === fileName,
             'drop-before': dropTarget === fileName && dropSide === 'before',
             'drop-after': dropTarget === fileName && dropSide === 'after',
@@ -38,15 +57,17 @@
           @keydown.esc.prevent="cancelRename"
           @blur="commitRename"
         />
-        <span v-else class="file-tab-name" :title="fileName === 'index.php' ? 'Entry point (pinned)' : 'Drag to reorder · Double-click to rename'">
+        <span v-else class="file-tab-name" :title="fileName === entryFile ? 'Entry point (first runnable tab) · Drag to reorder · Double-click to rename' : 'Drag to reorder · Double-click to rename'">
           {{ fileName }}
         </span>
 
-        <span v-if="isStubFile(fileName)" class="file-tag stub">stub</span>
+        <span v-if="fileName === entryFile" class="file-tag main">main</span>
+        <span v-if="isTphpFile(fileName)" class="file-tag tphp">tphp</span>
+        <span v-else-if="isStubFile(fileName)" class="file-tag stub">stub</span>
         <span v-else-if="isVendorFile(fileName)" class="file-tag vendor">vendor</span>
 
         <button
-          v-if="fileName !== 'index.php' && editingFile !== fileName"
+          v-if="canDelete(fileName) && editingFile !== fileName"
           type="button"
           class="file-close-btn"
           title="Delete file"
@@ -60,7 +81,7 @@
       <button
         type="button"
         class="add-file-btn"
-        title="Add new PHP or .stub file"
+        title="Add new .tphp, .php, or .stub file"
         @click="$emit('add')"
       >
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -70,16 +91,32 @@
         <span class="add-file-label">New File</span>
       </button>
     </div>
+
+    <button
+      v-if="canScrollRight"
+      type="button"
+      class="file-tabs-nav next"
+      title="Scroll file tabs right"
+      aria-label="Scroll file tabs right"
+      @click="scrollTabs(1)"
+    >
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+        <polyline points="9 18 15 12 9 6" />
+      </svg>
+    </button>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick } from 'vue';
+import { ref, nextTick, watch, onMounted, onUnmounted } from 'vue';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   fileNames: string[];
   activeFile: string;
-}>();
+  entryFile?: string;
+}>(), {
+  entryFile: 'index.php',
+});
 
 const emit = defineEmits<{
   (e: 'select', fileName: string): void;
@@ -97,6 +134,88 @@ const draggedFile = ref<string | null>(null);
 const dropTarget = ref<string | null>(null);
 const dropSide = ref<'before' | 'after' | null>(null);
 
+const scrollRef = ref<HTMLDivElement | null>(null);
+const canScrollLeft = ref(false);
+const canScrollRight = ref(false);
+let resizeObserver: ResizeObserver | null = null;
+
+function updateScrollState() {
+  const el = scrollRef.value;
+  if (!el) {
+    canScrollLeft.value = false;
+    canScrollRight.value = false;
+    return;
+  }
+  canScrollLeft.value = el.scrollLeft > 2;
+  canScrollRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+}
+
+function scrollTabIntoView(container: HTMLElement, tabEl: HTMLElement) {
+  const cRect = container.getBoundingClientRect();
+  const tRect = tabEl.getBoundingClientRect();
+  if (tRect.left < cRect.left) {
+    container.scrollBy({ left: tRect.left - cRect.left - 8, behavior: 'smooth' });
+  } else if (tRect.right > cRect.right) {
+    container.scrollBy({ left: tRect.right - cRect.right + 8, behavior: 'smooth' });
+  }
+}
+
+function scrollTabs(direction: -1 | 1) {
+  const el = scrollRef.value;
+  if (!el) return;
+  const step = Math.max(160, Math.round(el.clientWidth * 0.6));
+  el.scrollBy({ left: direction * step, behavior: 'smooth' });
+}
+
+function onTabsWheel(e: WheelEvent) {
+  const el = scrollRef.value;
+  if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  if (delta === 0) return;
+  e.preventDefault();
+  el.scrollLeft += delta;
+  updateScrollState();
+}
+
+watch(() => props.fileNames, () => nextTick(updateScrollState), { deep: true });
+watch(() => props.activeFile, (active) => {
+  nextTick(() => {
+    const el = scrollRef.value;
+    if (!el) return;
+    for (const tab of el.querySelectorAll<HTMLElement>('.file-tab')) {
+      if (tab.dataset.file === active) {
+        scrollTabIntoView(el, tab);
+        break;
+      }
+    }
+    updateScrollState();
+  });
+});
+
+onMounted(() => {
+  nextTick(updateScrollState);
+  window.addEventListener('resize', updateScrollState);
+  if (scrollRef.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(updateScrollState);
+    resizeObserver.observe(scrollRef.value);
+  }
+});
+
+onUnmounted(() => {
+  window.removeEventListener('resize', updateScrollState);
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
+
+const isRunnableFile = (name: string) =>
+  !name.endsWith('.stub') && !name.endsWith('.stub.php') && !name.startsWith('vendor/');
+
+const canDelete = (name: string): boolean => {
+  if (props.fileNames.length <= 1) return false;
+  if (!isRunnableFile(name)) return true;
+  return props.fileNames.some((n) => n !== name && isRunnableFile(n));
+};
+
 function isStubFile(name: string): boolean {
   return name.endsWith('.stub') || name.endsWith('.stub.php');
 }
@@ -105,15 +224,19 @@ function isVendorFile(name: string): boolean {
   return name.startsWith('vendor/');
 }
 
+function isTphpFile(name: string): boolean {
+  return name.toLowerCase().endsWith('.tphp');
+}
 function getFileKind(name: string): string {
-  if (name === 'index.php') return 'entry';
+  if (name === props.entryFile) return 'entry';
   if (isStubFile(name)) return 'stub';
   if (isVendorFile(name)) return 'vendor';
+  if (isTphpFile(name)) return 'tphp';
   return 'php';
 }
 
 function onDragStart(event: DragEvent, fileName: string) {
-  if (fileName === 'index.php' || editingFile.value === fileName) {
+  if (editingFile.value === fileName) {
     event.preventDefault();
     return;
   }
@@ -129,12 +252,6 @@ function onDragOver(event: DragEvent, targetFile: string) {
   event.preventDefault();
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = 'move';
-  }
-
-  if (targetFile === 'index.php') {
-    dropTarget.value = 'index.php';
-    dropSide.value = 'after';
-    return;
   }
 
   const el = event.currentTarget as HTMLElement | null;
@@ -155,10 +272,10 @@ function onDragLeave(targetFile: string) {
 function onDrop(event: DragEvent, targetFile: string) {
   event.preventDefault();
   const dragged = draggedFile.value;
-  const side = targetFile === 'index.php' ? 'after' : dropSide.value;
+  const side = dropSide.value;
   resetDragState();
 
-  if (!dragged || dragged === 'index.php' || dragged === targetFile || !side) {
+  if (!dragged || dragged === targetFile || !side) {
     return;
   }
 
@@ -167,7 +284,6 @@ function onDrop(event: DragEvent, targetFile: string) {
   if (targetIdx === -1) return;
 
   let insertIdx = side === 'before' ? targetIdx : targetIdx + 1;
-  if (insertIdx < 1) insertIdx = 1;
   without.splice(insertIdx, 0, dragged);
 
   emit('reorder', without);
@@ -180,7 +296,6 @@ function resetDragState() {
 }
 
 function startRename(fileName: string) {
-  if (fileName === 'index.php') return;
   editingFile.value = fileName;
   renameDraft.value = fileName;
   nextTick(() => {
@@ -205,9 +320,9 @@ function commitRename() {
     .replace(/\.\.\//g, '')
     .replace(/\/+/g, '/');
 
-  if (!next || next === oldName || next === 'index.php') return;
-  if (!next.endsWith('.php') && !next.endsWith('.stub')) {
-    next += '.php';
+  if (!next || next === oldName) return;
+  if (!next.endsWith('.php') && !next.endsWith('.tphp') && !next.endsWith('.stub')) {
+    next += oldName.toLowerCase().endsWith('.tphp') ? '.tphp' : '.php';
   }
   if (props.fileNames.includes(next)) return;
 
@@ -240,8 +355,51 @@ defineExpose({ startRename });
   align-items: stretch;
   gap: 2px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
+}
+
+.file-tabs-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 26px;
+  padding: 0;
+  border: none;
+  background: var(--vp-c-bg-mute);
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  z-index: 2;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.file-tabs-nav.prev {
+  border-right: 1px solid var(--vp-c-divider);
+  box-shadow: 4px 0 8px -4px rgba(0, 0, 0, 0.18);
+}
+
+.file-tabs-nav.next {
+  border-left: 1px solid var(--vp-c-divider);
+  box-shadow: -4px 0 8px -4px rgba(0, 0, 0, 0.18);
+}
+
+@media (hover: hover) {
+  .file-tabs-nav:hover {
+    color: var(--vp-c-brand-1);
+    background: var(--vp-c-bg-soft);
+  }
+}
+
+@media (max-width: 640px) {
+  .file-tabs-nav {
+    width: 30px;
+  }
 }
 
 .file-tabs-scroll::-webkit-scrollbar {
@@ -267,11 +425,11 @@ defineExpose({ startRename });
   transition: color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
 }
 
-.file-tab:not(.pinned) {
+.file-tab:not(.entry) {
   cursor: grab;
 }
 
-.file-tab:not(.pinned):active {
+.file-tab:not(.entry):active {
   cursor: grabbing;
 }
 
@@ -326,6 +484,10 @@ defineExpose({ startRename });
   background: #818cf8;
 }
 
+.file-kind-dot.tphp {
+  background: #06b6d4;
+}
+
 .file-kind-dot.stub {
   background: #a855f7;
 }
@@ -340,6 +502,16 @@ defineExpose({ startRename });
   text-transform: uppercase;
   padding: 1px 4px;
   border-radius: 3px;
+}
+
+.file-tag.main {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.file-tag.tphp {
+  background: rgba(6, 182, 212, 0.15);
+  color: #06b6d4;
 }
 
 .file-tag.stub {

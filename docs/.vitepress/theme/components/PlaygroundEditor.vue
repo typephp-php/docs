@@ -1,7 +1,7 @@
 <template>
   <div class="playground-editor-wrapper">
     <div v-if="readOnly" class="xray-floating-badge">
-      Zero Line-Drift Optimized Transform Code (Read-Only)
+      {{ readOnlyBadge }}
     </div>
     <div ref="editorContainer" class="code-editor-element"></div>
   </div>
@@ -18,9 +18,11 @@ import { oneLight } from './scripts/theme-one-light';
 import { keymap, tooltips } from '@codemirror/view';
 import { useData } from 'vitepress';
 import { phpdocHighlighter } from './scripts/phpdoc-highlighter';
+import { tphpFullHighlighter } from './scripts/tphp-highlighter';
 import { phpdocKeymap } from './scripts/phpdoc-keymap';
 import {
   buildImportChangeForLine,
+  type TphpCompletionPayload,
   type WasmProjectSymbols,
 } from './scripts/php-symbol-index';
 import { createPhpdocAutocomplete } from './scripts/phpdoc-autocomplete';
@@ -51,18 +53,28 @@ export interface EditorDiagnostic {
 const props = withDefaults(defineProps<{
   modelValue: string;
   readOnly?: boolean;
+  readOnlyBadge?: string;
   fontSize?: number;
   projectFiles?: Record<string, string>;
   activeFile?: string;
   diagnostics?: EditorDiagnostic[];
   wasmSymbols?: WasmProjectSymbols | null;
+  tphpComplete?: (
+    code: string,
+    activeFile: string,
+    files: Record<string, string>,
+    line0: number,
+    utf16Col: number
+  ) => Promise<TphpCompletionPayload>;
 }>(), {
   readOnly: false,
+  readOnlyBadge: 'Zero Line-Drift Optimized Transform Code (Read-Only)',
   fontSize: 13.5,
   projectFiles: undefined,
   activeFile: undefined,
   diagnostics: () => [],
   wasmSymbols: null,
+  tphpComplete: undefined,
 });
 
 const emit = defineEmits<{
@@ -77,6 +89,12 @@ let view: EditorView | null = null;
 let flashTimer: ReturnType<typeof setTimeout> | null = null;
 const themeCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
+const languageCompartment = new Compartment();
+const highlighterCompartment = new Compartment();
+const isActiveTphp = () => Boolean(props.activeFile?.toLowerCase().endsWith('.tphp'));
+const tphpLanguageSupport = EditorState.languageData.of(() => [
+  { commentTokens: { line: '//', block: { open: '/*', close: '*/' } } },
+]);
 const { isDark } = useData();
 
 const baseTheme = EditorView.theme({
@@ -107,6 +125,8 @@ const baseTheme = EditorView.theme({
   '.cm-php-property, .cm-php-property *': { color: '#cbd3dd !important', fontWeight: '500 !important' },
   '.cm-phpdoc-primitive, .cm-phpdoc-primitive *': { color: '#56b6c2 !important', fontWeight: '600 !important', fontStyle: 'normal !important' },
   '.cm-php-keyword, .cm-php-keyword *': { color: '#c678dd !important', fontWeight: '600 !important' },
+  '.cm-php-comment, .cm-php-comment *': { color: '#5c6370 !important', fontStyle: 'italic !important' },
+  '.cm-php-const, .cm-php-const *': { color: '#d19a66 !important', fontWeight: '600 !important' },
 });
 
 onMounted(() => {
@@ -150,12 +170,13 @@ onMounted(() => {
         },
       }),
       linter(null),
-      php(),
-      phpdocHighlighter,
+      languageCompartment.of(isActiveTphp() ? tphpLanguageSupport : php()),
+      highlighterCompartment.of(isActiveTphp() ? tphpFullHighlighter : phpdocHighlighter),
       createPhpdocAutocomplete(() => ({
         files: props.projectFiles,
         activeFile: props.activeFile,
         wasmSymbols: props.wasmSymbols,
+        completeTphp: props.tphpComplete,
       })),
       createPhpdocGotoDefinition(
         () => ({
@@ -200,6 +221,18 @@ watch(isDark, (newDark) => {
 watch(() => props.fontSize, () => {
   if (view) {
     view.requestMeasure();
+  }
+});
+
+watch(() => props.activeFile, () => {
+  if (view) {
+    const tphp = isActiveTphp();
+    view.dispatch({
+      effects: [
+        languageCompartment.reconfigure(tphp ? tphpLanguageSupport : php()),
+        highlighterCompartment.reconfigure(tphp ? tphpFullHighlighter : phpdocHighlighter),
+      ],
+    });
   }
 });
 
@@ -500,6 +533,17 @@ defineExpose({
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-primitive),
 :root:not(.dark) .playground-editor-wrapper :deep(.cm-phpdoc-primitive) * {
   color: #0184bc !important;
+  font-weight: 600 !important;
+}
+
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-comment),
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-comment) * {
+  color: #a0a1a7 !important;
+  font-style: italic !important;
+}
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-const),
+:root:not(.dark) .playground-editor-wrapper :deep(.cm-php-const) * {
+  color: #986801 !important;
   font-weight: 600 !important;
 }
 

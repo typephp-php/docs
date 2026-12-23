@@ -165,7 +165,7 @@
           </div>
 
           <TypePHPSnippet :key="activeDemo.id" :title="activeDemo.filename" :code="activeDemo.code"
-            :config="activeDemo.config" default-view="source" />
+            :files="activeDemo.files" :config="activeDemo.config" default-view="source" />
         </div>
       </div>
     </section>
@@ -284,10 +284,11 @@
             <div class="tp-bento-tag">Full PHP 8.1+ Ecosystem</div>
             <h3 class="tp-bento-title">Complete Drop-In, Not a Subset</h3>
             <p class="tp-bento-desc">
-              Supports the entire PHP 8.1+ language and Composer ecosystem with no restricted dialect, no custom
-              compiler, and no syntax rewrites.
-              Honors <code>@phpstan-* &gt; @psalm-* &gt; @*</code> tags out of the box and drops straight into any
-              framework or test suite.
+              Supports the entire PHP 8.1+ language and Composer ecosystem with no restricted dialect,
+              no custom compiler, and no syntax rewrites. Reify native PHP C classes, functions, and
+              C extensions (<code>ArrayObject</code>, <code>usort</code>, <code>ext-json</code>,
+              <code>PDO</code>) via <code>.stub</code> files and honor
+              <code>@phpstan-* &gt; @psalm-* &gt; @*</code> tags out of the box.
             </p>
             <div class="tp-eco-pills">
               <span>PHP 8.1+</span>
@@ -299,6 +300,9 @@
               <span>PHPUnit</span>
               <span>Composer</span>
             </div>
+            <a href="/docs/generics/native-php-reification" class="tp-bento-link">
+              Reifying built-in PHP &amp; stubs →
+            </a>
             <a href="/docs/advanced/stubs" class="tp-bento-link">
               Stubs &amp; vendor isolation →
             </a>
@@ -371,6 +375,59 @@
     </section>
 
     <!-- ===================================================================
+         5.5. TIRED OF DOCBLOCKS? -> TYPEPHP LANG (.tphp)
+         =================================================================== -->
+    <section class="tp-section tp-section-alt">
+      <div class="tp-container tp-lang-grid">
+        <div class="tp-lang-copy">
+          <span class="tp-kicker violet">Optional Syntax Layer</span>
+          <h2 class="tp-section-title">Tired of writing types in DocBlock comments?</h2>
+          <p class="tp-section-sub">
+            Keep the exact same runtime enforcement without the comment boilerplate.
+            <strong>TypePHP Lang (<code>.tphp</code>)</strong> brings concise inline
+            generics, shapes, arrow callables, multi-line short closures, scoped
+            <code>type</code> aliases, and <code>mutates</code> typestates that compile
+            on the fly to standard PHP 8.3+ and PHPDocs with exact 1-to-1 line numbers.
+          </p>
+
+          <ul class="tp-lang-points">
+            <li>Zero mandatory dev build step.. edit a <code>.tphp</code> file and run via JIT</li>
+            <li>Mix <code>.php</code> and <code>.tphp</code> freely in the same PSR-4 Composer package</li>
+            <li>Zero-config VS Code and PhpStorm plugins powered by <code>tphp lsp</code></li>
+          </ul>
+
+          <div class="tp-lang-actions">
+            <a href="/lang/" class="tp-btn tp-btn-primary">
+              <span>Explore TypePHP Lang (.tphp)</span>
+              <span aria-hidden="true">→</span>
+            </a>
+            <a href="/lang/docs/getting-started/quick-start" class="tp-btn tp-btn-secondary">
+              <span>Quick Start</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="tp-lang-compare">
+          <div class="tp-lang-card">
+            <div class="tp-lang-card-bar">
+              <span class="tp-diff-pill source">Collection.php</span>
+              <span class="tp-lang-card-note">Standard PHPDoc</span>
+            </div>
+            <pre class="tp-lang-pre"><code v-html="langBeforeHtml"></code></pre>
+          </div>
+
+          <div class="tp-lang-card tp-lang-card-tphp">
+            <div class="tp-lang-card-bar">
+              <span class="tp-diff-pill tphp">Collection.tphp</span>
+              <span class="tp-lang-card-note">TypePHP Lang</span>
+            </div>
+            <pre class="tp-lang-pre"><code v-html="langAfterHtml"></code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
          6. CLOSING CTA + FOOTER
          =================================================================== -->
     <section class="tp-cta-section">
@@ -422,6 +479,7 @@
 
         <div class="tp-footer-col">
           <h4>Resources</h4>
+          <a href="/lang/">TypePHP Lang (.tphp)</a>
           <a href="/playground">WASM Playground</a>
           <a href="/blog/">Engineering Blog</a>
           <a href="/docs/comparison">Tool Comparison &amp; Alternatives</a>
@@ -449,6 +507,36 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import type { PlaygroundConfig } from '../presets';
+import { highlightPhp } from '../utils/docblock-highlighter';
+import { highlightTphp } from '../utils/tphp-highlighter';
+
+const langBeforeHtml = computed(() =>
+  highlightPhp(`/** @template T */
+class Collection {
+    /** @var list<T> */
+    public array $items = [];
+
+    /** @param T $item */
+    public function add(mixed $item): void {
+        $this->items[] = $item;
+    }
+}
+
+/** @var Collection<User> */
+$users = new Collection();`)
+);
+
+const langAfterHtml = computed(() =>
+  highlightTphp(`class Collection<T> {
+    public list<T> $items = [];
+
+    public function add(T $item): void {
+        $this->items[] = $item;
+    }
+}
+
+$users = new Collection<User>();`)
+);
 
 const installCmd = 'composer require --dev typephp/typephp';
 const copiedInstall = ref(false);
@@ -493,7 +581,8 @@ interface DemoItem {
   description: string;
   docLink: string;
   config?: Partial<PlaygroundConfig>;
-  code: string;
+  code?: string;
+  files?: Record<string, string>;
 }
 
 const demos: DemoItem[] = [
@@ -645,6 +734,84 @@ $service->charge(-50);        // Recorded silently
 $service->getStatusCodes();   // Recorded silently
 
 echo "\\n✓ Finished cleanly (Exit 0). Click the 'Audit Report' tab above!\\n";`,
+  },
+  {
+    id: 'native-stubs',
+    badge: 'Stubs',
+    label: 'Native PHP & C Extensions',
+    filename: 'index.php + stubs/builtins.stub',
+    description:
+      'Enforce runtime generics and refined contracts on built-in PHP C classes (ArrayObject), native by-ref functions (usort), and C extensions (ext-json json_decode) with zero C extensions or FFI.',
+    docLink: '/docs/generics/native-php-reification',
+    files: {
+      'index.php': `<?php
+
+declare(strict_types=1);
+
+use TypePHP\\TypePHP;
+
+class Dog
+{
+    public function __construct(public string $name, public int $age = 1) {}
+}
+
+class Car {}
+
+// 1. Reify built-in SPL C class ArrayObject via WeakMap
+$dogs = new ArrayObject(['leader' => new Dog('Rex', 5)]);
+$dogs->offsetSet('rookie', new Dog('Ada', 2));
+$types = TypePHP::getGenericTypes($dogs);
+echo "✓ Reified C class ArrayObject<{$types['TKey']}, {$types['TValue']}>\\n";
+
+// 2. Enforce by-reference native C function usort()
+$pack = array_values($dogs->getArrayCopy());
+usort($pack, fn (Dog $a, Dog $b): int => $a->age <=> $b->age);
+echo "✓ Sorted with native usort(): {$pack[0]->name}, {$pack[1]->name}\\n";
+
+// 3. Enforce C extension function (ext-json) via @template-bind
+/** @template-bind <array{id: positive-int, tag: non-empty-string}> */
+$payload = json_decode('{"id": 42, "tag": "alpha"}', true);
+echo "✓ Verified ext-json json_decode(): #{$payload['id']} ({$payload['tag']})\\n\\n";
+
+echo "Attempting to write Car into ArrayObject<string, Dog>...\\n";
+$dogs->offsetSet('bad', new Car());`,
+
+      'stubs/builtins.stub': `<?php
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ */
+class ArrayObject
+{
+    /** @param array<TKey, TValue>|object $array */
+    public function __construct(array|object $array = [], int $flags = 0, string $iteratorClass = ArrayIterator::class) {}
+
+    /**
+     * @param TKey|null $key
+     * @param TValue $value
+     */
+    public function offsetSet(mixed $key, mixed $value): void {}
+
+    /** @return array<TKey, TValue> */
+    public function getArrayCopy(): array {}
+}
+
+/**
+ * @template T
+ * @param list<T> &$array
+ * @param callable(T, T): int $callback
+ * @return true
+ */
+function usort(array &$array, callable $callback): bool {}
+
+/**
+ * @template T = mixed
+ * @param non-empty-string $json
+ * @return T
+ */
+function json_decode(string $json, ?bool $associative = null, int $depth = 512, int $flags = 0): mixed {}`,
+    },
   },
 ];
 
@@ -1005,6 +1172,139 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
   letter-spacing: 0.1em;
   color: var(--vp-c-brand-1);
   margin-bottom: 10px;
+}
+
+.tp-kicker.violet {
+  color: var(--typephp-violet);
+}
+
+.tp-lang-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 32px;
+  align-items: center;
+}
+
+.tp-lang-copy {
+  min-width: 0;
+}
+
+.tp-lang-copy .tp-section-sub code,
+.tp-lang-points code {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--vp-c-bg-mute);
+  color: var(--vp-c-brand-1);
+}
+
+.tp-lang-points {
+  margin: 20px 0 24px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tp-lang-points li {
+  position: relative;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--vp-c-text-2);
+}
+
+.tp-lang-points li::before {
+  content: '✓';
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-weight: 700;
+  color: var(--typephp-violet);
+}
+
+.tp-lang-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.tp-lang-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+
+.tp-lang-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-code-block-bg);
+  overflow: hidden;
+}
+
+.tp-lang-card-tphp {
+  border-color: rgba(168, 85, 247, 0.4);
+}
+
+.tp-lang-card-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--vp-c-bg-mute);
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+
+.tp-diff-pill.tphp {
+  background: rgba(168, 85, 247, 0.14);
+  color: var(--typephp-violet);
+}
+
+.tp-lang-card-note {
+  font-size: 11px;
+  color: var(--vp-c-text-3);
+  font-family: var(--vp-font-family-mono);
+}
+
+.tp-lang-pre {
+  margin: 0;
+  padding: 14px 16px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-x: auto;
+  color: #1d2023;
+  font-variant-ligatures: none;
+}
+
+:global(html.dark) .tp-lang-pre {
+  color: #cbd3dd;
+}
+
+.tp-lang-pre code {
+  display: block;
+  width: fit-content;
+  min-width: 100%;
+}
+
+@media (max-width: 1024px) {
+  .tp-lang-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+
+@media (max-width: 640px) {
+  .tp-lang-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .tp-section-title {

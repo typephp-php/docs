@@ -1,0 +1,102 @@
+---
+title: "Architecture & Source Maps"
+description: "Public PHP API for typephp/lang, DocblockMerger zero-drift and LSP formatting rules, and bidirectional UTF-16 SourceMap relocations."
+---
+
+# Architecture & Source Maps
+
+This page summarizes the public PHP API, docblock merging guarantees, bidirectional `SourceMap` mechanics, and repository layout for `typephp/lang`.
+
+## Public API Surface
+
+Only a small surface lives outside `src/Internal/`:
+
+| Class | Role |
+| :--- | :--- |
+| **`TypePHP\Lang\Lang`** | Public facade for booting, registering autoload paths, reading/setting `'lang'` build config, and invoking `transpile()` / `transpileWithMap()`. |
+| **`TypePHP\Lang\TranspileResult`** | Returned by `Lang::transpileWithMap()`; exposes `code`, `sourceMap`, and `diagnostics` (`list<TranspileError>`). |
+| **`TypePHP\Lang\SourceMap`** | Bidirectional O(log N) binary-searched UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd`, `relocations()`, `isSyntheticInsertion()`, and `findRelocationContaining()`. |
+| **`TypePHP\Lang\Build\AfterBuildHook`** | Interface for explicit post-build hooks configured under `lang.hooks.after_build`. |
+| **`TypePHP\Lang\Exception\TranspileError`** | Structural transpilation error extending `\ParseError`, with optional `errorCode`, `startOffset`, and `endOffset` for exact UTF-16 token-range LSP underlines. |
+
+### Programmatic Transpilation & Tolerant Mode
+
+```php:line-numbers
+use TypePHP\Lang\Lang;
+
+// Standard 1-to-1 line-preserving transpilation (JIT / AOT)
+$php = Lang::transpile($source, $filePath);
+
+// IDE / LSP mode with error recovery, multi-line PHPDocs, and bidirectional SourceMap
+$result = Lang::transpileWithMap(
+    source: $source,
+    filePath: $filePath,
+    tolerant: true,
+    lspMode: true,
+);
+
+$compiledPhp = $result->code;
+$sourceMap = $result->sourceMap;
+$diagnostics = $result->diagnostics; // list<TranspileError>
+```
+
+When `tolerant: true`, `Transpiler` uses `PatchSet::checkpoint()` and `rollback()` with block-aware recovery so mid-typing syntax errors are collected in `$result->diagnostics` without aborting surrounding declarations.
+
+## Docblock Merging & Zero-Drift Rules (`DocblockMerger` & `DocblockTag`)
+
+### Default Runtime & AOT Mode (Exact 1-to-1 Line Numbers)
+
+* **No existing docblock:** Inserts `/** ... */ ` inline at the declaration offset, before any leading `#[Attr]` attribute groups so `nikic/php-parser` and Reflection attach it to the declaration.
+* **Single-line `@tag` docblock (`/** @typephp-ignore */`):** Merges generated tags before `*/`, skipping slots already documented by the user.
+* **Single-line prose docblock (`/** Manages orders. */`):** Demotes prose to `/* Manages orders. */ /** @tags */` on the same line so `PhpDocParser` does not absorb `@tags` into the summary text.
+* **Multi-line docblock:** Splices tags onto the last `@tag` line (or closing `*/` line when no closing prose follows), or demotes prose-only blocks (`/* ... */ /** @tags */`) cleanly even when prose contains `@` (such as email addresses), with zero added newlines.
+* **Multi-line type bodies:** Collapses internal newlines outside quoted string literals before hoisting, padding original spans inside bodies with exact `\n` / `\r\n` counts.
+* **AOT artifact stamping (`Builder`):** During `tphp build`, pure-PHP compiled outputs are additionally stamped inline right after `declare(strict_types=1);` with `/* @tphp-generated */` (zero line drift; mixed-HTML templates are skipped).
+* **Static-analyzer integration (`tphp check`):** Because PHPStan, Psalm, and Mago are line-oriented and do not parse multiple `@tags` placed on the same line (`/** @template T @param T $x @return T */`), default runtime/AOT `tphp build` stays 1-to-1 squished while **`tphp check`** uses `lspMode: true` inside an isolated `<tmp>/tphp-check-<hash>` workspace and remaps reported diagnostics back to exact `.tphp` paths/lines via `SourceMap` (including `relocations()`).
+
+### LSP Mode (`expandMultiline: true` via `lspMode: true`)
+
+Expands multi-tag declaration docblocks and existing single-line/multi-line docblocks into standard indented multi-line PHPDocs (`/**\n * @tag1\n * @tag2\n */`), preserving user prose summaries so upstream PHP LSPs (`phpantom_lsp`) parse every `@template`, `@extends`, `@implements`, `@param`, `@return`, `@var`, `@phpstan-type`, and `@phpstan-import-type` tag cleanly.
+
+### Slot Deduplication & Relocations
+
+* **Zero-regex slot deduplication:** Skips redundant generated tags across `@param`, `@param-out`, `@return`, `@var`, `@template*`, `@self-out`, `@phpstan-type`, and `@phpstan-import-type` / `@psalm-import-type` (keyed by local alias name, respecting `as <Alias>`).
+* **Bidirectional relocations:** `DocblockTag` carries exact source-to-tag relative spans through `DocblockMerger` into `Patch` and `PatchSet::applyWithSegments()`, automatically populating `SourceMap::relocations()`. When multi-line tags are collapsed via `collapseTagWithOffsetMap()`, internal relocation offsets remap accurately to the collapsed byte positions.
+
+## Internal Architecture Overview
+
+```text
+.github/workflows/ci.yml      # Quality matrix (Pint/PHPStan on PHP 8.6) + Tests (Linux/macOS/Windows × PHP 8.3–8.6)
+src/
+├── bootstrap.php             # 3-mode Composer bootstrap (full / preprocessor / skip)
+├── Lang.php                  # Public facade
+├── SourceMap.php             # Bidirectional UTF-8/UTF-16 + relocated spans
+├── TranspileResult.php
+├── Build/AfterBuildHook.php
+├── Exception/TranspileError.php
+└── Internal/
+    ├── Transpiler/           # TokenStream, TphpSyntax, PatchSet, TypeParser, NativeTypeLowerer,
+    │                         # StrictTypesEnforcer, DocblockMerger, HierarchySymbolScanner,
+    │                         # ClosureCaptureScanner, Transpiler
+    ├── Autoload/             # ComposerAutoloadMap, ClassMapScanner, TphpAutoloader
+    ├── Build/                # Config, BuildManifest, AotRequireRewriter, AutoloadGenerator, BuildAuditor, Builder
+    ├── Formatter/            # Linear-time regex-free Formatter (with nikic/php-parser fail-safe validation)
+    ├── Util/                 # PathUtil, Utf16
+    ├── Lsp/                  # JsonRpcTransport, UriMapper, ShadowWorkspace, ComposerProjectIndex,
+    │                         # CompletionEnricher, HoverEnricher, DiagnosticFilter, TphpWalker,
+    │                         # GenericArityChecker, UnusedTemplateChecker, TphpStructureChecker,
+    │                         # BackendLocator, BackendInstaller, ProxyServer
+    ├── Check/                # AnalyzerAdapter, PhpStanAdapter, CheckOutputFormatter,
+    │                         # CheckProgressRenderer, ShadowChecker
+    └── Cli/                  # CommandRunner, ConfigInitCommand, CheckCommand, BuildCommand, CleanCommand,
+                              # BridgeRemoveCommand, FmtCommand, RunCommand, LspCommand,
+                              # ShimInstaller, ShimInstallCommand, ShimUninstallCommand
+```
+
+## Post-v0.1 Roadmap
+
+* `PsalmAdapter` and `MagoAdapter` for `tphp check` (plugging straight into `AnalyzerAdapter` with zero `ShadowChecker` engine changes)
+* `tphp check` `--generate-baseline` redirection back to the project root (with `.tphp` paths)
+* `tphp watch` / `tphp build --watch`
+
+

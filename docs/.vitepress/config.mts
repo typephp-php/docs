@@ -1,5 +1,19 @@
 import { defineConfig, type HeadConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const configDir = path.dirname(fileURLToPath(import.meta.url))
+const rawTphpGrammar = JSON.parse(
+  fs.readFileSync(path.resolve(configDir, 'grammars/tphp.tmLanguage.json'), 'utf8')
+)
+const tphpLanguage = {
+  ...rawTphpGrammar,
+  name: 'tphp',
+  aliases: ['typephp'],
+  embeddedLangs: ['php', 'html', 'html-derivative'],
+}
 
 const SITE_URL = 'https://typephp.dev/'
 
@@ -159,6 +173,8 @@ export default withMermaid(
       const isBlogIndex = routePath === 'blog/' || routePath === 'blog' || isBlogPage
       const isBlogArticle = routePath.startsWith('blog/') && !isBlogIndex
       const isDocPage = routePath.startsWith('docs/')
+      const isLangHome = routePath === 'lang/' || routePath === 'lang'
+      const isLangDoc = routePath.startsWith('lang/') && !isLangHome
       const isoDate = toIsoDate(pageData.frontmatter.date)
 
       const headTags: HeadConfig[] = [
@@ -252,6 +268,99 @@ export default withMermaid(
             author: AUTHOR_ENTITY,
           }
         )
+      } else if (isLangHome) {
+        jsonLdGraph.push(
+          {
+            '@type': 'SoftwareApplication',
+            '@id': `${SITE_URL}lang/#software`,
+            name: 'TypePHP Lang (.tphp)',
+            alternateName: ['typephp/lang', 'tphp'],
+            operatingSystem: 'Linux, macOS, Windows',
+            applicationCategory: 'DeveloperApplication',
+            softwareRequirements: 'PHP 8.3+, typephp/typephp',
+            description:
+              'Structural .tphp to PHP 8.3+ transpiler, Composer autoloader, incremental AOT builder, static analysis bridge (tphp check), PSR-12 formatter, and stdio LSP proxy powered by typephp/typephp.',
+            url: canonicalUrl,
+            downloadUrl: 'https://packagist.org/packages/typephp/lang',
+            installUrl: 'https://packagist.org/packages/typephp/lang',
+            image: `${SITE_URL}og-default.png`,
+            license: 'https://opensource.org/licenses/MIT',
+            isAccessibleForFree: true,
+            isPartOf: { '@id': `${SITE_URL}#website` },
+            author: AUTHOR_ENTITY,
+            offers: {
+              '@type': 'Offer',
+              price: '0',
+              priceCurrency: 'USD',
+            },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+              { '@type': 'ListItem', position: 2, name: 'TypePHP Lang (.tphp)', item: canonicalUrl },
+            ],
+          }
+        )
+      } else if (isLangDoc) {
+        jsonLdGraph.push(
+          {
+            '@type': 'TechArticle',
+            headline: rawTitle,
+            description: pageDescription,
+            url: canonicalUrl,
+            mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
+            author: AUTHOR_ENTITY,
+            about: { '@id': `${SITE_URL}lang/#software` },
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+              { '@type': 'ListItem', position: 2, name: 'TypePHP Lang', item: `${SITE_URL}lang/` },
+              { '@type': 'ListItem', position: 3, name: rawTitle, item: canonicalUrl },
+            ],
+          }
+        )
+        if (routePath === 'lang/docs/faq') {
+          jsonLdGraph.push({
+            '@type': 'FAQPage',
+            mainEntity: [
+              {
+                '@type': 'Question',
+                name: 'Why is declare(strict_types=0); forbidden in .tphp? Can it break existing PHP code?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Every .tphp file enforces declare(strict_types=1); automatically via StrictTypesEnforcer and rejects strict_types=0 with a TranspileError. Renaming legacy .php code that relies on type juggling (like passing \'42\' to int or 123 to strlen()) to .tphp will throw a TypeError; keep weak-typing-dependent files as .php or cast explicitly.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'Can I install typephp/lang as a require-dev dependency like TypeScript?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Yes. Put typephp/lang in require-dev and run vendor/bin/tphp build --force --strict before uninstalling it (composer install --no-dev). Optionally also require typephp/typephp directly to keep Phase 2 runtime enforcement in production.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'How do I run PHPStan on .tphp files with tphp check, including erased generics?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Run vendor/bin/tphp check: it mirrors your project into an isolated shadow workspace with expanded multi-line PHPDocs, rewrites .tphp paths in phpstan-baseline.neon on shadow copies only, and remaps diagnostics to clickable file.tphp:line locations. With enabled set to false in typephp.php you get erased static-only generics at zero runtime cost; hybrid and full runtime modes keep live typephp/typephp enforcement in dev or production.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'Should I set out_dir to dist or null?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'dist (the default) writes an isolated AOT build tree and emits dist/autoload.php, while null compiles side-by-side .php files next to each .tphp file, ideal for Packagist libraries. Run tphp clean --side-by-side before resuming JIT edits locally.',
+                },
+              },
+            ],
+          })
+        }
       } else if (isPlayground) {
         jsonLdGraph.push(
           {
@@ -433,9 +542,30 @@ export default withMermaid(
 
     markdown: {
       math: true,
+      languageAlias: {
+        neon: 'yaml',
+      },
+      async shikiSetup(shiki) {
+        await shiki.loadLanguage('html')
+        await shiki.loadLanguage('html-derivative')
+        await shiki.loadLanguage('php')
+        await shiki.loadLanguage(tphpLanguage)
+      },
     },
 
     vite: {
+      resolve: {
+        alias: [
+          {
+            find: /^.*[\\/]VPNavBarMenu\.vue$/,
+            replacement: path.resolve(configDir, 'theme/components/DynamicNavBarMenu.vue'),
+          },
+          {
+            find: /^.*[\\/]VPNavScreenMenu\.vue$/,
+            replacement: path.resolve(configDir, 'theme/components/DynamicNavScreenMenu.vue'),
+          },
+        ],
+      },
       assetsInclude: [/\.dat$/, /\.wasm$/, /\.so$/],
       worker: {
         format: 'es',
@@ -476,11 +606,13 @@ export default withMermaid(
       nav: [
         { text: 'Home', link: '/' },
         { text: 'Documentation', link: '/docs/getting-started/installation' },
+        { text: 'Lang (.tphp)', link: '/lang/' },
         { text: 'Playground', link: '/playground' },
         { text: 'Generics', link: '/docs/generics/class-generics-and-upper-bounds' },
         { text: 'Blog', link: '/blog/' },
       ],
-      sidebar: [
+      sidebar: {
+        '/docs/': [
         {
           text: 'Getting Started',
           items: [
@@ -562,7 +694,62 @@ export default withMermaid(
             { text: 'Blog & Announcements', link: '/blog/' },
           ],
         },
-      ],
+        ],
+
+        '/lang/docs/': [
+          {
+            text: 'Getting Started',
+            items: [
+              { text: 'Overview', link: '/lang/' },
+              { text: 'Installation & Requirements', link: '/lang/docs/getting-started/installation' },
+              { text: 'Quick Start', link: '/lang/docs/getting-started/quick-start' },
+              { text: 'Configuration (typephp.php)', link: '/lang/docs/getting-started/configuration' },
+              { text: 'Editor Plugins & LSP', link: '/lang/docs/ide/lsp-and-editors' },
+            ],
+          },
+          {
+            text: 'Types & Declarations',
+            items: [
+              { text: 'Generics, Bounds & Variance', link: '/lang/docs/syntax/generics-and-variance' },
+              { text: 'Runtime Inference & Clone Widening', link: '/lang/docs/syntax/runtime-inference-and-cloning' },
+              { text: 'Inheritance, Interfaces & Traits', link: '/lang/docs/syntax/inheritance-interfaces-and-traits' },
+              { text: 'Properties, Hooks & Constants', link: '/lang/docs/syntax/properties-hooks-and-constants' },
+              { text: 'Type Aliases & Imports', link: '/lang/docs/syntax/type-aliases-and-imports' },
+              { text: 'Typestates & Out Parameters', link: '/lang/docs/syntax/typestates-and-out-params' },
+            ],
+          },
+          {
+            text: 'Callables & Expressions',
+            items: [
+              { text: 'Functions & Arrow Callables', link: '/lang/docs/syntax/functions-and-callables' },
+              { text: 'Multi-Line Short Closures', link: '/lang/docs/syntax/multi-line-short-closures' },
+              { text: 'Typed Local Variables', link: '/lang/docs/syntax/typed-local-variables' },
+              { text: 'Call-Site Generics, FCCs & Pipes', link: '/lang/docs/syntax/expressions-locals-and-pipes' },
+            ],
+          },
+          {
+            text: 'Interop & Toolchain',
+            items: [
+              { text: 'PHP & PHPDoc Interop', link: '/lang/docs/toolchain/php-interop' },
+              { text: 'Built-In PHP, C Extensions & Stubs', link: '/lang/docs/toolchain/native-php-and-stubs' },
+              { text: 'Composer Autoloading & Testing', link: '/lang/docs/toolchain/autoloading-and-testing' },
+              { text: 'CLI, AOT Builds & Deployments', link: '/lang/docs/toolchain/cli-and-builds' },
+              { text: 'Static Analysis (tphp check)', link: '/lang/docs/toolchain/static-analysis' },
+              { text: 'Formatter (tphp fmt)', link: '/lang/docs/toolchain/formatter' },
+              { text: 'Extensions (lang.paths)', link: '/lang/docs/toolchain/extensions' },
+            ],
+          },
+          {
+            text: 'Reference',
+            items: [
+              { text: 'Type Lowering & Forbidden Rules', link: '/lang/docs/syntax/type-lowering-and-rules' },
+              { text: 'Architecture, Source Maps & Roadmap', link: '/lang/docs/reference/architecture-and-sourcemaps' },
+              { text: 'Comparison with Alternatives', link: '/lang/docs/getting-started/comparison' },
+              { text: 'FAQ', link: '/lang/docs/faq' },
+            ],
+          },
+        ],
+      },
       socialLinks: [],
       search: {
         provider: 'local',

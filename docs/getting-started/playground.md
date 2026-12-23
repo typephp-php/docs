@@ -156,6 +156,16 @@ Autocomplete runs synchronously across all open tabs without interrupting typing
 
 ---
 
+## `.tphp` Tabs & the Compiled View
+
+The Playground runs `.tphp` files directly in the browser via JIT transpilation, with no build step:
+
+* **`.tphp` tabs:** Add or rename any tab to `.tphp` (for example, `Collection.tphp`); the file is transpiled by `typephp/lang` before TypePHP Phase 2 instrumentation runs. The first runnable tab is the entry point and every `.tphp` tab shows the cyan `tphp` badge/dot.
+* **Compiled PHP toggle:** On `.tphp` tabs the toolbar shows an extra **Compiled** view next to Source/Edit/Transformed, showing the Phase 1 PHP 8.2+ output (with `Compiled PHP`) between the `.tphp` source and the Phase 2 AST-transformed code, all at exact 1-to-1 line numbers. It disappears automatically when you switch back to a plain `.php` tab.
+* **Editing:** The Edit/CodeMirror view switches to the dedicated `.tphp` syntax highlighter for `.tphp` tabs, including async `.tphp` completions (type positions, generics, and `import type`).
+
+---
+
 ## Transformed Source, Config & Audit Reports
 
 * **Source vs. Transformed Source:** Switch to **Transformed Source** in the toolbar to inspect the exact zero line-drift PHP code emitted by TypePHP for whichever tab is currently selected. Toggle **Eliminate Proven Checks** inside **Config** to compare [Compile-Time Check Elimination](/docs/advanced/compile-time-elimination) live.

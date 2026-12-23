@@ -31,6 +31,12 @@ jobs:
           repository: typephp-php/typephp
           path: typephp
 
+      - name: Checkout TypePHP Lang
+        uses: actions/checkout@v4
+        with:
+          repository: typephp-php/lang
+          path: typephp-lang
+
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
@@ -57,6 +63,7 @@ jobs:
       - name: Build with VitePress
         env:
           TYPEPHP_PATH: ${{ github.workspace }}/typephp
+          TYPEPHP_LANG_PATH: ${{ github.workspace }}/typephp-lang
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
         run: npm run docs:build

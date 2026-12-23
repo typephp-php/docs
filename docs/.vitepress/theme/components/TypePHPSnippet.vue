@@ -26,6 +26,10 @@
           <button :class="['view-pill-btn', { active: currentView === 'edit' }]" @click="toggleEditView">
             Edit
           </button>
+          <button v-if="isActiveTphp" :class="['view-pill-btn', { active: currentView === 'compiled' }]" @click="toggleCompiledView">
+            <span class="view-label-desktop">Compiled</span>
+            <span class="view-label-mobile">PHP</span>
+          </button>
           <button :class="['view-pill-btn', { active: currentView === 'transformed' }]" @click="toggleTransformedView">
             <span class="view-label-desktop">Transformed</span>
             <span class="view-label-mobile">AST</span>
@@ -89,20 +93,57 @@
       </div>
     </div>
 
-    <div v-if="isMultiFile" class="snippet-file-tabs" role="tablist" aria-label="Snippet files">
+    <div v-if="isMultiFile" class="snippet-file-tabs-wrap">
       <button
-        v-for="fileName in fileNames"
-        :key="fileName"
+        v-if="canScrollTabsLeft"
         type="button"
-        role="tab"
-        :aria-selected="activeFile === fileName"
-        :class="['snippet-file-tab', { active: activeFile === fileName }]"
-        @click="selectFile(fileName)"
+        class="snippet-tabs-nav prev"
+        title="Scroll file tabs left"
+        aria-label="Scroll file tabs left"
+        @click="scrollTabs(-1)"
       >
-        <span :class="['snippet-file-dot', getFileKind(fileName)]"></span>
-        <span>{{ fileName }}</span>
-        <span v-if="isStubFile(fileName)" class="snippet-file-badge stub">stub</span>
-        <span v-else-if="isVendorFile(fileName)" class="snippet-file-badge vendor">vendor</span>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="15 18 9 12 15 6" />
+        </svg>
+      </button>
+
+      <div
+        ref="fileTabsRef"
+        class="snippet-file-tabs"
+        role="tablist"
+        aria-label="Snippet files"
+        @scroll="updateTabsScrollState"
+        @wheel="onTabsWheel"
+      >
+        <button
+          v-for="fileName in fileNames"
+          :key="fileName"
+          :data-file="fileName"
+          type="button"
+          role="tab"
+          :aria-selected="activeFile === fileName"
+          :class="['snippet-file-tab', { active: activeFile === fileName }]"
+          @click="selectFile(fileName)"
+        >
+          <span :class="['snippet-file-dot', getFileKind(fileName)]"></span>
+          <span>{{ fileName }}</span>
+          <span v-if="isTphpFile(fileName)" class="snippet-file-badge tphp">tphp</span>
+          <span v-else-if="isStubFile(fileName)" class="snippet-file-badge stub">stub</span>
+          <span v-else-if="isVendorFile(fileName)" class="snippet-file-badge vendor">vendor</span>
+        </button>
+      </div>
+
+      <button
+        v-if="canScrollTabsRight"
+        type="button"
+        class="snippet-tabs-nav next"
+        title="Scroll file tabs right"
+        aria-label="Scroll file tabs right"
+        @click="scrollTabs(1)"
+      >
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
       </button>
     </div>
 
@@ -130,14 +171,38 @@
           ref="snippetEditorRef"
           v-model="editableCode"
           :font-size="13"
-          :project-files="isMultiFile ? editableFiles : undefined"
-          :active-file="activeFile"
+          :project-files="isMultiFile ? editableFiles : { [effectiveSingleFileName]: editableCode }"
+          :active-file="isMultiFile ? activeFile : effectiveSingleFileName"
           :diagnostics="diagnostics"
           :wasm-symbols="wasmSymbols"
+          :tphp-complete="(c, f, fs, l, ch) => getTypePHPEngine(site.base || '/').complete(c, f, fs, l, ch)"
           @run="runSnippet"
           @update:model-value="onCodeEdited"
           @navigate="onNavigateToDefinition"
         />
+      </div>
+
+      <div v-show="currentView === 'compiled'" class="code-view-pane">
+        <div v-if="compiledLineCount > 0" class="line-numbers-wrapper" aria-hidden="true">
+          <span v-for="n in compiledLineCount" :key="n" class="line-number">{{ n }}</span>
+        </div>
+
+        <div v-if="isTransforming && !compiledCode" class="transform-loading-state">
+          <span class="spinner dark"></span>
+          <div class="transform-loading-text">
+            <span v-if="isWasmSettingUp" class="transform-status-text">
+              {{ statusMessage || 'Initializing PHP 8.5 WebAssembly...' }}
+              <strong class="boot-percent">{{ bootProgress }}%</strong>
+              <span class="cold-start-tag">(one-time browser setup)</span>
+            </span>
+            <span v-else class="transform-status-text">
+              Transpiling .tphp to PHP 8.3+...
+            </span>
+          </div>
+        </div>
+
+        <pre v-else
+          class="snippet-pre"><code v-html="highlightedCompiledCode || 'Generating compiled PHP...'"></code></pre>
       </div>
 
       <div v-show="currentView === 'transformed'" class="code-view-pane">
@@ -167,7 +232,7 @@
     <PlaygroundOutput v-if="hasRun" mode="embedded" :stdout="stdout" :stderr="stderr" :exit-code="exitCode"
       :duration="duration" :status-message="statusMessage" :boot-progress="bootProgress" :is-running="isRunning" :show-stop="showStopButton" :show-busy="isBriefBusy" :report="report"
       :is-report-mode-active="localConfig.onViolation === 'report'" :report-view-mode="snippetReportViewMode"
-      :available-files="isMultiFile ? fileNames : ['index.php']"
+      :available-files="isMultiFile ? fileNames : [effectiveSingleFileName]"
       @run="runSnippet" @stop="stopSnippet" @clear="clearConsole" @clear-report="report = null"
       @update:report-view-mode="snippetReportViewMode = $event" @close="hasRun = false"
       @jump-to-line="onJumpToLocation" />
@@ -187,6 +252,7 @@ import {
   type AuditReportDocument
 } from '../presets';
 import { highlightPhp } from '../utils/docblock-highlighter';
+import { highlightTphp } from '../utils/tphp-highlighter';
 import type { WasmProjectSymbols } from './scripts/php-symbol-index';
 import type { DefinitionTarget } from './scripts/phpdoc-goto-definition';
 import PlaygroundConfigPopover from './PlaygroundConfigPopover.vue';
@@ -198,13 +264,15 @@ const props = withDefaults(defineProps<{
   files?: Record<string, string>;
   title?: string;
   config?: Partial<PlaygroundConfig>;
-  defaultView?: 'source' | 'edit' | 'transformed';
+  lang?: 'php' | 'tphp';
+  defaultView?: 'source' | 'edit' | 'compiled' | 'transformed';
   hideToggle?: boolean;
 }>(), {
   code: '',
   files: undefined,
   title: 'TypePHP Interactive',
   config: () => ({}),
+  lang: undefined,
   defaultView: 'source',
   hideToggle: false,
 });
@@ -235,14 +303,21 @@ const { site } = useData();
 const slotWrapper = ref<HTMLDivElement | null>(null);
 const snippetEditorRef = ref<InstanceType<typeof PlaygroundEditor> | null>(null);
 
-const currentView = ref<'source' | 'edit' | 'transformed'>(props.defaultView);
+const currentView = ref<'source' | 'edit' | 'compiled' | 'transformed'>(props.defaultView);
 const hasMountedEditor = ref<boolean>(props.defaultView === 'edit');
 
 const normalizedPropFiles = normalizeFileMap(props.files);
 const initialFileKeys = Object.keys(normalizedPropFiles);
-const defaultActive = normalizedPropFiles['index.php'] !== undefined
-  ? 'index.php'
-  : (initialFileKeys[0] || 'index.php');
+const initialIsTphp =
+  props.lang === 'tphp' ||
+  initialFileKeys.some((f) => f.toLowerCase().endsWith('.tphp'));
+
+const defaultActive =
+  normalizedPropFiles['index.tphp'] !== undefined
+    ? 'index.tphp'
+    : normalizedPropFiles['index.php'] !== undefined
+      ? 'index.php'
+      : initialFileKeys[0] || (initialIsTphp ? 'playground.tphp' : 'index.php');
 
 const initialFiles = ref<Record<string, string>>({ ...normalizedPropFiles });
 const editableFiles = ref<Record<string, string>>({ ...normalizedPropFiles });
@@ -256,10 +331,13 @@ const initialCode = ref<string>(seedCode);
 const editableCode = ref<string>(seedCode);
 const sourceCode = ref<string>(seedCode);
 const transformedCode = ref<string>('');
+const compiledCode = ref<string>('');
 
 const fileNames = computed<string[]>(() => {
   const keys = Object.keys(editableFiles.value);
   return keys.sort((a, b) => {
+    if (a === 'index.tphp') return -1;
+    if (b === 'index.tphp') return 1;
     if (a === 'index.php') return -1;
     if (b === 'index.php') return 1;
     return 0;
@@ -267,6 +345,89 @@ const fileNames = computed<string[]>(() => {
 });
 
 const isMultiFile = computed<boolean>(() => fileNames.value.length > 1);
+
+const fileTabsRef = ref<HTMLDivElement | null>(null);
+const canScrollTabsLeft = ref<boolean>(false);
+const canScrollTabsRight = ref<boolean>(false);
+let tabsResizeObserver: ResizeObserver | null = null;
+
+function updateTabsScrollState() {
+  const el = fileTabsRef.value;
+  if (!el) {
+    canScrollTabsLeft.value = false;
+    canScrollTabsRight.value = false;
+    return;
+  }
+  canScrollTabsLeft.value = el.scrollLeft > 2;
+  canScrollTabsRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+}
+
+function scrollTabIntoView(container: HTMLElement, tabEl: HTMLElement) {
+  const cRect = container.getBoundingClientRect();
+  const tRect = tabEl.getBoundingClientRect();
+  if (tRect.left < cRect.left) {
+    container.scrollBy({ left: tRect.left - cRect.left - 8, behavior: 'smooth' });
+  } else if (tRect.right > cRect.right) {
+    container.scrollBy({ left: tRect.right - cRect.right + 8, behavior: 'smooth' });
+  }
+}
+
+function scrollTabs(direction: -1 | 1) {
+  const el = fileTabsRef.value;
+  if (!el) return;
+  const step = Math.max(140, Math.round(el.clientWidth * 0.6));
+  el.scrollBy({ left: direction * step, behavior: 'smooth' });
+}
+
+function onTabsWheel(e: WheelEvent) {
+  const el = fileTabsRef.value;
+  if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  if (delta === 0) return;
+  e.preventDefault();
+  el.scrollLeft += delta;
+  updateTabsScrollState();
+}
+
+watch(
+  fileTabsRef,
+  (el) => {
+    if (tabsResizeObserver) {
+      tabsResizeObserver.disconnect();
+      tabsResizeObserver = null;
+    }
+    if (!el) {
+      canScrollTabsLeft.value = false;
+      canScrollTabsRight.value = false;
+      return;
+    }
+    nextTick(updateTabsScrollState);
+    if (typeof ResizeObserver !== 'undefined') {
+      tabsResizeObserver = new ResizeObserver(() => {
+        updateTabsScrollState();
+      });
+      tabsResizeObserver.observe(el);
+    }
+  },
+  { flush: 'post' }
+);
+
+watch(fileNames, () => {
+  nextTick(updateTabsScrollState);
+});
+
+const isTphpMode = computed<boolean>(() =>
+  props.lang === 'tphp' ||
+  Object.keys(editableFiles.value).some((f) => f.toLowerCase().endsWith('.tphp'))
+);
+const isActiveTphp = computed<boolean>(() =>
+  isMultiFile.value
+    ? activeFile.value.toLowerCase().endsWith('.tphp')
+    : isTphpMode.value
+);
+const effectiveSingleFileName = computed<string>(() =>
+  isTphpMode.value ? 'playground.tphp' : 'playground.php'
+);
 
 const isRunning = ref<boolean>(false);
 const isBriefBusy = ref<boolean>(false);
@@ -305,16 +466,16 @@ function scheduleLint(immediate = false) {
     const engine = getTypePHPEngine(site.value.base || '/');
     if (!engine.isEngineReady() || currentView.value !== 'edit') return;
 
-    const targetFile = activeFile.value || 'index.php';
+    const targetFile = isMultiFile.value ? activeFile.value : effectiveSingleFileName.value;
     const targetCode = editableCode.value || sourceCode.value || '';
     const filesPayload = isMultiFile.value
       ? { ...editableFiles.value }
       : { [targetFile]: targetCode };
     const rev = ++lintRevision;
-
     try {
       const res = await engine.lint(targetCode, targetFile, filesPayload);
-      if (res.cancelled || rev !== lintRevision || targetFile !== activeFile.value) {
+      const currentTarget = isMultiFile.value ? activeFile.value : effectiveSingleFileName.value;
+      if (res.cancelled || rev !== lintRevision || targetFile !== currentTarget) {
         return;
       }
       diagnostics.value = res.diagnostics;
@@ -335,6 +496,10 @@ function scheduleLint(immediate = false) {
 
 const localConfig = ref<PlaygroundConfig>(createSnippetConfig(props.config));
 
+function isTphpFile(name: string): boolean {
+  return name.toLowerCase().endsWith('.tphp');
+}
+
 function isStubFile(name: string): boolean {
   return name.endsWith('.stub') || name.endsWith('.stub.php');
 }
@@ -344,9 +509,10 @@ function isVendorFile(name: string): boolean {
 }
 
 function getFileKind(name: string): string {
-  if (name === 'index.php') return 'entry';
+  if (name === 'index.php' || name === 'index.tphp') return 'entry';
   if (isStubFile(name)) return 'stub';
   if (isVendorFile(name)) return 'vendor';
+  if (isTphpFile(name)) return 'tphp';
   return 'php';
 }
 
@@ -376,18 +542,24 @@ watch(() => props.files, (newFiles) => {
 
   initialFiles.value = { ...normalized };
   editableFiles.value = { ...normalized };
-  const nextActive = normalized['index.php'] !== undefined ? 'index.php' : keys[0];
+  const nextActive = normalized['index.tphp'] !== undefined
+    ? 'index.tphp'
+    : normalized['index.php'] !== undefined
+      ? 'index.php'
+      : keys[0];
   activeFile.value = nextActive;
   initialCode.value = normalized[nextActive] ?? '';
   editableCode.value = normalized[nextActive] ?? '';
   sourceCode.value = normalized[nextActive] ?? '';
   transformedCode.value = '';
+  compiledCode.value = '';
 }, { deep: true });
 
 watch(localConfig, () => {
   transformedCode.value = '';
-  if (currentView.value === 'transformed') {
-    toggleTransformedView();
+  compiledCode.value = '';
+  if (currentView.value === 'transformed' || currentView.value === 'compiled') {
+    loadTransformOutput(currentView.value);
   }
   if (hasRun.value) {
     runSnippet();
@@ -481,9 +653,12 @@ onMounted(() => {
     scheduleLint(true);
   }
 
-  if (props.defaultView === 'transformed') {
-    toggleTransformedView();
+  if (props.defaultView === 'transformed' || props.defaultView === 'compiled') {
+    loadTransformOutput(props.defaultView);
   }
+
+  window.addEventListener('resize', updateTabsScrollState);
+  nextTick(updateTabsScrollState);
 });
 
 onUnmounted(() => {
@@ -498,6 +673,11 @@ onUnmounted(() => {
     unsubscribeStatus();
     unsubscribeStatus = null;
   }
+  window.removeEventListener('resize', updateTabsScrollState);
+  if (tabsResizeObserver) {
+    tabsResizeObserver.disconnect();
+    tabsResizeObserver = null;
+  }
 });
 
 const sourceLineCount = computed(() => {
@@ -507,7 +687,7 @@ const sourceLineCount = computed(() => {
 
 const highlightedSourceCode = computed(() => {
   if (!sourceCode.value) return '';
-  return highlightPhp(sourceCode.value);
+  return isActiveTphp.value ? highlightTphp(sourceCode.value) : highlightPhp(sourceCode.value);
 });
 
 const transformedLineCount = computed(() => {
@@ -520,19 +700,41 @@ const highlightedTransformedCode = computed(() => {
   return highlightPhp(transformedCode.value);
 });
 
+const compiledLineCount = computed(() => {
+  if (!compiledCode.value) return 0;
+  return compiledCode.value.split('\n').length;
+});
+
+const highlightedCompiledCode = computed(() => {
+  if (!compiledCode.value) return '';
+  return highlightPhp(compiledCode.value);
+});
+
 function selectFile(fileName: string) {
   if (editableFiles.value[fileName] === undefined) return;
   activeFile.value = fileName;
   editableCode.value = editableFiles.value[fileName] ?? '';
   sourceCode.value = editableCode.value;
   transformedCode.value = '';
+  compiledCode.value = '';
   diagnostics.value = [];
   if (currentView.value === 'edit') {
     scheduleLint(true);
   }
-  if (currentView.value === 'transformed') {
-    toggleTransformedView();
+  if (currentView.value === 'transformed' || currentView.value === 'compiled') {
+    loadTransformOutput(currentView.value);
   }
+  nextTick(() => {
+    const container = fileTabsRef.value;
+    if (!container) return;
+    for (const btn of container.querySelectorAll<HTMLButtonElement>('.snippet-file-tab')) {
+      if (btn.dataset.file === fileName) {
+        scrollTabIntoView(container, btn);
+        break;
+      }
+    }
+    updateTabsScrollState();
+  });
 }
 
 function toggleEditView() {
@@ -554,6 +756,7 @@ function onCodeEdited(newCode: string) {
     };
   }
   transformedCode.value = '';
+  compiledCode.value = '';
   scheduleLint(false);
 }
 
@@ -591,6 +794,7 @@ function resetCode() {
     sourceCode.value = initialCode.value;
   }
   transformedCode.value = '';
+  compiledCode.value = '';
   diagnostics.value = [];
   if (currentView.value === 'edit') {
     scheduleLint(true);
@@ -634,8 +838,17 @@ function getConfigDelta(cfg: PlaygroundConfig): Partial<PlaygroundConfig> | unde
 function openInPlayground() {
   const payload: any = {};
   if (isMultiFile.value) {
-    payload.c = editableFiles.value['index.php'] ?? editableCode.value;
+    const firstEntry = editableFiles.value['index.tphp'] !== undefined
+      ? 'index.tphp'
+      : editableFiles.value['index.php'] !== undefined
+        ? 'index.php'
+        : Object.keys(editableFiles.value)[0];
+    payload.c = editableFiles.value[firstEntry] ?? editableCode.value;
     payload.f = editableFiles.value;
+  } else if (isTphpMode.value) {
+    const singleCode = editableCode.value || sourceCode.value || extractCode();
+    payload.c = singleCode;
+    payload.f = { 'index.tphp': singleCode };
   } else {
     payload.c = editableCode.value || sourceCode.value || extractCode();
   }
@@ -681,9 +894,14 @@ async function runSnippet() {
   lastRunTimestamp = now;
 
   const codeToRun = isMultiFile.value
-    ? (editableFiles.value['index.php'] ?? '')
+    ? (editableFiles.value['index.tphp'] ?? editableFiles.value['index.php'] ?? '')
     : (editableCode.value || sourceCode.value || extractCode());
   if (!codeToRun && !isMultiFile.value) return;
+
+  const runFiles = isMultiFile.value
+    ? editableFiles.value
+    : (isTphpMode.value ? { [effectiveSingleFileName.value]: codeToRun } : undefined);
+  const runActiveFile = isMultiFile.value ? activeFile.value : effectiveSingleFileName.value;
 
   const engine = getTypePHPEngine(site.value.base || '/');
   const runId = engine.nextRunId();
@@ -756,9 +974,7 @@ async function runSnippet() {
 
   try {
     const cleanConfig = JSON.parse(JSON.stringify(localConfig.value));
-    const res: RunResult = isMultiFile.value
-      ? await engine.run(codeToRun, cleanConfig, editableFiles.value, activeFile.value, onChunk, runId)
-      : await engine.run(codeToRun, cleanConfig, undefined, undefined, onChunk, runId);
+    const res: RunResult = await engine.run(codeToRun, cleanConfig, runFiles, runActiveFile, onChunk, runId);
 
     if (busyUiTimer) {
       clearTimeout(busyUiTimer);
@@ -811,9 +1027,11 @@ async function runSnippet() {
   }
 }
 
-async function toggleTransformedView() {
-  currentView.value = 'transformed';
-  if (transformedCode.value || isTransforming.value) return;
+async function loadTransformOutput(view: 'compiled' | 'transformed') {
+  currentView.value = view;
+  if (isTransforming.value) return;
+  if (view === 'transformed' && transformedCode.value) return;
+  if (view === 'compiled' && compiledCode.value) return;
 
   const codeToTransform = editableCode.value || sourceCode.value || extractCode();
   if (!codeToTransform) return;
@@ -822,19 +1040,35 @@ async function toggleTransformedView() {
   const engine = getTypePHPEngine(site.value.base || '/');
   try {
     const cleanConfig = JSON.parse(JSON.stringify(localConfig.value));
-    const res = isMultiFile.value
-      ? await engine.transform(codeToTransform, cleanConfig, editableFiles.value, activeFile.value)
-      : await engine.transform(codeToTransform, cleanConfig);
+    const runFiles = isMultiFile.value
+      ? editableFiles.value
+      : (isTphpMode.value ? { [effectiveSingleFileName.value]: codeToTransform } : undefined);
+    const runActiveFile = isMultiFile.value ? activeFile.value : effectiveSingleFileName.value;
+    const res = await engine.transform(codeToTransform, cleanConfig, runFiles, runActiveFile);
     transformedCode.value = res.transformedCode;
+    compiledCode.value = res.compiledPhp ?? '';
   } catch (err: any) {
-    transformedCode.value = `// AST Transformation Error: ${err?.message || err}`;
+    const msg = `// AST Transformation Error: ${err?.message || err}`;
+    if (view === 'compiled') {
+      compiledCode.value = msg;
+    } else {
+      transformedCode.value = msg;
+    }
   } finally {
     isTransforming.value = false;
   }
 }
 
+function toggleTransformedView() {
+  return loadTransformOutput('transformed');
+}
+
+function toggleCompiledView() {
+  return loadTransformOutput('compiled');
+}
+
 function copyCode() {
-  const text = currentView.value === 'transformed' ? transformedCode.value : (editableCode.value || sourceCode.value);
+  const text = currentView.value === 'transformed' ? transformedCode.value : currentView.value === 'compiled' ? compiledCode.value : (editableCode.value || sourceCode.value);
   navigator.clipboard.writeText(text).then(() => {
     copied.value = true;
     setTimeout(() => { copied.value = false; }, 2000);
@@ -866,18 +1100,68 @@ function copyCode() {
   box-sizing: border-box;
 }
 
+.snippet-file-tabs-wrap {
+  display: flex;
+  align-items: stretch;
+  background: var(--vp-c-bg-alt);
+  border-bottom: 1px solid var(--vp-c-divider);
+  min-width: 0;
+  overflow: hidden;
+}
+
 .snippet-file-tabs {
   display: flex;
   align-items: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
-  background: var(--vp-c-bg-alt);
-  border-bottom: 1px solid var(--vp-c-divider);
   padding: 0 6px;
 }
 
 .snippet-file-tabs::-webkit-scrollbar {
   display: none;
+}
+
+.snippet-tabs-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 26px;
+  padding: 0;
+  border: none;
+  background: var(--vp-c-bg-alt);
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  z-index: 2;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.snippet-tabs-nav.prev {
+  border-right: 1px solid var(--vp-c-divider);
+  box-shadow: 4px 0 8px -4px rgba(0, 0, 0, 0.18);
+}
+
+.snippet-tabs-nav.next {
+  border-left: 1px solid var(--vp-c-divider);
+  box-shadow: -4px 0 8px -4px rgba(0, 0, 0, 0.18);
+}
+
+@media (hover: hover) {
+  .snippet-tabs-nav:hover {
+    color: var(--vp-c-brand-1);
+    background: var(--vp-c-bg-soft);
+  }
+}
+
+@media (max-width: 640px) {
+  .snippet-tabs-nav {
+    width: 30px;
+  }
 }
 
 .snippet-file-tab {
@@ -926,6 +1210,10 @@ function copyCode() {
   background: #818cf8;
 }
 
+.snippet-file-dot.tphp {
+  background: #06b6d4;
+}
+
 .snippet-file-dot.stub {
   background: #a855f7;
 }
@@ -940,6 +1228,11 @@ function copyCode() {
   text-transform: uppercase;
   padding: 1px 4px;
   border-radius: 3px;
+}
+
+.snippet-file-badge.tphp {
+  background: rgba(6, 182, 212, 0.15);
+  color: #06b6d4;
 }
 
 .snippet-file-badge.stub {

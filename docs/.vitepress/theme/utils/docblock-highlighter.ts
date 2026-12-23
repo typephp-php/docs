@@ -336,7 +336,7 @@ function splitTopLevelTagSegments(text: string, state: DocblockState): TagSegmen
   return segments;
 }
 
-function highlightDocblock(
+export function highlightDocblock(
   comment: string,
   state: DocblockState = { braceDepth: 0, angleDepth: 0, parenDepth: 0, inTemplateBind: false }
 ): string {
@@ -468,7 +468,7 @@ function highlightDocblock(
   }).join('\n');
 }
 
-function highlightDoubleQuotedString(str: string): string {
+export function highlightDoubleQuotedString(str: string): string {
   const INNER_REGEX = /(\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{1,2}|\\[0-7]{1,3}|\\[nrtvef\\$"])|(\{\$(?:[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:->[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*|\[[^\]]*\])*)\})|(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)/g;
 
   let html = '';

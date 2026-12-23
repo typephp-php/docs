@@ -350,10 +350,30 @@ export interface WasmProjectSymbols {
   activeFileScopes?: WasmActiveFileScope[];
 }
 
+export interface TphpCompletionPayload {
+  from: number;
+  to: number;
+  inTypePosition: boolean;
+  items: Array<{
+    label: string;
+    kind: number;
+    detail: string;
+    insertText: string;
+    additionalEdits: Array<{ from: number; to: number; insert: string }>;
+  }>;
+}
+
 export interface ProjectContextProvider {
   files?: Record<string, string>;
   activeFile?: string;
   wasmSymbols?: WasmProjectSymbols | null;
+  completeTphp?: (
+    code: string,
+    activeFile: string,
+    files: Record<string, string>,
+    line0: number,
+    utf16Col: number
+  ) => Promise<TphpCompletionPayload>;
 }
 
 export interface ProjectIndex {
@@ -637,7 +657,8 @@ function extractDocblockAliases(
 }
 
 function extractHeritageTargets(tail: string, block: NamespaceBlock, out: string[]): void {
-  const extMatch = /\bextends\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
+  const cleanTail = stripGenericAngles(tail);
+  const extMatch = /\bextends\s+([A-Za-z0-9_\\,\s]+)/.exec(cleanTail);
   if (extMatch) {
     const beforeImpl = extMatch[1].split(/\bimplements\b/)[0] || '';
     for (const raw of beforeImpl.split(',')) {
@@ -648,7 +669,7 @@ function extractHeritageTargets(tail: string, block: NamespaceBlock, out: string
     }
   }
 
-  const implMatch = /\bimplements\s+([A-Za-z0-9_\\,\s]+)/.exec(tail);
+  const implMatch = /\bimplements\s+([A-Za-z0-9_\\,\s]+)/.exec(cleanTail);
   if (implMatch) {
     for (const raw of implMatch[1].split(',')) {
       const token = raw.trim().split(/\s+/)[0];
@@ -1071,6 +1092,7 @@ function parseParameterFragment(
   const typePart = beforeVar
     .replace(/\b(?:public|protected|private|readonly|static)\b/g, ' ')
     .replace(/\b(?:private|protected)\s*\(\s*set\s*\)/g, ' ')
+    .replace(/^\s*out\s+/i, '')
     .replace(/&\s*$/, '')
     .replace(/\.\.\.\s*$/, '')
     .trim();
@@ -1381,6 +1403,28 @@ function analyzeStatementForInference(
     return;
   }
 
+  const typedLocalMatch =
+    /^((?:\?\s*)?[\\A-Za-z_][\\A-Za-z0-9_-]*(?:<[^>]+>|\{[^}]+\})?(?:\[\])*)\s+(\$[a-zA-Z_][a-zA-Z0-9_]*)(?:\s*=\s*([\s\S]+?))?\s*;?$/.exec(stmt);
+  if (
+    typedLocalMatch &&
+    typedLocalMatch[2] !== '$this' &&
+    !NON_CALL_KEYWORDS.has(typedLocalMatch[1].toLowerCase()) &&
+    !/^(?:type|import|const|public|protected|private|static|readonly|final|abstract)$/i.test(typedLocalMatch[1])
+  ) {
+    const resolvedLocal = resolveTypeInBlock(typedLocalMatch[1], activeNs, new Set());
+    const varName = typedLocalMatch[2];
+    recordVar(targetVarScope, varName);
+    targetVarScope.varTypes.set(varName, resolvedLocal);
+    if (!targetVarScope.varDeclLines.has(varName)) {
+      targetVarScope.varDeclLines.set(varName, lineNum);
+    }
+    targetVarScope.events.push({ line: lineNum, varName, kind: 'assign', typeExpr: resolvedLocal });
+    if (typedLocalMatch[3]) {
+      targetVarScope.events.push({ line: lineNum, varName, kind: 'expr', sourceExpr: typedLocalMatch[3].trim() });
+    }
+    return;
+  }
+
   const assignMatch = /^(\$[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*([\s\S]+?)\s*;?$/.exec(stmt);
   if (assignMatch && assignMatch[1] !== '$this') {
     const varName = assignMatch[1];
@@ -1432,6 +1476,75 @@ function updateParenBracketDepth(
     else if (ch === '[') state.bracketDepth++;
     else if (ch === ']') state.bracketDepth = Math.max(0, state.bracketDepth - 1);
   }
+}
+
+function stripGenericAngles(input: string): string {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    const prev = i > 0 ? input[i - 1] : '';
+    if (ch === '<' && input[i + 1] !== '=' && input[i + 1] !== '<') {
+      depth++;
+      continue;
+    }
+    if (ch === '>' && depth > 0 && prev !== '-' && prev !== '=') {
+      depth--;
+      continue;
+    }
+    if (depth === 0) out += ch;
+  }
+  return out;
+}
+
+function parseTphpTemplateHeader(rawInner: string): { params: string[]; decls: string[] } {
+  const params: string[] = [];
+  const decls: string[] = [];
+  for (const part of splitTopLevelCommas(rawInner)) {
+    const clean = part.trim().replace(/^(?:covariant|contravariant)\s+/i, '');
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(clean);
+    if (!m) continue;
+    params.push(m[1]);
+    decls.push(part.trim());
+  }
+  return { params, decls };
+}
+
+function extractTphpPropertyDecl(codeText: string): {
+  modifiers: string;
+  typeExpr?: string;
+  name: string;
+  signature: string;
+} | null {
+  const modMatch =
+    /^\s*((?:(?:public|protected|private)(?:\s*\(\s*set\s*\))?|var|readonly|static|final|abstract)\s+)/.exec(
+      codeText
+    );
+  if (!modMatch) return null;
+  let pos = 0;
+  let modifiers = '';
+  while (pos < codeText.length) {
+    const sub = codeText.slice(pos);
+    const nextMod =
+      /^((?:(?:public|protected|private)(?:\s*\(\s*set\s*\))?|var|readonly|static|final|abstract)\s+)/.exec(
+        sub
+      );
+    if (!nextMod) break;
+    modifiers += nextMod[1];
+    pos += nextMod[1].length;
+  }
+  const rest = codeText.slice(pos);
+  if (/^(?:function|fn|const|class|interface|trait|enum)\b/.test(rest)) return null;
+
+  const varMatch = /\$([a-zA-Z_][a-zA-Z0-9_]*)/.exec(rest);
+  if (!varMatch) return null;
+  const typeExpr = rest.slice(0, varMatch.index).trim() || undefined;
+  return {
+    modifiers: modifiers.trim(),
+    typeExpr,
+    name: varMatch[1],
+    signature: `${modifiers.trim()}${typeExpr ? ` ${typeExpr}` : ''} $${varMatch[1]}`,
+  };
 }
 
 export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSymbolIndex {
@@ -1761,10 +1874,19 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       const classDocStartLine = pendingDocblockLines[0]?.line ?? lineNum;
       const templateParams: string[] = [];
       const templateDecls: string[] = [];
+      const trimmedTail = tail.trimStart();
+      if (trimmedTail.startsWith('<')) {
+        const closeAngle = readBalancedGroup(trimmedTail, 0, '<', '>');
+        if (closeAngle !== -1) {
+          const parsedTpl = parseTphpTemplateHeader(trimmedTail.slice(1, closeAngle));
+          templateParams.push(...parsedTpl.params);
+          templateDecls.push(...parsedTpl.decls);
+        }
+      }
       for (const pt of classDocTags) {
         if (/@(?:phpstan-|psalm-)?template(?:-covariant|-contravariant)?$/.test(pt.tag)) {
           const tm = /^([A-Z][a-zA-Z0-9_]*)(.*)$/.exec(pt.body);
-          if (tm) {
+          if (tm && !templateParams.includes(tm[1])) {
             templateParams.push(tm[1]);
             const extra = tm[2].trim();
             templateDecls.push(extra ? `${tm[1]} ${extra}` : tm[1]);
@@ -1920,10 +2042,90 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
     }
 
     // 5. Function / Method / Closure declaration (single-line OR multi-line)
-    const fnOpenMatch = /\bfunction\s*(?:&?\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s*\(/.exec(codeText);
+    const fnHeadMatch = /\bfunction\s*(?:&?\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s*([<(])/.exec(codeText);
+    let fnOpenMatch: { index: number; length: number; name: string; genericInner: string } | null = null;
+    if (fnHeadMatch) {
+      const delimOffset = fnHeadMatch.index + fnHeadMatch[0].length - 1;
+      if (fnHeadMatch[2] === '(') {
+        fnOpenMatch = { index: fnHeadMatch.index, length: fnHeadMatch[0].length, name: fnHeadMatch[1] || '', genericInner: '' };
+      } else {
+        const closeAngle = readBalancedGroup(codeText, delimOffset, '<', '>');
+        if (closeAngle !== -1) {
+          const after = codeText.slice(closeAngle + 1);
+          const parenAfter = /^\s*\(/.exec(after);
+          if (parenAfter) {
+            fnOpenMatch = {
+              index: fnHeadMatch.index,
+              length: closeAngle + 1 + parenAfter[0].length - fnHeadMatch.index,
+              name: fnHeadMatch[1] || '',
+              genericInner: codeText.slice(delimOffset + 1, closeAngle),
+            };
+          }
+        }
+      }
+    }
+
+    if (sourceFile.toLowerCase().endsWith('.tphp') && !fnOpenMatch) {
+      const tphpTypeDecl = /^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*<[^>]*>)?\s*=\s*([\s\S]+?)\s*;?\s*$/.exec(codeText);
+      if (tphpTypeDecl) {
+        const parsed = parseTypeAliasDecl(codeText.replace(/^\s*type\s+/, '').replace(/;\s*$/, ''));
+        if (parsed) {
+          const entry: IndexedTypeAlias = {
+            name: parsed.name,
+            sourceFile,
+            line: lineNum,
+            signature: trimmed.replace(/;\s*$/, ''),
+            docType: resolveTypeInBlock(parsed.typeExpr, activeNs, new Set(parsed.templateParams)),
+            scopeKind: activeClass ? 'class' : (scopeStack.length > 1 ? 'function' : 'file'),
+            scopeStartLine: activeClass ? activeClass.startLine : (scopeStack.length > 1 ? currentScope.startLine : 1),
+            scopeEndLine: activeClass ? activeClass.endLine : (scopeStack.length > 1 ? currentScope.endLine : lines.length),
+            ownerFqcn: activeClass?.fqcn,
+            templateParams: parsed.templateParams,
+            templateDecls: parsed.templateDecls,
+            templateDefaults: parsed.templateDefaults,
+            isImport: false,
+          };
+          registerAliases([entry]);
+          if (activeClass) {
+            activeClass.aliases = activeClass.aliases ? [...activeClass.aliases, entry] : [entry];
+          }
+          continue;
+        }
+      }
+      const tphpImport = /^\s*import\s+type\s+(?:\{([^}]+)\}|([A-Za-z_][A-Za-z0-9_]*(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?))\s+from\s+([^;]+);/.exec(codeText);
+      if (tphpImport) {
+        const listPart = tphpImport[1] ?? tphpImport[2];
+        const fromPart = tphpImport[3].trim();
+        for (const item of splitTopLevelCommas(listPart)) {
+          const parsed = parseTypeAliasImport(`${item.trim()} from ${fromPart}`);
+          if (!parsed) continue;
+          const entry: IndexedTypeAlias = {
+            name: parsed.localName,
+            sourceFile,
+            line: lineNum,
+            signature: `import type ${parsed.importedAlias} from ${fromPart}`,
+            docType: '',
+            scopeKind: activeClass ? 'class' : (scopeStack.length > 1 ? 'function' : 'file'),
+            scopeStartLine: activeClass ? activeClass.startLine : 1,
+            scopeEndLine: activeClass ? activeClass.endLine : lines.length,
+            ownerFqcn: activeClass?.fqcn,
+            isImport: true,
+            importedFrom: parsed.fromKind === 'function'
+              ? (activeNs.functionImports.get(parsed.fromTarget) || resolveNameInBlock(parsed.fromTarget, activeNs))
+              : resolveNameInBlock(parsed.fromTarget, activeNs),
+            importedFromKind: parsed.fromKind,
+            importedFromMethod: parsed.fromMethod,
+            importedAlias: parsed.importedAlias,
+          };
+          registerAliases([entry]);
+        }
+        continue;
+      }
+    }
+
     if (fnOpenMatch) {
       pendingStmt = null;
-      const fnName = fnOpenMatch[1] || '';
+      const fnName = fnOpenMatch.name || '';
       const isClosure = fnName === '';
       const beforeFn = codeText.slice(0, fnOpenMatch.index);
       const isStatic = /\bstatic\b/.test(beforeFn);
@@ -1932,6 +2134,12 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         (pendingClass && beforeFn.includes('{') ? pendingClass : null);
       const fnTmpls = new Set<string>(hostClassForFn ? hostClassForFn.templateParams : []);
       const methodTmpls: string[] = [];
+      if (fnOpenMatch.genericInner) {
+        for (const tp of parseTphpTemplateHeader(fnOpenMatch.genericInner).params) {
+          fnTmpls.add(tp);
+          methodTmpls.push(tp);
+        }
+      }
       const fnDocParams = new Map<string, { type: string; prio: number }>();
       let docRetType: string | undefined;
 
@@ -2027,7 +2235,7 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         fnScope.varDeclLines.set(`$${pName}`, lineNum);
       }
 
-      const openParenIdx = fnOpenMatch.index + fnOpenMatch[0].length - 1;
+      const openParenIdx = fnOpenMatch.index + fnOpenMatch.length - 1;
       const sigHeader = codeText.slice(0, openParenIdx).trim();
 
       const sig: PendingFnSignature = {
@@ -2156,6 +2364,37 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
         };
         if (isStatic) classForMembers.staticProperties.set(propName, propInfo);
         else classForMembers.properties.set(propName, propInfo);
+      }
+
+      if (inClassDirectBody) {
+        const tphpProp = extractTphpPropertyDecl(codeText);
+        if (tphpProp && !classForMembers.properties.has(tphpProp.name) && !classForMembers.staticProperties.has(tphpProp.name)) {
+          isClassPropertyLine = true;
+          const isStatic = /\bstatic\b/.test(tphpProp.modifiers);
+          const { visibility, setVisibility, isReadonly } = parsePropertyVisibilities(
+            tphpProp.modifiers,
+            Boolean(classForMembers.isReadonly)
+          );
+          const rawType = docPropType ?? (tphpProp.typeExpr
+            ? resolveTypeInBlock(tphpProp.typeExpr, activeNs, clsTmplSet, clsAliasSet)
+            : undefined);
+          const propInfo: IndexedProperty = {
+            name: tphpProp.name,
+            file: sourceFile,
+            line: lineNum,
+            ownerFqcn: classForMembers.fqcn,
+            isStatic,
+            visibility,
+            setVisibility,
+            isReadonly,
+            signature: tphpProp.signature,
+            detail: formatPropertyDetail(rawType, classForMembers.name, visibility, setVisibility, isReadonly),
+            rawType,
+            docType: docPropType ?? tphpProp.typeExpr,
+          };
+          if (isStatic) classForMembers.staticProperties.set(tphpProp.name, propInfo);
+          else classForMembers.properties.set(tphpProp.name, propInfo);
+        }
       }
 
       if (inClassDirectBody) {
@@ -2345,10 +2584,14 @@ export function scanLinesForSymbols(lines: string[], sourceFile: string): FileSy
       } else if (trimmedCode && !isDirectArrowAssign) {
         const isForeachStart = /^foreach\s*\(/.test(trimmedCode);
         const isVarStmtStart = /^\$[a-zA-Z_][a-zA-Z0-9_]*/.test(trimmedCode);
+        const isTypedLocalStart =
+          sourceFile.toLowerCase().endsWith('.tphp') &&
+          /^(?:\?\s*)?[\\A-Za-z_][\\A-Za-z0-9_-]*(?:<[^>]+>)?(?:\[\])*\s+\$[a-zA-Z_]/.test(trimmedCode) &&
+          !/^(?:return|echo|print|throw|new|clone|if|elseif|else|for|foreach|while|switch|match|case|catch|use|namespace|const|function|fn|class|interface|trait|enum|public|protected|private|static|readonly|final|abstract)\b/i.test(trimmedCode);
         const isDestrStart =
           (/^(?:\[|list\s*\()/.test(trimmedCode) && trimmedCode.includes('$'));
 
-        if (isForeachStart || ((isVarStmtStart || isDestrStart) && !trimmedCode.includes('{'))) {
+        if (isForeachStart || ((isVarStmtStart || isDestrStart || isTypedLocalStart) && !trimmedCode.includes('{'))) {
           const depthState = { parenDepth: 0, bracketDepth: 0 };
           updateParenBracketDepth(trimmedCode, depthState);
           const isComplete = isForeachStart
@@ -3265,6 +3508,13 @@ export function extractArrowChainBeforePos(doc: Text, arrowStartPos: number): st
   let chainStart = -1;
 
   while (i >= 0) {
+    if (cleaned[i] === '>') {
+      const openAngle = walkBackBalanced(i, '<', '>');
+      if (openAngle !== -1 && openAngle > 0 && /[A-Za-z0-9_]/.test(cleaned[openAngle - 1])) {
+        i = openAngle - 1;
+        continue;
+      }
+    }
     let foundArrayLiteralRoot = false;
     while (i >= 0 && cleaned[i] === ']') {
       const openBracket = walkBackBalanced(i, '[', ']');
@@ -3812,6 +4062,16 @@ export function resolveExpressionType(
     const nm = /^new\s+([\\A-Za-z_][\\A-Za-z0-9_]*)/.exec(normalized)!;
     const rawCls = nm[1];
     pos = nm[0].length;
+    let explicitGenericArgs: string[] = [];
+    if (normalized[pos] === '<') {
+      const closeAngle = readBalancedGroup(normalized, pos, '<', '>');
+      if (closeAngle !== -1) {
+        explicitGenericArgs = splitTopLevelCommas(normalized.slice(pos + 1, closeAngle)).map((a) =>
+          resolveTypeInBlock(a, activeBlock, new Set())
+        );
+        pos = closeAngle + 1;
+      }
+    }
     while (pos < normalized.length && /\s/.test(normalized[pos])) pos++;
 
     let argsInner = '';
@@ -3827,9 +4087,11 @@ export function resolveExpressionType(
       lowerRaw === 'self' || lowerRaw === 'static'
         ? enclosingClass
         : resolveClassInfo(rawCls, activeBlock, project);
-
-    if (!cls) {
-      currentType = rawCls.replace(/^\\+/, '');
+    const baseFqcn = cls ? cls.fqcn : rawCls.replace(/^\\+/, '');
+    if (explicitGenericArgs.length > 0) {
+      currentType = `${baseFqcn}<${explicitGenericArgs.join(', ')}>`;
+    } else if (!cls) {
+      currentType = baseFqcn;
     } else if (cls.templateParams.length > 0 && argsInner.trim()) {
       const ctor = findMethodInHierarchy(cls, '__construct', false, activeBlock, project);
       if (ctor?.params) {
@@ -3928,6 +4190,11 @@ export function resolveExpressionType(
       currentType = sp?.rawType || null;
     } else {
       while (pos < normalized.length && /\s/.test(normalized[pos])) pos++;
+      if (normalized[pos] === '<') {
+        const closeAngle = readBalancedGroup(normalized, pos, '<', '>');
+        if (closeAngle !== -1) pos = closeAngle + 1;
+        while (pos < normalized.length && /\s/.test(normalized[pos])) pos++;
+      }
       if (normalized[pos] === '(') {
         const closeParen = readBalancedGroup(normalized, pos, '(', ')');
         if (closeParen === -1) return null;
@@ -3972,8 +4239,8 @@ export function resolveExpressionType(
         return null;
       }
     }
-  } else if (/^([\\A-Za-z_][\\A-Za-z0-9_]*)\s*\(/.test(normalized)) {
-    const fm = /^([\\A-Za-z_][\\A-Za-z0-9_]*)\s*\(/.exec(normalized)!;
+  } else if (/^([\\A-Za-z_][\\A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(/.test(normalized)) {
+    const fm = /^([\\A-Za-z_][\\A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(/.exec(normalized)!;
     const rawFn = fm[1];
     if (NON_CALL_KEYWORDS.has(rawFn.toLowerCase())) return null;
 
@@ -4097,6 +4364,11 @@ export function resolveExpressionType(
 
       const memberName = nameMatch[1];
       pos += memberName.length;
+
+      if (normalized[pos] === '<') {
+        const closeAngle = readBalancedGroup(normalized, pos, '<', '>');
+        if (closeAngle !== -1) pos = closeAngle + 1;
+      }
 
       let isCall = false;
       let argsInner = '';
