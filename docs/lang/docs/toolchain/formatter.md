@@ -1,11 +1,11 @@
 ---
 title: "Formatter (tphp fmt)"
-description: "Format .tphp files with the linear-time, regex-free PSR-12 and PER-CS 2.0 formatter supporting generics, shapes, multi-line short closures, and PHP 8.4 hooks."
+description: "Format .tphp files with the linear-time, regex-free PER-CS 3.1 formatter supporting generics, shapes, multi-line short closures, PHP 8.4 hooks, opt-in opinionated overrides, and incremental manifest caching."
 ---
 
 # Formatter (`tphp fmt`)
 
-`tphp fmt` is a built-in, linear-time, token-based, **100% regex-free** formatter built on `TokenStream::fromTokens()` and O(1) `seek()` lookahead.
+`tphp fmt` is a built-in, linear-time, token-based, **100% regex-free** formatter built on `TokenStream::fromTokens()` and O(1) `seek()` lookahead. Out of the box it enforces **PER Coding Style 3.1** with zero configuration, and supports opt-in project-level overrides in `typephp.php`.
 
 ## Usage & Flags
 
@@ -16,36 +16,119 @@ vendor/bin/tphp fmt --check src/        # CI mode: exits 1 if any file needs for
 vendor/bin/tphp fmt --dry-run src/      # Alias for --check
 vendor/bin/tphp fmt --tab-size=2 src/   # Use 2 spaces per indent level (default: 4)
 vendor/bin/tphp fmt --tabs src/         # Indent with tabs instead of spaces
+vendor/bin/tphp fmt --no-cache src/     # Bypass the incremental formatter cache
+vendor/bin/tphp fmt --no-progress src/  # Disable the transient TTY progress bar
 ```
 
 | Flag | Behavior |
 | :--- | :--- |
 | **`--check` / `--dry-run`** | Leaves files untouched and exits with code `1` if any file would change. |
-| **`--tab-size=N`** | Sets spaces per indentation level (`1` to `16`). |
-| **`--tabs`** | Uses tab characters for indentation. |
+| **`--tab-size=N`** | Sets spaces per indentation level (`1` to `16`). Overrides `lang.fmt.indent_size`. |
+| **`--tabs`** | Uses tab characters for indentation. Overrides `lang.fmt.use_tabs`. |
+| **`--no-cache`** | Bypasses reading and writing the incremental `FmtManifest` cache. |
+| **`--no-progress`** | Disables the transient ANSI progress indicator on TTYs. |
 | **`[file.tphp\|dir ...]`** | Optional explicit targets. Defaults to user `lang.paths` from `typephp.php`. |
 
 ## What It Formats
 
-Follows PSR-12 / PER-CS 2.0 conventions along with `.tphp`-specific constructs:
+Follows **PER Coding Style 3.1** conventions along with `.tphp`-specific constructs:
 
-* Generic class, interface, trait, enum, function, and method declarations (`<covariant T of Bound = Default>`)
-* Array shapes and return-shape spacing (`: array{id: int} { ... }`)
-* Arrow callables (`(T) => R|null`)
-* `type` and `import type` aliases
-* `mutates` and `out` parameters
-* PHP 8.5 pipe chains (`|>`) and typed local declarations
-* **Multi-line short closures (`fn (...) { ... }`):** keeps `};`, `},`, `})`, and `}]` attached and preserves clean spacing before `{`
-* PHP 8.4 property hooks and asymmetric visibility
+* **Headers & imports:** Single blank line separating `declare(strict_types=1);`, `namespace`, and `use` blocks; preserves group `use Foo\{A, B};` statements and keeps trailing same-line comments attached (`use Zoo\Service; // note`).
+* **Classes, traits, enums & anonymous classes:** Allman braces for named declarations, inline empty bodies (`class EmptyException extends \RuntimeException {}`, `function noop(): void {}`), same-line braces and attached `};` for anonymous classes, and grouped consecutive enum `case` statements.
+* **Methods, keyword names & calls:** Multi-line parameter lists keep `) {` / `): Type {` on the same line. Semi-reserved keyword method declarations and calls stay tight (`new()`, `print()`, `match()`, `fn()`, `class()`, `use()`, `declare()`, `return()`, `default()`, `static()`, `mutates()`, `$this->new()`, `self::match()`), `clone($obj)` stays tight, and named arguments inside ternaries keep `:` tight (`$flag ? foo(first: 1) : foo(first: 2)`).
+* **Control structures:** Same-line `} elseif`, `} else`, `} catch`, `} finally`, and `} while` at both method and top-level scope, while preserving comments before `catch`.
+* **Closures & short closures:** `function ($x)` keeps a space; short closures use `fn($x)` without a space per PER-CS 3.1 §7.1 (configurable via `short_closure_space`). **Multi-line short closures (`fn($x) { ... }`)** keep `};`, `},`, `})`, and `}]` attached.
+* **Generics, types & refinements:** Generic declarations (`<covariant T of Bound = Default>`), tight compound types (`int|string|null`, `(Countable&ArrayAccess)|null`, `?(int|string)`), hyphenated keyword types (`class-string`, `interface-string`, `trait-string`, `enum-string`) without corrupting enclosing `match`/`try`/`catch` framing, array shapes and return-shape spacing (`: array{id: int} { ... }`), arrow callables (`(T) => R|null`), conditional return shapes (including compact `($x is true??string:?int)` → `($x is true ? ?string : ?int)`), callable cast tokens (`Closure(int): array{}`, `Closure<T>(int): T`, `(int)[]`), `type` / `import type` aliases, `mutates` / `out` parameters, PHP 8.5 pipe chains (`|>`), and typed local declarations.
+* **PHP 8.4 property hooks & asymmetric visibility:** Preserves inline bodyless/short hooks (`{ get; set; }`, `{ get => trim($this->raw); }`), indents multi-line hook bodies, and keeps asymmetric visibility modifiers tight (`public private(set) int $count = 0;`).
 * **Interpolated strings, backticks & heredocs/nowdocs:** Coalesces double-quoted interpolated strings (`"hello $name"`, `"hello {$user->name}!"`, nested strings inside `{$...}`), backtick shell strings, and heredocs/nowdocs (including interpolated and PHP 7.3+ flexible indented blocks) verbatim without inserting spaces or breaking newlines.
-* **Operators:** Distinguishes binary subtraction (`$a - 1`, `$a - $b`, `($a + $b) - 1`) from unary `+`/`-` (`-10`, `-$a`, `+$a`, `-($a + $b)`, `-foo()`, `(int) -1`), keeps prefix/postfix `++`/`--` tight (`++$j`, `$i++`, `$i++ + 1`), and keeps the Elvis operator `?:` intact alongside regular ternary `? :`.
+* **Operators & inline docblocks:** Distinguishes binary subtraction (`$a - 1`, `$a - $b`, `($a + $b) - 1`) from unary `+`/`-` (`-10`, `-$a`, `+$a`, `-($a + $b)`, `-foo()`, `(int) -1`), keeps prefix/postfix `++`/`--` tight (`++$j`, `$i++`, `$i++ + 1`), keeps Elvis `?:` intact alongside regular ternary `? :`, and keeps inline docblocks tight after `(` / `[` (`(/** @var Box<int> */ new Box(1))`).
+
+## Configuration (`lang.fmt`)
+
+All formatting overrides live under `'lang' => ['fmt' => [...]]` in `typephp.php`. Every key is optional and defaults to **PER-CS 3.1**:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+return [
+    'lang' => [
+        'paths' => ['src/**', 'app/**'],
+        'fmt' => [
+            // Indentation & spacing
+            'indent_size' => 4,                       // int (1..16)
+            'use_tabs' => false,                      // bool
+            'short_closure_space' => false,           // false: fn() | true: fn ()
+            'not_operator_space' => true,             // true: ! $a | false: !$a
+            'blank_line_between_enum_cases' => false, // false: grouped | true: 1 blank line
+            'multiline_docblocks' => false,           // true: expand single-line /** ... */ on declarations
+
+            // Opt-in transforms
+            'sort_imports' => false,                  // false | true | 'alpha' | 'length'
+            'new_without_parentheses' => false,       // false | true | 'auto' (PHP 8.4+)
+            'sort_methods' => false,                  // false | true | list<MethodSortBucket>
+            'sort_properties' => false,               // false | true | list<PropertySortBucket>
+
+            // Formatter-only exclusions (does not exclude from tphp build)
+            'exclude' => [
+                // 'src/Generated/**',
+                // 'tests/Fixtures/**',
+            ],
+        ],
+    ],
+];
+```
+
+**Precedence:** CLI flags (`--tabs`, `--tab-size`) > explicit `typephp.php` `lang.fmt` > LSP editor `FormattingOptions` > PER-CS 3.1 defaults. Third-party `ExtensionInterface` packages cannot override `lang.fmt`.
+
+### Option Reference
+
+| Option | Default | Values & Behavior |
+| :--- | :--- | :--- |
+| **`indent_size`** | `4` | Spaces per indent level (`1`–`16`). |
+| **`use_tabs`** | `false` | Use `\t` instead of spaces for indentation. |
+| **`short_closure_space`** | `false` | `false` formats `fn($x)`; `true` formats `fn ($x)` (Laravel/Pint style). Generic `fn<T>($x)` stays tight. |
+| **`not_operator_space`** | `true` | `true` formats `! $flag`; `false` formats `!$flag`. |
+| **`blank_line_between_enum_cases`** | `false` | `false` groups consecutive enum cases; `true` inserts a blank line between each case. |
+| **`multiline_docblocks`** | `false` | When `true`, expands single-line `/** ... */` docblocks on declarations into multi-line form. Inline expression docblocks (e.g. `(/** @var int */ $x)`) are left untouched. |
+| **`sort_imports`** | `false` | `false`, `'alpha'` (or `true`), or `'length'`. Sorts contiguous namespace-level `use` blocks in PER-CS 3 order (class → function → const), including single-line group `use` imports and braced namespaces. Preserves trailing same-line comments, stops at standalone comment dividers, and leaves trait `use` and closure `use (...)` untouched. |
+| **`new_without_parentheses`** | `false` | `false`, `true`, or `'auto'` (enabled when `\PHP_VERSION_ID >= 80400`). Unwraps dereferenced `new` expressions: `(new Foo())->bar()` → `new Foo()->bar()`, `(new Foo)->bar()` → `new Foo()->bar()` (inserting required `()`), `(new Box<int>)->get()` → `new Box<int>()->get()`, and `(new class {})->hi()` → `new class {}->hi()`. Leaves non-dereferenced, call-arg, docblock-annotated, property-class (`(new $obj->cls())->run()`), and compound expressions untouched. |
+| **`sort_methods`** | `false` | `false`, `true` (`['construct', 'magic', 'public', 'protected', 'private']`), or a custom list of buckets. See below. |
+| **`sort_properties`** | `false` | `false`, `true` (`['public', 'protected', 'private']`), or a custom list of buckets. See below. |
+| **`exclude`** | `[]` | List of glob patterns (same syntax as `exclude` / `lang.exclude`, matched via `PathMatcher`) to skip in `tphp fmt` and LSP formatting without excluding those files from `tphp build`. Applies to default discovery, directory targets, explicit file arguments, and editor format requests. |
+
+> **CI note on `new_without_parentheses => 'auto'`:** If local machines and CI run different PHP versions (e.g. PHP 8.4 locally and PHP 8.3 in CI), `'auto'` can produce different output across environments. Prefer explicit `true` or `false` when your team spans PHP versions.
+
+### Member Sorting (`sort_methods` & `sort_properties`)
+
+Both sorters are **opt-in**, **stable** within each bucket, and run as pure `\PhpToken` pre-passes before formatting (`ImportSorter` → `ClassPropertySorter` → `ClassMethodSorter` → `NewParenSimplifier`):
+
+* **Available `sort_methods` buckets:** `'construct'`, `'destruct'`, `'magic'`, `'static'`, `'public_static'`, `'protected_static'`, `'private_static'`, `'public'`, `'protected'`, `'private'`.
+* **Available `sort_properties` buckets:** `'static'`, `'public_static'`, `'protected_static'`, `'private_static'`, `'public'`, `'protected'`, `'private'`.
+* **Attached metadata moves together:** Docblocks (`/** ... */`), `#[Attributes]`, and trailing same-line `//` comments move with their member.
+* **Safe barriers:** Standalone `//` / `/* ... */` section comments, unattached docblocks, and interleaved non-matching members (e.g. properties/constants between methods, or methods/constants between properties) split sorting runs so section banners are never orphaned.
+* **Nested & `.tphp` / PHP 8.4 aware:** Handles `class`, `interface`, `trait`, `enum`, nested anonymous classes, `.tphp` return shapes / `mutates`, PHP 8.4 property hooks, and asymmetric visibility (`public private(set)` and shorthand `private(set)` sort by their `public` read visibility; legacy `var` sorts as `public`).
+* **Separate opt-in for properties:** Property declaration order is observable at runtime in PHP (`json_encode()`, `get_object_vars()`, `serialize()`, `Reflection`), so `sort_properties` is independent from `sort_methods`. **Promoted constructor properties are never reordered.**
+
+## Incremental Manifest Cache
+
+`tphp fmt` maintains a per-project manifest (`tphp-fmt-<hash>.json`) in the **system temp directory** (never polluting your repository) to skip already-formatted files on repeat runs:
+
+* Tracks `schema_version`, `transpiler_version`, `options_hash` (including CLI `--tabs`/`--tab-size` overrides, `FormatOptions::FORMATTER_VERSION`, and the resolved `new_without_parentheses` boolean so switching PHP versions under `'auto'` invalidates cleanly), `saved_at`, and per-file `mtime`, `size`, and `sha1`.
+* Changing `lang.fmt.exclude` does **not** invalidate cached entries for unrelated files — excluded paths are filtered before cache lookup. If a file is later un-ignored after being edited, its changed `mtime`/`size`/`sha1` still triggers formatting.
+* Uses a fast `mtime + size` stat check (with a racy same-second guard `mtime < saved_at - 1`) and falls back to `sha1` to catch older-mtime `git checkout` changes and same-second edits.
+* Only records clean files in the manifest; in `--check` mode, dirty files are never cached (and any stale cache entry for them is evicted).
+* Explicit file/directory runs preserve cached entries for unrelated files, while project-wide runs prune deleted files.
+* Corrupt JSON, schema/version mismatches, or config changes invalidate transparently. Pass `--no-cache` to bypass the manifest completely.
 
 ## Safety Guarantees & Limitations
 
 * **Skips unchanged files:** Never rewrites files whose output already matches disk content, keeping file `mtime`s and caches intact.
 * **Never touches vendor extensions:** `FmtCommand` passes `includeExtensions: false`, so registered third-party extension `lang.paths` are never reformatted.
+* **Respects formatter-only exclusions:** Files matching `lang.fmt.exclude` are skipped on CLI default discovery, directory targets, explicit file arguments, and LSP format requests while remaining included in `tphp build` and runtime enforcement.
 * **Fail-safe on invalid or mixed files:** Returns input completely unchanged (and `[]` LSP edits) if delimiters are unbalanced, if an interpolated string/heredoc is unclosed, if the file is a mixed HTML template, if tolerant `.tphp` transpilation reports any error, **or if `nikic/php-parser` detects a plain PHP syntax error** in the transpiled output.
-* **Docblock & comment contents:** Re-indents block comments cleanly to match their surrounding scope, but does not rewrite or re-align `@tag` internals inside PHPDoc comments.
+* **Docblock & comment contents:** Re-indents block comments cleanly to match their surrounding scope (and expands single-line declaration docblocks when `multiline_docblocks` is enabled), but does not rewrite or re-align `@tag` internals inside PHPDoc comments.
 * **`.tphp` files only:** Targets `.tphp` files; plain `.php` files are ignored (use Pint or PHP-CS-Fixer for `.php`).
 
 ## CI Integration
@@ -59,4 +142,11 @@ Add a format check step to your CI pipeline:
 
 ## Editor Formatting
 
-When running `tphp lsp`, `textDocument/formatting` and `textDocument/rangeFormatting` are served directly by `Formatter` using minimal line-diff LSP `TextEdit`s without forwarding upstream. See [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors).
+When running `tphp lsp`, `textDocument/formatting` and `textDocument/rangeFormatting` are served directly by `Formatter` using minimal line-diff LSP `TextEdit`s without forwarding upstream:
+
+* `FormatOptions::forProjectRoot()` memoizes `typephp.php` `lang.fmt` by `filemtime()`, so live config edits take effect without restarting the LSP.
+* Files matching `lang.fmt.exclude` return `[]` edits so editor format-on-save leaves them untouched.
+* Explicit `indent_size` / `use_tabs` in `typephp.php` override editor `tabSize` / `insertSpaces`; otherwise the editor's indentation settings are used as fallbacks.
+* Range-unsafe whole-file reordering (`sort_imports`, `sort_methods`, `sort_properties`) is automatically disabled during `textDocument/rangeFormatting`.
+
+See [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors).

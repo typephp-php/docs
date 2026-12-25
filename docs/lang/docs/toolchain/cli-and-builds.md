@@ -1,6 +1,6 @@
 ---
 title: "CLI Commands, AOT Builds & Production Deployments"
-description: "Complete tphp CLI reference, zero-overhead production deployment plans (dist/ vs side-by-side), --no-hooks, bridge:remove, shim:install, OPcache notes, Symfony and Laravel guidance, and BuildAuditor checks."
+description: "Complete tphp CLI reference, zero-overhead production deployment plans (dist/ vs side-by-side), --no-hooks, bridge:install/remove, shim:install, OPcache notes, Symfony and Laravel guidance, and BuildAuditor checks."
 ---
 
 # CLI Commands, AOT Builds & Production Deployments
@@ -9,20 +9,17 @@ description: "Complete tphp CLI reference, zero-overhead production deployment p
 
 ## Global `tphp` Shims (`ShimInstaller`, `tphp shim:install` & `tphp shim:uninstall`)
 
-During Composer's `post-autoload-dump` event in the root `typephp/lang` repo, `ShimInstaller` idempotently installs a user-global `tphp` launcher shim (and `tphp.bat` on Windows) under writable user `PATH` directories in `$HOME`:
-
-* Never runs during runtime `bootstrap.php`.
-* Never rewrites unchanged files or modifies shell rc files (`~/.bashrc`, `~/.zshrc`).
-* Leaves `vendor/bin/tphp` intact and delegates to `./bin/tphp` or `./vendor/bin/tphp` first.
-* Opt out of automatic installation anytime with `TPHP_NO_SHIM=1`.
-
-Because Composer never runs `post-autoload-dump` scripts from dependencies, projects installing `composer require --dev typephp/lang` can install the global shim explicitly once for shorter commands:
+`typephp/lang` never installs global shims automatically during Composer lifecycle scripts or runtime `bootstrap.php`. For shorter commands without the `vendor/bin/` prefix, install the user-global `tphp` launcher shim (and `tphp.bat` on Windows) explicitly once:
 
 ```bash
 vendor/bin/tphp shim:install
 ```
 
-`shim:install` reports each written file (`created`, `updated`, or `already up to date`), ignores `TPHP_NO_SHIM=1` when invoked explicitly, and prints a reminder if none of the installed directories are currently on `PATH`.
+`ShimInstaller` installs idempotently under writable user `PATH` directories in `$HOME`:
+
+* Never rewrites unchanged files or modifies shell rc files (`~/.bashrc`, `~/.zshrc`).
+* Leaves `vendor/bin/tphp` intact and delegates to `./bin/tphp` or `./vendor/bin/tphp` first.
+* Reports each written file (`created`, `updated`, or `already up to date`) and prints a reminder if none of the installed directories are currently on `PATH`.
 
 Remove globally installed shims anytime with the idempotent `shim:uninstall` command:
 
@@ -30,7 +27,7 @@ Remove globally installed shims anytime with the idempotent `shim:uninstall` com
 vendor/bin/tphp shim:uninstall
 ```
 
-`ShimInstaller::uninstall()` only deletes launcher shims containing the `TYPEPHP_GLOBAL_SHIM` marker (and matching `tphp.bat` wrappers), even when `TPHP_NO_SHIM=1` is set, while preserving custom `tphp` binaries, symlinks, and project `bin/tphp` / `vendor/bin/tphp`.
+`ShimInstaller::uninstall()` only deletes launcher shims containing the `TYPEPHP_GLOBAL_SHIM` marker (and matching `tphp.bat` wrappers), while preserving custom `tphp` binaries, symlinks, and project `bin/tphp` / `vendor/bin/tphp`.
 
 ::: info Docker & CI Behavior
 In Docker containers and CI scripts (where `$HOME/.local/bin` is rarely on `PATH`), always invoke **`vendor/bin/tphp`** directly.
@@ -44,8 +41,9 @@ In Docker containers and CI scripts (where `$HOME/.local/bin` is rarely on `PATH
 | **`tphp run <script.tphp>`** *(or `tphp <script.tphp>`)* | Execute a `.tphp` or `.php` script via JIT with filtered source stack traces. |
 | **`tphp build [options]`** | AOT-compile `.tphp` to `.php`, rewrite static requires, stamp `/* @tphp-generated */`, emit `<out_dir>/autoload.php`, run `BuildAuditor`, and invoke `after_build` hooks (unless `--no-hooks`). |
 | **`tphp clean [--out=dir\|--side-by-side\|--shadow [--all]]`** | Remove generated `.php` build artifacts (keeps handwritten `.php`) or temporary shadow workspaces. |
+| **`tphp bridge:install [--bridge=path] [--out=dir\|-o dir\|--side-by-side] [--no-composer-update] [--force]`** | Idempotently create or update `tphp_autoload.php` and register it in `composer.json` `"autoload.files"`. |
 | **`tphp bridge:remove [--bridge=path] [--no-composer-update] [--keep-file]`** | Idempotently unregister `tphp_autoload.php` from `composer.json` `"autoload.files"` and delete the generated bridge file. |
-| **`tphp fmt [--check\|--dry-run] [--tab-size=N] [--tabs] [paths...]`** | Format `.tphp` files using the linear-time PSR-12 + `.tphp` formatter. See [Formatter (`tphp fmt`)](/lang/docs/toolchain/formatter). |
+| **`tphp fmt [--check\|--dry-run] [--tab-size=N] [--tabs] [--no-cache] [--no-progress] [paths...]`** | Format `.tphp` files using the linear-time PER-CS 3.1 + `.tphp` formatter with optional `lang.fmt` overrides and temp-dir manifest caching. See [Formatter (`tphp fmt`)](/lang/docs/toolchain/formatter). |
 | **`tphp check [options] [paths...] [-- <args>]`** | Run static analysis (PHPStan today; Psalm & Mago planned) via multi-line shadow PHP with exact clickable `.tphp:line` reporting. |
 | **`tphp lsp [--backend=cmd] [--shadow-dir=dir] [--install-backend] [--no-auto-install]`** | Launch the stdio `phpantom_lsp` proxy server. See [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors). |
 | **`tphp shim:install`** | Idempotently install global `tphp` (and `tphp.bat`) launcher shims for shorter CLI commands. |
@@ -65,7 +63,7 @@ vendor/bin/tphp run src/script.tphp
 
 ## Static Analysis (`tphp check`)
 
-Run PHPStan across `.tphp` and `.php` files together (with expanded multi-line PHPDocs, native `.tphp` `phpstan-baseline.neon` rewriting, and clickable `file.tphp:line` remapping):
+Run PHPStan across `.tphp` and `.php` files together (with expanded multi-line PHPDocs, native `.tphp` `phpstan-baseline.neon` rewriting, and clickable `file.tphp:line` remapping that preserves resolved `$symbolMap` ancestor overrides even when run via a global `tphp` shim):
 
 ```bash
 vendor/bin/tphp check                            # Auto-detects phpstan & phpstan.neon*
@@ -111,10 +109,10 @@ vendor/bin/tphp build --no-incremental       # Stateless one-shot build without 
 1. **Discovers sources:** Scans user `lang.paths` and registered extension `lang.paths`, skipping missing concrete prefixes and pruning excluded subtrees (`vendor/**`, `.git`) via `RecursiveCallbackFilterIterator`. Out-of-root or symlinked extension files under `out_dir` are mapped to `<out_dir>/_external/...`.
 2. **Manifest-backed incremental build (`BuildManifest`):** Persists `<out_dir>/.tphp-build-manifest.json` in isolated builds (or `<tmp>/tphp-build-<hash>.json` in `--side-by-side` mode, keeping your git tree clean). On subsequent runs:
    * Uses fast `mtime` + `size` stat checks with racy-second `sha1` verification, catching older-mtime `git checkout` rollbacks and same-second same-length edits while avoiding spurious recompiles and subclass cascades on `touch()`.
-   * Automatically invalidates on `Transpiler::CACHE_VERSION` bumps, corrupt manifests, `rewrite_requires` / `copy_php` option toggles, compiled source-set changes, tampered output `.php` files, and transitive `.tphp` or external plain `.php` ancestor content changes (even when an ancestor's `mtime` moves backward).
+   * Automatically invalidates on `Transpiler::CACHE_VERSION` bumps, corrupt manifests, `rewrite_requires` / `copy_php` option toggles, compiled source-set changes, tampered output `.php` files, and transitive `.tphp` or external plain `.php` ancestor content changes (resolved via `ComposerProjectIndex` as well as active autoloaders, even when an ancestor's `mtime` moves backward or `tphp build` runs from a global shim).
    * Reuses cached declared symbols across `Builder`, `AutoloadGenerator`, and `BuildAuditor` (eliminating redundant full-project reads and tokenizing on warm builds).
    * Re-checks `AotRequireRewriter` on skipped files with `require`/`include` when `lang.paths` or `copy_php` changes so newly added targets get rewritten and `--strict` diagnostics stay accurate.
-3. **AOT `require`/`include` rewriting (`AotRequireRewriter`):** Pure `\PhpToken` rewriter (never runs during JIT `Transpiler::transpile()`) converting static literal `require`, `require_once`, `include`, and `include_once` paths ending in `.tphp` to `.php` when the target is in the build. Handles `__DIR__`, `dirname(__DIR__[, N])`, `dirname(__FILE__[, N])`, `DIRECTORY_SEPARATOR`, and project-root relative side-by-side paths with zero line drift.
+3. **AOT `require`/`include` rewriting (`AotRequireRewriter`):** Pure `\PhpToken` rewriter (never runs during JIT `Transpiler::transpile()`) converting static literal `require`, `require_once`, `include`, and `include_once` paths ending in `.tphp` to `.php` when the target is in the build. Handles `__DIR__`, `dirname(__DIR__[, N])`, `dirname(__FILE__[, N])`, `DIRECTORY_SEPARATOR`, project-root relative side-by-side paths, ternary truthy branches (`:`), and trailing `match` arms without a comma (`}`) with zero line drift.
 4. **Generated artifact marker (`/* @tphp-generated */`):** Stamps pure-PHP emitted files inline immediately after `declare(strict_types=1);` (preserving CLI shebangs and 1-to-1 line numbers; skipping mixed-HTML templates).
 5. **Opt-in `copy_php` mirroring:** Incrementally mirrors handwritten `.php` files inside user `lang.paths` when `copy_php` is enabled, tracking source/output content hashes (so older-mtime `git checkout` edits re-copy) and caching declared symbols (compiled `.tphp` outputs always take precedence; never copies `vendor/`).
 6. **Persisted `<out_dir>/autoload.php` (`AutoloadGenerator`):** Emitted idempotently when `out_dir !== null` and `emit_autoload` is `true`, reusing cached declared symbols from the build manifest (excluded from `$emittedFiles` and `$compiled`; returned as `'autoload_file'`).

@@ -35,7 +35,7 @@ When `typephp/lang` is installed in `require-dev` and removed in production (`co
 
 ## Pre-1.0 Stability Notice
 
-`typephp/lang` is currently in active pre-1.0 development. It is recommended for development, Pest/PHPUnit suites, CI pipelines, and internal tools. Test thoroughly before relying on JIT transpilation in mission-critical production traffic.
+`typephp/lang` is currently in active pre-1.0 development. It has been **dogfooded in production** using AOT-compiled builds, so the core pipeline is battle-tested in real applications. However, you should still **test thoroughly** before relying on it in mission-critical production traffic (especially JIT transpilation), and expect occasional **breaking changes** to configuration, CLI flags, formatter defaults, or syntax edge cases until `1.0` stabilizes. Pin your version constraint carefully and review release notes before upgrading.
 
 ## Design Philosophy
 
@@ -86,16 +86,21 @@ flowchart TD
 
 ## Global `tphp` CLI Shims & Docker Behavior
 
-During Composer's `post-autoload-dump` event in the `typephp/lang` root repository, `ShimInstaller` idempotently installs a user-global `tphp` launcher shim (and `tphp.bat` on Windows) inside writable user `PATH` directories under `$HOME` (such as `~/.local/bin`):
+`typephp/lang` never installs global shims automatically during Composer lifecycle scripts or runtime `bootstrap.php`. If you want short `tphp` commands without the `vendor/bin/` prefix, install the user-global `tphp` launcher shim (and `tphp.bat` on Windows) explicitly once:
 
-* Never runs during runtime `bootstrap.php`.
+```bash
+vendor/bin/tphp shim:install
+```
+
+`ShimInstaller` installs idempotently inside writable user `PATH` directories under `$HOME` (such as `~/.local/bin`):
+
 * Never rewrites unchanged shim files or touches shell rc files (`~/.bashrc`, `~/.zshrc`).
 * Always keeps `vendor/bin/tphp` intact.
 * Delegates to `./bin/tphp` or `./vendor/bin/tphp` in the current working directory first.
-* Opt out with `TPHP_NO_SHIM=1`, and remove any installed global shims anytime with `tphp shim:uninstall`.
+* Remove any installed global shims anytime with `tphp shim:uninstall`.
 
-::: info Composer Dependency & Docker Caveat
-Composer only runs `post-autoload-dump` scripts from your **root** `composer.json`, never from dependencies. When installing `composer require --dev typephp/lang` locally, run **`vendor/bin/tphp shim:install`** once if you want short global `tphp` commands (and `tphp shim:uninstall` to remove them). In Docker containers and CI scripts, always invoke **`vendor/bin/tphp`** directly.
+::: info Docker & CI Behavior
+In Docker containers and CI scripts (where `$HOME/.local/bin` is rarely on `PATH`), always invoke **`vendor/bin/tphp`** directly.
 :::
 
 ## Automatic Bootstrapping & Mixing `.php` / `.tphp`
