@@ -1,3 +1,4 @@
+```markdown
 ---
 title: "Quick Start"
 description: "Write and run your first .tphp file with generics, arrow callables, automatic strict_types, and exact 1:1 line numbers."
@@ -20,6 +21,34 @@ vendor/bin/tphp init
 ```
 
 If `typephp.php` already exists and returns an array literal, `tphp config:init` appends only the `'lang'` block and leaves your existing TypePHP runtime options untouched. When `composer.json` is present and an isolated `out_dir` (`'dist'` by default) is configured, it also scaffolds `tphp_autoload.php` and registers it in `composer.json` `"autoload.files"` (run `composer dump-autoload` once to activate it).
+
+::: warning Exclude `dist/` from PHP Formatters (Pint, PHP-CS-Fixer, etc.)
+**Explicitly exclude your build output directory (`dist/` or your custom `lang.out_dir`) from standard PHP formatters** such as Laravel Pint, PHP-CS-Fixer, or PHPCBF.
+
+Compiled `.php` files emitted by `tphp build` are generated artifacts designed to preserve **exact 1:1 line numbers** with their `.tphp` sources and carry an inline `/* @tphp-generated */` marker right after `declare(strict_types=1);`. Letting a PHP formatter rewrite files in `dist/` will:
+
+* **Break 1:1 line mapping** and shift line numbers in runtime stack traces and errors.
+* **Disrupt the `/* @tphp-generated */` marker** if moved or reformatted onto another line (breaking safe orphan pruning in `tphp build` / `tphp clean`).
+* **Trigger unnecessary recompiles** on the next incremental `tphp build` (due to output SHA-1 tamper detection).
+
+Add your output directory to your formatter config right away:
+
+```json
+// pint.json
+{
+    "exclude": ["dist"]
+}
+```
+
+```php
+// .php-cs-fixer.dist.php
+$finder = (new PhpCsFixer\Finder())
+    ->in(__DIR__)
+    ->exclude('dist');
+```
+
+Use `vendor/bin/tphp fmt` to format `.tphp` source files instead.
+:::
 
 ## 2. Write Your First `.tphp` File
 
@@ -100,11 +129,11 @@ function mapValues<T, R>(list<T> $items, (T) => R $transform): list<R>
     return $out;
 }
 
-$labels = mapValues([1, 2, 3], static fn (int $n): string => "item_{$n}");
+$labels = mapValues([1, 2, 3], static fn(int $n): string => "item_{$n}");
 echo "✓ Labels: " . implode(', ', $labels) . "\n\n";
 
 echo "Passing a negative int to a positive-int callback...\n";
-mapValues([1, -2], fn (positive-int $n): string => "item_{$n}");
+mapValues([1, -2], fn(positive-int $n): string => "item_{$n}");
 ```
 
 </TypePHPSnippet>
@@ -145,7 +174,7 @@ Because Phase 1 outputs ordinary PHP 8.3+ plus standard PHPDocs, both styles sha
 | **Generic class** | `/** @template T */ class Box` | `class Box<T>` |
 | **Typed property** | `/** @var list<T> */ public array $items = [];` | `public list<T> $items = [];` |
 | **Arrow callable** | `/** @param \Closure(T): R $fn */ \Closure $fn` | `(T) => R $fn` |
-| **Multi-line short closure** | `function (...) use ($a, $b) { ... }` | `fn (...) { ... }` |
+| **Multi-line short closure** | `function (...) use ($a, $b) { ... }` | `fn(...) { ... }` |
 | **Typestate** | `/** @phpstan-self-out self<'auth'> */` | `mutates <'auth'>` |
 | **Out parameter** | `/** @param-out positive-int $id */ mixed &$id` | `out positive-int &$id` |
 | **Runtime engine** | `typephp/typephp` | `typephp/typephp` *(identical)* |
@@ -174,7 +203,7 @@ See [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance) for f
 ## Common Next Commands
 
 ```bash
-vendor/bin/tphp fmt --check src/          # Verify PSR-12 + .tphp formatting in CI
+vendor/bin/tphp fmt --check src/          # Verify PER-CS 3.1 + .tphp formatting in CI
 vendor/bin/tphp check                     # Run PHPStan via multi-line shadow PHP with exact .tphp lines
 vendor/bin/tphp build --strict            # AOT-compile .tphp -> .php into dist/ + verify prod readiness
 vendor/bin/tphp build --side-by-side      # AOT-compile side-by-side .php next to .tphp
