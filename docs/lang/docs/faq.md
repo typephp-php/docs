@@ -1,11 +1,11 @@
 ---
 title: "Frequently Asked Questions"
-description: "Answers to common questions about TypePHP Lang (.tphp), generics, instanceof, multi-line short closures, PHP 8.3+ lowering, require-dev production builds, autoloading, testing, and LSP setup."
+description: "Answers to common questions about TypePHP Lang (.tphp), generics, instanceof, multi-line short closures, PHP 8.3+ lowering, require-dev production builds, PHPStan & Psalm static analysis, autoloading, testing, and LSP setup."
 ---
 
 # Frequently Asked Questions
 
-Common questions about `.tphp` syntax, runtime behavior, Composer integration, `require-dev` production builds, and editor tooling.
+Common questions about `.tphp` syntax, runtime behavior, Composer integration, `require-dev` production builds, static analysis (PHPStan & Psalm), and editor tooling.
 
 ---
 
@@ -107,7 +107,7 @@ Yes. Add `.stub` files declaring PHPDoc contracts under `'stubs'` in `typephp.ph
 
 ### Won't adding types to Laravel properties like `protected list<string> $fillable` cause a PHP fatal error?
 
-No. `HierarchySymbolScanner` inspects ancestor classes and traits across `ClassLoader::getRegisteredLoaders()`, `spl_autoload_functions()`, and Reflection, even inside `vendor/` and even when Composer's `ClassLoader` is wrapped (like Symfony `DebugClassLoader`). When a property overrides an untyped parent property such as `Model::$fillable` or `Model::$casts` (including inside multi-property declarations like `$custom = [], $fillable = []`), `.tphp` strips the native PHP hint automatically and emits `/** @var list<string> */ protected $fillable = ...;`, keeping PHP, TypePHP, and PHPStan happy.
+No. `HierarchySymbolScanner` inspects ancestor classes and traits across `ClassLoader::getRegisteredLoaders()`, `spl_autoload_functions()`, and Reflection, even inside `vendor/` and even when Composer's `ClassLoader` is wrapped (like Symfony `DebugClassLoader`). When a property overrides an untyped parent property such as `Model::$fillable` or `Model::$casts` (including inside multi-property declarations like `$custom = [], $fillable = []`), `.tphp` strips the native PHP hint automatically and emits `/** @var list<string> */ protected $fillable = ...;`, keeping PHP, TypePHP, PHPStan, and Psalm happy.
 
 Two PHP rules still apply: you cannot add `readonly` or asymmetric visibility (`private(set)`) when overriding an untyped parent property, and standalone traits meant to override untyped parent properties should use `/** @var ... */` without a native type. See [Property Variance & Override Compatibility](/lang/docs/syntax/properties-hooks-and-constants#property-variance-override-compatibility).
 
@@ -138,7 +138,7 @@ Composer runs `post-autoload-dump` scripts only on the **root** `composer.json`,
 
 ### Does editing `'lang'` in `typephp.php` invalidate TypePHP's runtime cache?
 
-No. The `'lang'` section is excluded from TypePHP's JIT transform cache fingerprint. Meanwhile, upgrading `typephp/lang` bumps `Transpiler::CACHE_VERSION`, which automatically invalidates both TypePHP's JIT transform cache and `tphp build`'s incremental build manifest (`.tphp-build-manifest.json` in `out_dir`, or `<tmp>/tphp-build-<hash>.json` for `--side-by-side`) even when source file `mtime`s have not changed. Pass `--no-incremental` to `tphp build` if you want a stateless one-shot build without a manifest.
+No. The `'lang'` section is excluded from TypePHP's JIT transform cache fingerprint. Meanwhile, upgrading `typephp/lang` bumps `Transpiler::CACHE_VERSION`, which automatically invalidates TypePHP's JIT transform cache, `tphp build`'s incremental build manifest (`.tphp-build-manifest.json` in `out_dir`, or `<tmp>/tphp-build-<hash>.json` for `--side-by-side`), and `tphp check`'s shadow/result manifest even when source file `mtime`s have not changed. Pass `--no-incremental` to `tphp build` if you want a stateless one-shot build without a manifest.
 
 ### Does `tphp fmt` reformat vendor extensions or broken files?
 
@@ -161,34 +161,46 @@ No. `FmtCommand` passes `includeExtensions: false` so third-party extension `lan
 
 Yes. Even with `'enabled' => false` in `typephp.php` (and both `typephp/lang` and `typephp/typephp` in `require-dev`), Phase 1 still lowers `.tphp` to valid PHP 8.3+ native hints and standard PHPDoc annotations:
 
-* **Static-only (erased):** `'enabled' => false` + `vendor/bin/tphp check` in CI gives PHPStan-checked erased generics with zero runtime cost.
+* **Static-only (erased):** `'enabled' => false` + `vendor/bin/tphp check` in CI gives PHPStan- or Psalm-checked erased generics with zero runtime cost.
 * **Hybrid:** `'enabled' => true` in dev/tests + `tphp check` in CI, with both packages in `require-dev` so production executes native PHP 8.3+ hints only.
 * **Full (static + runtime):** `tphp check` in CI + `typephp/typephp` in `require` for live `\WeakMap` reified generics, refinements, shapes, `out` params, and `mutates` typestates in production.
 
-*(Note: `mutates` emits `@phpstan-self-out` everywhere so PHPStan tracks typestate transitions on the call target variable, and `@param-out` works natively. Only `@template-bind` call-site overrides and cross-alias heap mutations remain runtime-only.)*
+*(Note: `mutates` emits `@phpstan-self-out` everywhere so both PHPStan and Psalm track typestate transitions on the call target variable, and `@param-out` works natively. Only `@template-bind` call-site overrides and cross-alias heap mutations remain runtime-only.)*
 
 ### How do I run PHPStan, Psalm, or Mago on `.tphp` files?
 
-Use **`vendor/bin/tphp check`** (Phase 1 ships with `PhpStanAdapter`; `PsalmAdapter` and `MagoAdapter` are on the post-v0.1 roadmap and plug into the same `AnalyzerAdapter` interface):
+Use **`vendor/bin/tphp check`** (ships with first-class **`PhpStanAdapter`** and **`PsalmAdapter`**; `MagoAdapter` is planned on the roadmap and plugs into the same `AnalyzerAdapter` interface):
 
 ```bash
-vendor/bin/tphp check                    # Auto-detects phpstan + prints resolved Paths
+vendor/bin/tphp check                    # Auto-detects PHPStan or Psalm (or uses lang.check.tool)
+vendor/bin/tphp check --tool=psalm       # Run Psalm explicitly
 vendor/bin/tphp check --format=json      # Normalized JSON output
 vendor/bin/tphp check --format=github    # GitHub Actions PR annotations (silent when clean)
+vendor/bin/tphp check --no-cache         # Bypass whole-workspace result cache
 vendor/bin/tphp check --no-progress      # Disable transient stderr progress bar
 ```
 
-Because default runtime and AOT `tphp build` output squishes multiple `@tags` onto one line to keep 1-to-1 line numbers (which line-oriented PHPDoc parsers do not split), `tphp check` compiles `.tphp` files with `lspMode: true` multi-line PHPDocs into an isolated `<tmp>/tphp-check-<hash>` directory, copies `phpstan.neon` / `phpstan.neon.dist` / `phpstan-baseline.neon` (rewriting `.tphp` → `.php` on shadow copies only), analyzes both `.tphp` and plain `.php` files together (inheriting Larastan, `phpstan-symfony`, `phpstan-doctrine`, etc.), and remaps every finding back to clickable `file.tphp:line` locations via `SourceMap`.
+In `'auto'` mode, `tphp check` checks **PHPStan → Psalm** for a matching config file + installed binary, then falls back to the first installed binary, so projects with only Psalm installed or only `psalm.xml` select **Psalm** automatically, while projects with both installed and configured (or neither configured) default to **PHPStan**. Pin a project default via `'lang' => ['check' => ['tool' => 'psalm']]` in `typephp.php` (always overridden by `--tool`).
 
-If neither a `phpstan.neon*` config nor explicit CLI paths are provided, `tphp check` fails fast with an actionable setup hint instead of silently running at PHPStan level `0`.
+Because default runtime and AOT `tphp build` output squishes multiple `@tags` onto one line to keep 1-to-1 line numbers (which line-oriented PHPDoc parsers do not split), `tphp check` compiles `.tphp` files with `lspMode: true` multi-line PHPDocs into an isolated `<tmp>/tphp-check-<hash>` directory, copies configs/baselines/stubs (rewriting `.tphp` → `.php` on shadow copies only in both NEON and XML), mirrors Symfony container XMLs and explicitly targeted `var/`/`build/`/`dist/` subtrees, analyzes `.tphp` and plain `.php` files together (inheriting Larastan, `phpstan-symfony`, `phpstan-doctrine`, `psalm/plugin-symfony`, Valinor, taint analysis, etc.), and remaps every finding back to clickable `file.tphp:line[:col]` locations via `SourceMap`.
 
-Note that plain `.php` and `.tphp` files are analyzed equally, while `@template-bind`, inline unassigned `new Box<T>()`, and persistent typed-local reassignments remain runtime-only under PHPStan; see [PHPStan-Specific Limitations & Workarounds](/lang/docs/toolchain/static-analysis#phpstan-specific-limitations-workarounds).
+If a required config file is missing (for PHPStan: no `phpstan.neon*` and no explicit CLI paths; for Psalm: no `psalm.xml*`, which Psalm always requires), `tphp check` fails fast with an actionable setup hint instead of silently running at level `0`.
+
+### Why did Psalm 7 report dozens of `Tainted*` errors on a CLI tool or build script?
+
+Psalm 7 enables **security taint analysis by default** (`runTaintAnalysis="true"`). For web apps written in `.tphp`, this gives you SQLi/XSS/SSRF/file-taint checks mapped directly to `.tphp:line:col` for free. For CLI tools, compilers, or LSP servers that intentionally read paths and commands from `$argv`, `getenv()`, or `STDIN`, add **`runTaintAnalysis="false"`** to `<psalm>` in `psalm.xml` (or pass `tphp check --tool=psalm -- --no-taint-analysis`).
+
+### Is `tphp check` fast on repeated runs (especially with Psalm 7)?
+
+Yes. `tphp check` persists a **sound whole-workspace result cache** inside `<tmp>/tphp-check-<hash>/.tphp-check-manifest.json` keyed by content hashes of all `.tphp`, `.php`, stub, config, baseline, and Composer metadata files plus binary/PHP version and CLI flags. Unchanged re-runs replay cached diagnostics in **~30–50ms** without spawning the analyzer (especially helpful with Psalm 7, which disabled `--diff` mode), while still preserving each analyzer's own relative cache directory (`cacheDirectory` / `tmpDir`) across shadow pruning so changed runs stay warm. Pass `--no-cache` to bypass result caching or `--fresh` to rebuild from scratch.
+
+Note that plain `.php` and `.tphp` files are analyzed equally, while `@template-bind`, inline unassigned `new Box<T>()`, and persistent typed-local reassignments remain runtime-only under PHPStan and Psalm; see [Static Analyzer Limitations & Workarounds](/lang/docs/toolchain/static-analysis#static-analyzer-limitations-workarounds-phpstan-psalm).
 
 You can also invoke `vendor/bin/tphp check` from CI or a `lang.hooks.after_build` handler (`AfterBuildHook`). See [Static Analysis (`tphp check`)](/lang/docs/toolchain/static-analysis).
 
 ### Where do `tphp lsp` and `tphp check` store temporary files, and how do I clean them?
 
-They maintain separate persistent scratch workspaces in your OS temp directory (`<tmp>/tphp-lsp-<hash>` and `<tmp>/tphp-check-<hash>`), linking `vendor/` via symlinks or Windows NTFS junctions for fast incremental `mtime` checks and auto-refreshing via `.tphp-version` whenever `Transpiler::CACHE_VERSION` bumps on upgrade.
+They maintain separate persistent scratch workspaces in your OS temp directory (`<tmp>/tphp-lsp-<hash>` and `<tmp>/tphp-check-<hash>`), linking `vendor/` via symlinks or Windows NTFS junctions for fast incremental checks and auto-refreshing via `.tphp-version` whenever `Transpiler::CACHE_VERSION` bumps on upgrade. `tphp check` also stores its `.tphp-check-manifest.json` whole-workspace result cache there and preserves relative analyzer cache directories (`cacheDirectory` in `psalm.xml`, `tmpDir` in `phpstan.neon`) across orphan pruning.
 
 To remove them safely without ever recursing into real `vendor/` directories:
 

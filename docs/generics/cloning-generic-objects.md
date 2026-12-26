@@ -342,7 +342,7 @@ $pets->items[] = new Car();
 
 ### Multi-Template Widening & Inherited Mapping Sync
 
-Clone widening applies across **all** generic return slots that reference active method-level templates—so an `ImmutableMap<K, V>::with(NK $k, NV $v): self<K|NK, V|NV>` widens both `K` and `V` simultaneously.
+Clone widening applies across **all** generic return slots that reference active method-level templates, so an `ImmutableMap<K, V>::with(NK $k, NV $v): self<K|NK, V|NV>` widens both `K` and `V` simultaneously.
 
 If the class also inherits or remaps templates from a parent class, interface, or trait (e.g. `@implements Map<TKey, TValue>`), TypePHP automatically re-evaluates those inherited mappings on the widened clone so both the class's own templates and its ancestor templates stay in sync:
 
@@ -417,7 +417,7 @@ TypePHP activates clone widening **only** when all of the following hold:
 | **Generic `@return` contract** | The active method's `@return` type must be a generic object type (e.g. `self<...>`, `static<...>`, or `SomeClass<...>`). |
 | **Method-level template reference** | A generic argument slot must reference at least one method-level template currently bound in the active call frame (e.g. `TNew`). |
 | **Resolved slot & template match** | The slot must match a template on the target class (by name, or positionally when the clone is an instance of the return base class with the same template arity) and must not leave unresolved return template names. |
-| **Upper-bound compliance** | If the target class template declares an upper bound (`@template T of Bound`), the widened type must satisfy it—otherwise that slot retains its original binding. |
+| **Upper-bound compliance** | If the target class template declares an upper bound (`@template T of Bound`), the widened type must satisfy it; otherwise that slot retains its original binding. |
 
 ::: info Mutable vs. Immutable Widening
 | Pattern | Mutates `$this`? | Annotation Needed |

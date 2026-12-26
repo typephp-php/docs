@@ -37,6 +37,10 @@
               <span>Get Started</span>
               <span aria-hidden="true">→</span>
             </a>
+            <a href="/lang/" class="tp-btn tp-btn-secondary">
+              <span>Explore TypePHP Lang (.tphp)</span>
+              <span aria-hidden="true">→</span>
+            </a>
           </div>
 
           <!-- Copyable Install Command -->
@@ -82,11 +86,64 @@
           </div>
           <div class="tp-metric-cell">
             <span class="tp-metric-value">0</span>
-            <span class="tp-metric-label">C-extensions, transpilers, or new syntax</span>
+            <span class="tp-metric-label">C-extensions or custom runtimes required</span>
           </div>
           <div class="tp-metric-cell">
             <span class="tp-metric-value">0-Drift</span>
             <span class="tp-metric-label">exact source-line error stack traces</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         1.5. TIRED OF DOCBLOCKS? -> TYPEPHP LANG (.tphp)
+         =================================================================== -->
+    <section class="tp-section tp-section-alt">
+      <div class="tp-container tp-lang-grid">
+        <div class="tp-lang-copy">
+          <span class="tp-kicker violet">Optional Syntax Layer</span>
+          <h2 class="tp-section-title">Tired of writing types in DocBlock comments?</h2>
+          <p class="tp-section-sub">
+            Keep the exact same runtime enforcement without the comment boilerplate.
+            <strong>TypePHP Lang (<code>.tphp</code>)</strong> brings concise inline
+            generics, shapes, arrow callables, multi-line short closures, scoped
+            <code>type</code> aliases, and <code>mutates</code> typestates that compile
+            on the fly to standard PHP 8.3+ and PHPDocs with exact 1-to-1 line numbers.
+          </p>
+
+          <ul class="tp-lang-points">
+            <li>Zero mandatory dev build step.. edit a <code>.tphp</code> file and run via JIT</li>
+            <li>Mix <code>.php</code> and <code>.tphp</code> freely in the same PSR-4 Composer package</li>
+            <li>Zero-config VS Code and PhpStorm plugins powered by <code>tphp lsp</code></li>
+          </ul>
+
+          <div class="tp-lang-actions">
+            <a href="/lang/" class="tp-btn tp-btn-primary">
+              <span>Explore TypePHP Lang (.tphp)</span>
+              <span aria-hidden="true">→</span>
+            </a>
+            <a href="/lang/docs/getting-started/quick-start" class="tp-btn tp-btn-secondary">
+              <span>Quick Start</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="tp-lang-compare">
+          <div class="tp-lang-card">
+            <div class="tp-lang-card-bar">
+              <span class="tp-diff-pill source">Collection.php</span>
+              <span class="tp-lang-card-note">Standard PHPDoc</span>
+            </div>
+            <pre class="tp-lang-pre"><code v-html="langBeforeHtml"></code></pre>
+          </div>
+
+          <div class="tp-lang-card tp-lang-card-tphp">
+            <div class="tp-lang-card-bar">
+              <span class="tp-diff-pill tphp">Collection.tphp</span>
+              <span class="tp-lang-card-note">TypePHP Lang</span>
+            </div>
+            <pre class="tp-lang-pre"><code v-html="langAfterHtml"></code></pre>
           </div>
         </div>
       </div>
@@ -369,59 +426,6 @@
           </div>
           <div class="tp-window-body">
             <img :src="activeTrace.image" :alt="activeTrace.alt" class="tp-trace-img" loading="lazy" />
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===================================================================
-         5.5. TIRED OF DOCBLOCKS? -> TYPEPHP LANG (.tphp)
-         =================================================================== -->
-    <section class="tp-section tp-section-alt">
-      <div class="tp-container tp-lang-grid">
-        <div class="tp-lang-copy">
-          <span class="tp-kicker violet">Optional Syntax Layer</span>
-          <h2 class="tp-section-title">Tired of writing types in DocBlock comments?</h2>
-          <p class="tp-section-sub">
-            Keep the exact same runtime enforcement without the comment boilerplate.
-            <strong>TypePHP Lang (<code>.tphp</code>)</strong> brings concise inline
-            generics, shapes, arrow callables, multi-line short closures, scoped
-            <code>type</code> aliases, and <code>mutates</code> typestates that compile
-            on the fly to standard PHP 8.3+ and PHPDocs with exact 1-to-1 line numbers.
-          </p>
-
-          <ul class="tp-lang-points">
-            <li>Zero mandatory dev build step.. edit a <code>.tphp</code> file and run via JIT</li>
-            <li>Mix <code>.php</code> and <code>.tphp</code> freely in the same PSR-4 Composer package</li>
-            <li>Zero-config VS Code and PhpStorm plugins powered by <code>tphp lsp</code></li>
-          </ul>
-
-          <div class="tp-lang-actions">
-            <a href="/lang/" class="tp-btn tp-btn-primary">
-              <span>Explore TypePHP Lang (.tphp)</span>
-              <span aria-hidden="true">→</span>
-            </a>
-            <a href="/lang/docs/getting-started/quick-start" class="tp-btn tp-btn-secondary">
-              <span>Quick Start</span>
-            </a>
-          </div>
-        </div>
-
-        <div class="tp-lang-compare">
-          <div class="tp-lang-card">
-            <div class="tp-lang-card-bar">
-              <span class="tp-diff-pill source">Collection.php</span>
-              <span class="tp-lang-card-note">Standard PHPDoc</span>
-            </div>
-            <pre class="tp-lang-pre"><code v-html="langBeforeHtml"></code></pre>
-          </div>
-
-          <div class="tp-lang-card tp-lang-card-tphp">
-            <div class="tp-lang-card-bar">
-              <span class="tp-diff-pill tphp">Collection.tphp</span>
-              <span class="tp-lang-card-note">TypePHP Lang</span>
-            </div>
-            <pre class="tp-lang-pre"><code v-html="langAfterHtml"></code></pre>
           </div>
         </div>
       </div>

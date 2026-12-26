@@ -5,7 +5,7 @@ description: "Complete tphp CLI reference, zero-overhead production deployment p
 
 # CLI Commands, AOT Builds & Production Deployments
 
-`typephp/lang` ships a single unified CLI binary (`bin/tphp`, installed to `vendor/bin/tphp`) that handles `.tphp` execution, formatting, AOT builds, bridge management, production auditing, LSP serving, shim management, and TypePHP's runtime cache and audit report commands.
+`typephp/lang` ships a single unified CLI binary (`bin/tphp`, installed to `vendor/bin/tphp`) that handles `.tphp` execution, formatting, static analysis (PHPStan & Psalm), AOT builds, bridge management, production auditing, LSP serving, shim management, and TypePHP's runtime cache and audit report commands.
 
 ## Global `tphp` Shims (`ShimInstaller`, `tphp shim:install` & `tphp shim:uninstall`)
 
@@ -39,12 +39,12 @@ In Docker containers and CI scripts (where `$HOME/.local/bin` is rarely on `PATH
 | :--- | :--- |
 | **`tphp config:init`** *(alias: `tphp init`)* | Create `typephp.php` (`out_dir => 'dist'`) or append `'lang'`, and auto-scaffold/register `tphp_autoload.php` when `composer.json` exists (`--no-bridge`, `--init-bridge`, `--bridge=path`, `--no-composer-update`). |
 | **`tphp run <script.tphp>`** *(or `tphp <script.tphp>`)* | Execute a `.tphp` or `.php` script via JIT with filtered source stack traces. |
-| **`tphp build [options]`** | AOT-compile `.tphp` to `.php`, rewrite static requires, stamp `/* @tphp-generated */`, emit `<out_dir>/autoload.php`, run `BuildAuditor`, and invoke `after_build` hooks (unless `--no-hooks`). |
+| **`tphp build [options]`** | AOT-compile `.tphp` to `.php`, rewrite static requires, stamp `/* @tphp-generated */`, emit `<out_dir>/autoload.php`, run `BuildAuditor`, and invoke `after_build` hooks (unless `--no-hooks` or excluded via `--exclude=pattern`). |
 | **`tphp clean [--out=dir\|--side-by-side\|--shadow [--all]]`** | Remove generated `.php` build artifacts (keeps handwritten `.php`) or temporary shadow workspaces. |
 | **`tphp bridge:install [--bridge=path] [--out=dir\|-o dir\|--side-by-side] [--no-composer-update] [--force]`** | Idempotently create or update `tphp_autoload.php` and register it in `composer.json` `"autoload.files"`. |
 | **`tphp bridge:remove [--bridge=path] [--no-composer-update] [--keep-file]`** | Idempotently unregister `tphp_autoload.php` from `composer.json` `"autoload.files"` and delete the generated bridge file. |
-| **`tphp fmt [--check\|--dry-run] [--tab-size=N] [--tabs] [--no-cache] [--no-progress] [paths...]`** | Format `.tphp` files using the linear-time PER-CS 3.1 + `.tphp` formatter with optional `lang.fmt` overrides and temp-dir manifest caching. See [Formatter (`tphp fmt`)](/lang/docs/toolchain/formatter). |
-| **`tphp check [options] [paths...] [-- <args>]`** | Run static analysis (PHPStan today; Psalm & Mago planned) via multi-line shadow PHP with exact clickable `.tphp:line` reporting. |
+| **`tphp fmt [--check\|--dry-run] [--tab-size=N] [--tabs] [--no-cache] [--no-progress] [paths...]`** | Format `.tphp` files using the linear-time PER-CS 3.1 + `.tphp` formatter with `max_line_length`, `.editorconfig`, optional `lang.fmt` overrides, and temp-dir manifest caching. See [Formatter (`tphp fmt`)](/lang/docs/toolchain/formatter). |
+| **`tphp check [--tool=auto\|phpstan\|psalm] [--format=text\|json\|github] [--no-cache] [--fresh] [paths...] [-- <args>]`** | Run static analysis (PHPStan & Psalm; Mago planned) via multi-line shadow PHP with whole-workspace result caching and exact clickable `.tphp:line[:col]` reporting. |
 | **`tphp lsp [--backend=cmd] [--shadow-dir=dir] [--install-backend] [--no-auto-install]`** | Launch the stdio `phpantom_lsp` proxy server. See [LSP Proxy & Editor Setup](/lang/docs/ide/lsp-and-editors). |
 | **`tphp shim:install`** | Idempotently install global `tphp` (and `tphp.bat`) launcher shims for shorter CLI commands. |
 | **`tphp shim:uninstall`** | Idempotently remove globally installed `tphp` (and `tphp.bat`) launcher shims. |
@@ -63,17 +63,21 @@ vendor/bin/tphp run src/script.tphp
 
 ## Static Analysis (`tphp check`)
 
-Run PHPStan across `.tphp` and `.php` files together (with expanded multi-line PHPDocs, native `.tphp` `phpstan-baseline.neon` rewriting, and clickable `file.tphp:line` remapping that preserves resolved `$symbolMap` ancestor overrides even when run via a global `tphp` shim):
+Run **PHPStan** or **Psalm** across `.tphp` and `.php` files together (with expanded multi-line PHPDocs, native `.tphp` NEON/XML baseline rewriting, whole-workspace result caching, and clickable `file.tphp:line[:col]` remapping that preserves resolved `$symbolMap` ancestor overrides even when run via a global `tphp` shim):
 
 ```bash
-vendor/bin/tphp check                            # Auto-detects phpstan & phpstan.neon*
+vendor/bin/tphp check                            # Auto-detects PHPStan / Psalm (or uses lang.check.tool)
+vendor/bin/tphp check --tool=psalm               # Run Psalm explicitly
 vendor/bin/tphp check --format=github            # GitHub Actions PR annotations
+vendor/bin/tphp check --no-cache                 # Bypass whole-workspace result cache
 vendor/bin/tphp check app -- --level=max         # Forward raw flags after `--`
 ```
 
-See the dedicated [Static Analysis (`tphp check`)](/lang/docs/toolchain/static-analysis) guide for all flags, the three enforcement modes (erased static-only / hybrid / full runtime), NEON rewriting rules, static-vs-runtime parity, and CI workflow examples.
+By default (`lang.check.tool => 'auto'`), `tphp check` selects an analyzer that has both a matching project config and an installed binary (preferring PHPStan when both PHPStan and Psalm are configured/installed, and automatically selecting Psalm when only Psalm is installed or configured). You can pin a project default via `'lang' => ['check' => ['tool' => 'psalm']]` in `typephp.php`.
 
-> Note that `tphp check` analyzes plain `.php` and `.tphp` files equally, while `@template-bind`, inline unassigned `new Box<T>()`, and persistent typed-local reassignments remain runtime-only under PHPStan.
+See the dedicated [Static Analysis (`tphp check`)](/lang/docs/toolchain/static-analysis) guide for the full auto-discovery hierarchy, all flags, result caching, the three enforcement modes (erased static-only / hybrid / full runtime), NEON/XML rewriting rules, static-vs-runtime parity, and CI workflow examples.
+
+> Note that `tphp check` analyzes plain `.php` and `.tphp` files equally, while `@template-bind`, inline unassigned `new Box<T>()`, and persistent typed-local reassignments remain runtime-only under PHPStan and Psalm.
 
 ## Ahead-of-Time Builds (`tphp build`)
 
@@ -103,6 +107,7 @@ vendor/bin/tphp build --no-incremental       # Stateless one-shot build without 
 | **`--no-composer-update`** | Keep `--init-bridge` from editing `composer.json`. |
 | **`--no-hooks`** | Skip executing `lang.hooks.after_build` (ideal in CI and Docker build stages before runtime caches or services exist). |
 | **`--strict`** | Exit with code `1` if any `error`-severity production diagnostic is reported. |
+| **`--exclude=pattern` / `--exclude pattern`** | Repeatable unconditional exclude overriding both user and extension `lang.paths` (even `vendor/**`) and `copy_php`. Accepts globs (`tests/**`, `**/*Factory.tphp`), bare or trailing-slash directories (`tests`, `database/seeders/`), and specific files (`app/Debug.tphp`). Always quote globs in your shell. |
 
 ### What `Builder::build()` Does
 
@@ -111,7 +116,7 @@ vendor/bin/tphp build --no-incremental       # Stateless one-shot build without 
    * Uses fast `mtime` + `size` stat checks with racy-second `sha1` verification, catching older-mtime `git checkout` rollbacks and same-second same-length edits while avoiding spurious recompiles and subclass cascades on `touch()`.
    * Automatically invalidates on `Transpiler::CACHE_VERSION` bumps, corrupt manifests, `rewrite_requires` / `copy_php` option toggles, compiled source-set changes, tampered output `.php` files, and transitive `.tphp` or external plain `.php` ancestor content changes (resolved via `ComposerProjectIndex` as well as active autoloaders, even when an ancestor's `mtime` moves backward or `tphp build` runs from a global shim).
    * Reuses cached declared symbols across `Builder`, `AutoloadGenerator`, and `BuildAuditor` (eliminating redundant full-project reads and tokenizing on warm builds).
-   * Re-checks `AotRequireRewriter` on skipped files with `require`/`include` when `lang.paths` or `copy_php` changes so newly added targets get rewritten and `--strict` diagnostics stay accurate.
+   * Re-transpiles skipped files with `require`/`include` when `lang.paths`, `--exclude`, or `copy_php` changes so newly included targets get rewritten and newly excluded targets immediately trigger `uncompiled_tphp_require` under `--strict`.
 3. **AOT `require`/`include` rewriting (`AotRequireRewriter`):** Pure `\PhpToken` rewriter (never runs during JIT `Transpiler::transpile()`) converting static literal `require`, `require_once`, `include`, and `include_once` paths ending in `.tphp` to `.php` when the target is in the build. Handles `__DIR__`, `dirname(__DIR__[, N])`, `dirname(__FILE__[, N])`, `DIRECTORY_SEPARATOR`, project-root relative side-by-side paths, ternary truthy branches (`:`), and trailing `match` arms without a comma (`}`) with zero line drift.
 4. **Generated artifact marker (`/* @tphp-generated */`):** Stamps pure-PHP emitted files inline immediately after `declare(strict_types=1);` (preserving CLI shebangs and 1-to-1 line numbers; skipping mixed-HTML templates).
 5. **Opt-in `copy_php` mirroring:** Incrementally mirrors handwritten `.php` files inside user `lang.paths` when `copy_php` is enabled, tracking source/output content hashes (so older-mtime `git checkout` edits re-copy) and caching declared symbols (compiled `.tphp` outputs always take precedence; never copies `vendor/`).
@@ -186,7 +191,7 @@ COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 WORKDIR /app
 COPY . .
 RUN composer install --no-interaction --prefer-dist \
- && vendor/bin/tphp build --force --strict --no-hooks \
+ && vendor/bin/tphp build --force --strict --no-hooks --no-progress --exclude="tests/**" \
  && composer install --no-dev --optimize-autoloader --classmap-authoritative --no-interaction
 
 FROM php:8.4-fpm AS runtime
@@ -207,7 +212,7 @@ COPY --from=build /app /app
    Make sure libraries used at runtime (such as `doctrine/collections` or `ramsey/collection`) are listed in `require`, not only pulled in transitively via a `require-dev` package.
 4. **Framework-specific notes:**
    * **Symfony 7.4 / 8.x:** Install `composer require typephp/lang-symfony-bundle` (Flex auto-registers `TypePhpBundle` because `"type": "symfony-bundle"`). It auto-discovers `.tphp` controllers/services/Doctrine entities in dev and switches to `dist/` automatically in prod (`typephp/lang` absent or `TPHP_USE_DIST=1`), with zero per-request runtime overhead and zero edits to `Kernel.php`, `routes.yaml`, or `services.yaml`. Always run `--no-dev` cache warmup with `APP_ENV=prod APP_DEBUG=0` (otherwise `APP_ENV=dev` in `.env` attempts to boot `DebugBundle` after `--no-dev` removes it).
-   * **Laravel 11 to 13:** Controllers, models, services, jobs, policies, and providers work out of the box via `::class` and PSR-4. Keep `routes/*.php`, `config/*.php`, and `database/migrations/*.php` as `.php` (the default `lang.paths`, `['src/**', 'app/**']`, covers `app/**` automatically), register `.tphp` Artisan commands (`->withCommands([...])`) and listeners (`Event::listen(...)`) explicitly, and run `php artisan optimize` after `composer install --no-dev`.
+   * **Laravel 11 to 13:** Controllers, models, services, jobs, policies, and providers work out of the box via `::class` and PSR-4. Keep `routes/*.php`, `config/*.php`, `database/migrations/*.php`, and **`tests/Pest.php`** as `.php` (Pest hardcodes `tests/Pest.php`; load `.tphp` test helpers from it via `require_once`), register `.tphp` Artisan commands (`->withCommands([...])`) and listeners (`Event::listen(...)`) explicitly, and run `php artisan optimize` after `composer install --no-dev`.
    * For other attribute-driven libraries or ORMs that scan `*.php` on disk, see [Framework & Library Discovery Compatibility](/lang/docs/toolchain/autoloading-and-testing#framework-library-discovery-compatibility) to check status or report an integration request.
 
 ### Removing the Bridge (`tphp bridge:remove`)
@@ -296,7 +301,7 @@ final class GenerateManifestHook implements AfterBuildHook
 
 ### Running Static Analysis (PHPStan / Psalm / Mago) via `AfterBuildHook`
 
-Because `tphp build` compiles `.tphp` files into standard PHP 8.3+ with PHPDoc annotations, you can run PHPStan, Psalm, or Mago automatically after Phase 1 builds using an `AfterBuildHook` (if the hook throws a `RuntimeException`, `tphp build` exits with code `1`):
+Because `tphp build` compiles `.tphp` files into standard PHP 8.3+ with PHPDoc annotations, you can run static analysis automatically after Phase 1 builds using an `AfterBuildHook` (if the hook throws a `RuntimeException`, `tphp build` exits with code `1`):
 
 ```php:line-numbers
 <?php
@@ -308,7 +313,7 @@ namespace App\Build;
 use RuntimeException;
 use TypePHP\Lang\Build\AfterBuildHook;
 
-final class RunPhpStanHook implements AfterBuildHook
+final class RunStaticCheckHook implements AfterBuildHook
 {
     /**
      * @param list<string> $emittedFiles
@@ -319,15 +324,11 @@ final class RunPhpStanHook implements AfterBuildHook
             return;
         }
 
-        $target = $outDir ?? 'src';
-        $cmd = escapeshellarg(\PHP_BINARY)
-            . ' vendor/bin/phpstan analyse --no-progress '
-            . escapeshellarg($target);
-
+        $cmd = escapeshellarg(\PHP_BINARY) . ' vendor/bin/tphp check --no-progress';
         passthru($cmd, $exitCode);
 
         if ($exitCode !== 0) {
-            throw new RuntimeException("PHPStan failed on '{$target}' with exit code {$exitCode}.");
+            throw new RuntimeException("Static analysis failed with exit code {$exitCode}.");
         }
     }
 }
@@ -340,9 +341,9 @@ To preserve exact 1-to-1 line numbers with `.tphp` sources, Phase 1 runtime and 
 /** @template T @param T $x @return T */ function id(mixed $x): mixed
 ```
 
-**Static analysis tools (PHPStan, Psalm, and Mago) do not currently support multiple `@tags` squished onto one line**: their PHPDoc parsers treat everything after the first tag as part of the first tag's description text. Native PHP 8.3+ hints and single-tag declarations (`/** @var positive-int */`, `/** @param non-empty-string $s */`) work out of the box, while multi-tag declarations require either future static-analyzer support or expanded multi-line PHPDocs.
+**Static analysis tools (PHPStan, Psalm, and Mago) do not currently support multiple `@tags` squished onto one line**: their PHPDoc parsers treat everything after the first tag as part of the first tag's description text. Native PHP 8.3+ hints and single-tag declarations (`/** @var positive-int */`, `/** @param non-empty-string $s */`) work out of the box, while multi-tag declarations require expanded multi-line PHPDocs.
 
-**Recommended workflow:** Run **`vendor/bin/tphp check`** (documented above) for PHPStan analysis with expanded multi-line PHPDocs, baseline rewriting, and exact `.tphp:line` remapping (and invoke it from CI or an `AfterBuildHook`). Built-in `PsalmAdapter` and `MagoAdapter` support is planned on the post-v0.1 roadmap.
+**Recommended workflow:** Run **`vendor/bin/tphp check`** (documented above) for first-class **PHPStan** or **Psalm** analysis with expanded multi-line PHPDocs, native `.tphp` NEON/XML baseline rewriting, whole-workspace result caching, and exact `.tphp:line[:col]` remapping (and invoke it from CI or an `AfterBuildHook`). Built-in `MagoAdapter` support is planned on the roadmap.
 :::
 
 ## Proxied TypePHP Runtime Commands

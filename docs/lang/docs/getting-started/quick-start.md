@@ -1,4 +1,3 @@
-```markdown
 ---
 title: "Quick Start"
 description: "Write and run your first .tphp file with generics, arrow callables, automatic strict_types, and exact 1:1 line numbers."
@@ -204,7 +203,8 @@ See [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance) for f
 
 ```bash
 vendor/bin/tphp fmt --check src/          # Verify PER-CS 3.1 + .tphp formatting in CI
-vendor/bin/tphp check                     # Run PHPStan via multi-line shadow PHP with exact .tphp lines
+vendor/bin/tphp check                     # Run PHPStan or Psalm (auto-detected) with exact .tphp lines
+vendor/bin/tphp check --tool=psalm        # Run Psalm explicitly (or configure lang.check.tool in typephp.php)
 vendor/bin/tphp build --strict            # AOT-compile .tphp -> .php into dist/ + verify prod readiness
 vendor/bin/tphp build --side-by-side      # AOT-compile side-by-side .php next to .tphp
 vendor/bin/tphp clean --shadow            # Remove temporary tphp-lsp-* / tphp-check-* shadow dirs

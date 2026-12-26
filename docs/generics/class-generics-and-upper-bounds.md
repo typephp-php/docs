@@ -107,7 +107,7 @@ Both forms behave identically at runtime. Omitting the variable name keeps your 
 
 ### Expression-Level Prebinding Without Variable Assignment
 
-You do not need to assign a generic instantiation to a local variable just to bind its type parameters. Placing an **unnamed** `/** @var Generic<T> */` annotation directly before `new` prebinds the instance in any expression position—including standalone statements, fluent chains (PHP 8.4+ `new Box()->...`), function arguments, array literals, `return` statements, and arrow functions:
+You do not need to assign a generic instantiation to a local variable just to bind its type parameters. Placing an **unnamed** `/** @var Generic<T> */` annotation directly before `new` prebinds the instance in any expression position, including standalone statements, fluent chains (PHP 8.4+ `new Box()->...`), function arguments, array literals, `return` statements, and arrow functions:
 
 ```php:line-numbers
 // Standalone expression & fluent chain

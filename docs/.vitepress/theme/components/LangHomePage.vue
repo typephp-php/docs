@@ -98,7 +98,7 @@
           </div>
           <div class="tp-metric-cell">
             <span class="tp-metric-value">Built-in</span>
-            <span class="tp-metric-label"><code>tphp check</code> (PHPStan), formatter &amp; LSP proxy</span>
+            <span class="tp-metric-label"><code>tphp check</code> (PHPStan &amp; Psalm), formatter &amp; LSP proxy</span>
           </div>
         </div>
       </div>
@@ -114,9 +114,10 @@
           </h2>
           <p class="tp-section-sub">
             Instead of reinventing a custom static type checker from scratch, <code>typephp/lang</code>
-            delegates offline static analysis straight to <strong>PHPStan</strong> via
-            <code>tphp check</code> (inheriting Larastan, Symfony, Doctrine, and baselines with exact
-            <code>.tphp:line</code> reporting) and leans into PHP's runtime for reified generics,
+            delegates offline static analysis straight to <strong>PHPStan and Psalm</strong> via
+            <code>tphp check</code> (auto-detecting the configured analyzer and inheriting Larastan,
+            Symfony, Doctrine, and NEON/XML baselines with exact <code>.tphp:line[:col]</code> reporting)
+            and leans into PHP's runtime for reified generics,
             shapes, and typestates, or lets you set <code>'enabled' =&gt; false</code> for
             zero-overhead erased generics.
           </p>
@@ -443,7 +444,7 @@
             <div class="tp-bento-tag">CLI &amp; Tooling</div>
             <h3 class="tp-bento-title">One Unified <code>tphp</code> CLI for Everything</h3>
             <p class="tp-bento-desc">
-              Run scripts via JIT, run static analysis via <code>tphp check</code> (PHPStan),
+              Run scripts via JIT, run static analysis via <code>tphp check</code> (PHPStan &amp; Psalm, auto-detected),
               format with a regex-free fail-safe PSR-12 formatter, run manifest-backed incremental
               AOT builds with <code>--strict</code> auditing, launch the stdio LSP server, and proxy
               TypePHP's <code>cache:*</code> and <code>report:*</code> commands from one binary.
@@ -465,14 +466,16 @@
         <div class="tl-native-stubs-card">
           <div class="tl-native-stubs-copy">
             <div class="tl-interop-head">
-              <span class="tl-interop-pill active">Static Analysis · PHPStan</span>
-              <span class="tl-interop-tools">Larastan · Symfony · Doctrine · Baselines</span>
+              <span class="tl-interop-pill active">Static Analysis · PHPStan &amp; Psalm</span>
+              <span class="tl-interop-tools">Larastan · psalm/plugin-symfony · Symfony · Doctrine · NEON/XML Baselines</span>
             </div>
-            <h3 class="tl-interop-title">Full PHPStan Analysis via <code>tphp check</code>: With Exact <code>.tphp</code> Lines</h3>
+            <h3 class="tl-interop-title">Full PHPStan &amp; Psalm Analysis via <code>tphp check</code>: With Exact <code>.tphp</code> Lines</h3>
             <p class="tl-interop-desc">
-              Run real PHPStan on <code>.tphp</code> and <code>.php</code> files together inside an
-              isolated multi-line shadow workspace with automatic <code>phpstan-baseline.neon</code>
-              <code>.tphp</code> path rewriting, clickable <code>file.tphp:line</code> diagnostics,
+              Run real PHPStan or Psalm (auto-detected, or pinned via <code>--tool</code> /
+              <code>lang.check.tool</code>) on <code>.tphp</code> and <code>.php</code> files together inside an
+              isolated multi-line shadow workspace with automatic <code>phpstan-baseline.neon</code> /
+              <code>psalm-baseline.xml</code> <code>.tphp</code> path rewriting, clickable
+              <code>file.tphp:line[:col]</code> diagnostics,
               and <code>--format=json|github</code> CI output. Pair it with runtime checks in
               dev/prod, or set <code>'enabled' =&gt; false</code> for pure erased static-only generics.
             </p>
@@ -1328,7 +1331,7 @@ const configHtml = computed(() => highlightPhp(configSnippet));
 const cliCommands = [
   { usage: 'tphp config:init', desc: "Create typephp.php or append 'lang', and scaffold tphp_autoload.php (alias: init)" },
   { usage: 'tphp run <script.tphp>', desc: 'Execute .tphp/.php via JIT with filtered source traces' },
-  { usage: 'tphp check [--tool=phpstan] [--format=text|json|github]', desc: 'Run PHPStan across .tphp/.php with .tphp baseline support & clickable lines' },
+  { usage: 'tphp check [--tool=auto|phpstan|psalm] [--format=text|json|github] [--no-cache]', desc: 'Run PHPStan or Psalm (auto-detected) across .tphp/.php with .tphp baseline support & clickable lines' },
   { usage: 'tphp fmt [--check] [--tabs]', desc: 'Regex-free fail-safe PSR-12 + .tphp formatter (CI check supported)' },
   { usage: 'tphp build [--strict] [--side-by-side] [--force] [--no-incremental]', desc: 'Incremental manifest-backed AOT build, dist/autoload.php, audit & hooks' },
   { usage: 'tphp clean [--side-by-side] [--out=dir] [--shadow]', desc: 'Remove generated .php artifacts & manifests or temporary shadow workspaces' },

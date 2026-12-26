@@ -9,7 +9,7 @@ PHP has no native syntax for explicit call-site generic arguments (like C#'s `So
 
 While TypePHP's call-site inference handles most generic calls automatically, there are cases where inference cannot know your intent like empty factories with zero arguments, variadic widening unions, PHPDoc refinements that PHP's native types cannot express (`positive-int`, `non-empty-string`, array shapes), or locking bounded templates against implicit widening.
 
-TypePHP solves this with **`/** @template-bind <...> */`**—an inline call-site annotation that binds and locks a callee's generic templates **before the call executes**.
+TypePHP solves this with **`/** @template-bind <...> */`**: an inline call-site annotation that binds and locks a callee's generic templates **before the call executes**.
 
 ---
 
@@ -128,7 +128,7 @@ When you pass fewer arguments than the callee declares:
 
 - **Omitted template with a default (`@template V = string`):** Binds and locks to its declared default (`string`), matching TypeScript and PHPStan generic default semantics.
 - **Omitted template without a default (`@template V`):** Remains unbound and falls back to normal argument inference.
-- **Explicit wildcard (`*`):** Explicitly skips binding that slot—even if it has a default—letting normal inference run for that position while locking the others.
+- **Explicit wildcard (`*`):** Explicitly skips binding that slot, even if it has a default, letting normal inference run for that position while locking the others.
 
 <TypePHPSnippet title="Multi-Template Binding, Defaults & Wildcards" default-view="source">
 
@@ -269,7 +269,7 @@ $dogs->
 | Rule | Behavior |
 | :--- | :--- |
 | **Per-Call Lifetime** | The binding exists only for that single call's execution frame (`$topCallFrame`). The moment the call returns or throws, the binding is popped and subsequent calls run with normal inference. |
-| **Recursion Safe** | Recursive calls push independent stack frames—an inner `@template-bind <Cat>` never overwrites an outer `@template-bind <Dog>`. |
+| **Recursion Safe** | Recursive calls push independent stack frames, so an inner `@template-bind <Cat>` never overwrites an outer `@template-bind <Dog>`. |
 | **Instance Methods** | Binds **only method-level `@template` parameters** (e.g. `R` in `Box::map()`). The receiver's class-level templates (`E` on `$this`) are never modified or clobbered. |
 | **Static Methods** | Binds method-level `@template` parameters first; if a static factory declares none and references class-level templates directly (e.g. `PairMap::empty()`), it binds those for that call frame. |
 | **Returned Objects** | If the callee's `@return` type is a generic object parameterized by the bound template (e.g. `@return Box<E>`), the returned instance is stamped with `Box<Dog>` in `\WeakMap` for the object's lifetime, while the call-frame binding itself is discarded on return. |
@@ -289,7 +289,7 @@ You can attach `@template-bind` directly above or inline at any call expression:
 - **Array literals:** `[/** @template-bind <Dog> */ emptyBox(), /** @template-bind <Cat> */ emptyBox()]`
 - **`match` arms:** `/** @template-bind <string> */ 1 => fn('a')`
 - **Arrow functions:** `fn () => /** @template-bind <Dog> */ emptyBox()`
-- **Chained `->`, nullsafe `?->`, and `::` calls:** `$box?-> /** @template-bind <string> */ map(...)` *(nullsafe short-circuiting is preserved—if `$box` is `null`, arguments are not evaluated and no binding leaks)*
+- **Chained `->`, nullsafe `?->`, and `::` calls:** `$box?-> /** @template-bind <string> */ map(...)` *(nullsafe short-circuiting is preserved: if `$box` is `null`, arguments are not evaluated and no binding leaks)*
 - **Generic closures:** `/** @template-bind <string> */ $closureAdd('a', 'b')`
 - **By-reference & named arguments:** Fully preserved natively without argument-forwarding wrapper overhead
 
@@ -321,7 +321,7 @@ $fn = /** @template-bind <Closure(Dog): positive-int> */ identity(fn (Dog $d): i
 
 ## Call-Site Context Resolution
 
-Type arguments inside `@template-bind <...>` are always resolved in the **caller's** lexical scope—never the callee's:
+Type arguments inside `@template-bind <...>` are always resolved in the **caller's** lexical scope, never the callee's:
 
 - **Namespace & `use` Imports:** Short class names resolve against the calling file's namespace and `use` imports.
 - **`self`, `static`, `parent`, `$this`:** Resolve against the calling class.
@@ -332,7 +332,7 @@ Type arguments inside `@template-bind <...>` are always resolved in the **caller
 
 ## Preloaded Vendor Factories (`autoload.files`) & Scope Isolation
 
-In Composer projects, helper files listed in third-party `autoload.files` (such as collection factory functions like `mutableListOf()` or `mutableMapOf()`) are sometimes loaded by PHP **before** TypePHP's `StreamWrapper` boots—meaning those factory functions are not AST-instrumented.
+In Composer projects, helper files listed in third-party `autoload.files` (such as collection factory functions like `mutableListOf()` or `mutableMapOf()`) are sometimes loaded by PHP **before** TypePHP's `StreamWrapper` boots, meaning those factory functions are not AST-instrumented.
 
 TypePHP handles this transparently via **target-aware pending binds**:
 

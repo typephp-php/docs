@@ -249,7 +249,7 @@ flowchart LR
 ```
 
 1. **Compile-Time Targeted Wrapping:** During AST transformation, `ContractVisitor` checks `StubManager` to see if a `new`, function call, method call, or static call targets a stubbed internal PHP symbol. Unstubbed native calls (like `strlen()`, `count()`, `DateTime`) are left completely untouched and run at 100% native C speed.
-2. **GC-Safe `\WeakMap` Reification:** Because internal PHP classes forbid dynamic properties, TypePHP attaches generic bindings (`TKey`, `TValue`, `T`) externally in `\WeakMap`—keeping them strongly typed across method calls, `clone`, and `TypePHP::getGenericTypes()`, and freeing them automatically on garbage collection.
+2. **GC-Safe `\WeakMap` Reification:** Because internal PHP classes forbid dynamic properties, TypePHP attaches generic bindings (`TKey`, `TValue`, `T`) externally in `\WeakMap`, keeping them strongly typed across method calls, `clone`, and `TypePHP::getGenericTypes()`, and freeing them automatically on garbage collection.
 3. **Zero Line-Number Drift:** Multi-line wrapped internal calls (including nested calls, comments, closures, and `@template-bind`) preserve exact 1-to-1 source line numbers for stack traces and Xdebug.
 
 ---
