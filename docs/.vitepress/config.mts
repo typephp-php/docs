@@ -731,6 +731,7 @@ export default withMermaid(
             text: 'Interop & Toolchain',
             items: [
               { text: 'PHP & PHPDoc Interop', link: '/lang/docs/toolchain/php-interop' },
+              { text: 'Using TypePHP with Symfony', link: '/lang/docs/toolchain/symfony' },
               { text: 'Built-In PHP, C Extensions & Stubs', link: '/lang/docs/toolchain/native-php-and-stubs' },
               { text: 'Composer Autoloading & Testing', link: '/lang/docs/toolchain/autoloading-and-testing' },
               { text: 'CLI, AOT Builds & Deployments', link: '/lang/docs/toolchain/cli-and-builds' },
