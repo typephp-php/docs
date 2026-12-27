@@ -1,6 +1,6 @@
 ---
 title: "CLI Commands, AOT Builds & Production Deployments"
-description: "Complete tphp CLI reference, zero-overhead production deployment plans (dist/ vs side-by-side), --no-hooks, bridge:install/remove, shim:install, OPcache notes, Symfony and Laravel guidance, and BuildAuditor checks."
+description: "Complete tphp CLI reference, --check compile guard, zero-overhead production deployment plans (dist/ vs side-by-side), --no-hooks, bridge:install/remove, shim:install, OPcache notes, Symfony and Laravel guidance, and BuildAuditor checks."
 ---
 
 # CLI Commands, AOT Builds & Production Deployments
@@ -39,7 +39,7 @@ In Docker containers and CI scripts (where `$HOME/.local/bin` is rarely on `PATH
 | :--- | :--- |
 | **`tphp config:init`** *(alias: `tphp init`)* | Create `typephp.php` (`out_dir => 'dist'`) or append `'lang'`, and auto-scaffold/register `tphp_autoload.php` when `composer.json` exists (`--no-bridge`, `--init-bridge`, `--bridge=path`, `--no-composer-update`). |
 | **`tphp run <script.tphp>`** *(or `tphp <script.tphp>`)* | Execute a `.tphp` or `.php` script via JIT with filtered source stack traces. |
-| **`tphp build [options]`** | AOT-compile `.tphp` to `.php`, rewrite static requires, stamp `/* @tphp-generated */`, emit `<out_dir>/autoload.php`, run `BuildAuditor`, and invoke `after_build` hooks (unless `--no-hooks` or excluded via `--exclude=pattern`). |
+| **`tphp build [options]`** | Optionally run `tphp check` first (`--check` / `lang.check_before_build`), AOT-compile `.tphp` to `.php`, rewrite static requires, stamp `/* @tphp-generated */`, emit `<out_dir>/autoload.php`, run `BuildAuditor`, and invoke `after_build` hooks (unless `--no-hooks` or excluded via `--exclude=pattern`). |
 | **`tphp clean [--out=dir\|--side-by-side\|--shadow [--all]]`** | Remove generated `.php` build artifacts (keeps handwritten `.php`) or temporary shadow workspaces. |
 | **`tphp bridge:install [--bridge=path] [--out=dir\|-o dir\|--side-by-side] [--no-composer-update] [--force]`** | Idempotently create or update `tphp_autoload.php` and register it in `composer.json` `"autoload.files"`. |
 | **`tphp bridge:remove [--bridge=path] [--no-composer-update] [--keep-file]`** | Idempotently unregister `tphp_autoload.php` from `composer.json` `"autoload.files"` and delete the generated bridge file. |
@@ -83,6 +83,8 @@ See the dedicated [Static Analysis (`tphp check`)](/lang/docs/toolchain/static-a
 
 ```bash
 vendor/bin/tphp build                        # Incremental AOT build (lang.out_dir, 'dist' by default)
+vendor/bin/tphp build --check --strict       # Run tphp check first (aborting on errors), then build + audit
+vendor/bin/tphp build --no-check             # Skip lang.check_before_build => true for one run
 vendor/bin/tphp build --strict --no-hooks    # CI/Docker build + audit without deploy hooks
 vendor/bin/tphp build --init-bridge          # Scaffolds & registers tphp_autoload.php before auditing
 vendor/bin/tphp build --side-by-side         # Overrides out_dir to null (writes next to .tphp)
@@ -97,6 +99,7 @@ vendor/bin/tphp build --no-incremental       # Stateless one-shot build without 
 
 | Flag | Behavior |
 | :--- | :--- |
+| **`--check` / `--no-check`** | Override `lang.check_before_build`. When enabled, runs `tphp check` before `--init-bridge`, compilation, or hooks; aborts with exit `1` and zero side effects on errors (use `--no-check` to bypass `check_before_build => true`). |
 | **`--out=dir` / `-o dir`** | Override `lang.out_dir`. Rejects empty values and cannot be combined with `--side-by-side`. |
 | **`--side-by-side`** | Force `out_dir => null` (side-by-side `.php` next to `.tphp`). Cannot be combined with `--out`/`-o`. |
 | **`--force` / `-f`** | Recompile (and re-copy if `--copy-php`) all files and refresh the incremental build manifest. |
@@ -110,6 +113,8 @@ vendor/bin/tphp build --no-incremental       # Stateless one-shot build without 
 | **`--exclude=pattern` / `--exclude pattern`** | Repeatable unconditional exclude overriding both user and extension `lang.paths` (even `vendor/**`) and `copy_php`. Accepts globs (`tests/**`, `**/*Factory.tphp`), bare or trailing-slash directories (`tests`, `database/seeders/`), and specific files (`app/Debug.tphp`). Always quote globs in your shell. |
 
 ### What `Builder::build()` Does
+
+When `--check` (or `lang.check_before_build => true`) is enabled, `BuildCommand` runs `ShadowChecker::check()` **first**, before `--init-bridge`, `Builder::build()`, or `after_build` hooks. On static-analysis errors (or missing analyzer/config), it prints grouped `CheckOutputFormatter` diagnostics and exits `1` with zero disk writes or `composer.json` edits. On success, it prints `✓ Check passed` above `✓ Build complete` (honoring `--no-progress` for both phases).
 
 1. **Discovers sources:** Scans user `lang.paths` and registered extension `lang.paths`, skipping missing concrete prefixes and pruning excluded subtrees (`vendor/**`, `.git`) via `RecursiveCallbackFilterIterator`. Out-of-root or symlinked extension files under `out_dir` are mapped to `<out_dir>/_external/...`.
 2. **Manifest-backed incremental build (`BuildManifest`):** Persists `<out_dir>/.tphp-build-manifest.json` in isolated builds (or `<tmp>/tphp-build-<hash>.json` in `--side-by-side` mode, keeping your git tree clean). On subsequent runs:
@@ -129,7 +134,7 @@ vendor/bin/tphp build --no-incremental       # Stateless one-shot build without 
 
 ## Zero-Overhead Production Deployment Strategy
 
-> **Always Build Before Uninstalling:** Run `vendor/bin/tphp build --force --strict --no-hooks` **before** running `composer install --no-dev`. Never put an unguarded `tphp build` call inside `composer.json` lifecycle scripts (`post-install-cmd`, `post-update-cmd`, `post-autoload-dump`), because `vendor/bin/tphp` will not exist under `--no-dev`.
+> **Always Build Before Uninstalling:** Run `vendor/bin/tphp build --force --strict --no-hooks` (add `--check` if PHPStan or Psalm is installed to fail fast before emitting) **before** running `composer install --no-dev`. Never put an unguarded `tphp build` call inside `composer.json` lifecycle scripts (`post-install-cmd`, `post-update-cmd`, `post-autoload-dump`), because `vendor/bin/tphp` will not exist under `--no-dev`.
 
 ### Choose Your Dependency Setup
 
@@ -300,6 +305,8 @@ final class GenerateManifestHook implements AfterBuildHook
 ```
 
 ### Running Static Analysis (PHPStan / Psalm / Mago) via `AfterBuildHook`
+
+> **Built-in option:** To fail fast **before** emitting files, pass `vendor/bin/tphp build --check` (or set `lang.check_before_build => true` in `typephp.php`) instead of writing a custom hook. Use an `AfterBuildHook` below only when you need custom flags, extra steps, or post-build execution.
 
 Because `tphp build` compiles `.tphp` files into standard PHP 8.3+ with PHPDoc annotations, you can run static analysis automatically after Phase 1 builds using an `AfterBuildHook` (if the hook throws a `RuntimeException`, `tphp build` exits with code `1`):
 

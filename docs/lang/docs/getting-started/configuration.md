@@ -1,6 +1,6 @@
 ---
 title: "Configuration (typephp.php 'lang')"
-description: "Configure typephp/lang under the unified 'lang' key in typephp.php: paths, exclude inheritance, isolated dist/ vs side-by-side out_dir, emit_autoload, copy_php, lang.files, lang.check.tool, lang.fmt, hooks, and cache versioning."
+description: "Configure typephp/lang under the unified 'lang' key in typephp.php: paths, exclude inheritance, isolated dist/ vs side-by-side out_dir, emit_autoload, copy_php, lang.files, check_before_build, lang.check.tool, lang.fmt, hooks, and cache versioning."
 ---
 
 # Configuration
@@ -64,6 +64,9 @@ return [
         // Rewrite static literal require/include `.tphp` paths to `.php` during AOT builds
         'rewrite_requires' => true,
 
+        // Run `tphp check` before every `tphp build` and abort on errors (override with --check / --no-check)
+        'check_before_build' => false,
+
         // Optional static analysis defaults for `tphp check`
         'check' => [
             // 'auto' (default) | 'phpstan' | 'psalm'
@@ -95,6 +98,7 @@ For runtime enforcement options (`enabled`, `on_violation`, `array_validation`, 
 | **`lang.copy_php`** | `bool` | `false` | Opt-in mirroring of handwritten `.php` files inside user `lang.paths` into `out_dir` (compiled `.tphp` outputs take precedence; never copies `vendor/`). |
 | **`lang.files`** | `list<string>` | `[]` | Eager-loaded `.tphp` or `.php` bootstrap files loaded through `tphp_autoload.php` in dev and `<out_dir>/autoload.php` in production. |
 | **`lang.rewrite_requires`** | `bool` | `true` | Rewrites static literal `require` / `include` `.tphp` paths to `.php` during AOT `tphp build` (never alters JIT `Transpiler::transpile()`). |
+| **`lang.check_before_build`** | `bool` | `false` | Runs `tphp check` (honoring `lang.check.tool`) before `tphp build`, aborting with zero side effects (no `dist/` writes, bridge/composer edits, or hooks) on failure. Overridden by `--check` / `--no-check`. |
 | **`lang.check.tool`** | `string` | `'auto'` | Default static analyzer for `tphp check`: `'auto'`, `'phpstan'`, or `'psalm'`. Always overridden by the CLI `--tool` flag. |
 | **`lang.fmt`** | `array` | PER-CS 3.1 defaults | Optional formatter overrides (`indent_size`, `use_tabs`, `max_line_length`, `sort_imports`, `sort_methods`, `sort_properties`, `exclude`, etc.). See [Formatter (`tphp fmt`)](/lang/docs/toolchain/formatter). |
 | **`lang.hooks.after_build`** | `list<class-string<AfterBuildHook>\|AfterBuildHook\|callable>` | `[]` | Post-build hooks executed only after explicit `tphp build`. Receives `(list<string> $emittedFiles, ?string $outDir)`. |
@@ -135,7 +139,7 @@ See [CLI Commands, AOT Builds & Hooks](/lang/docs/toolchain/cli-and-builds) for 
 
 Packages registered under top-level `'extensions'` in `typephp.php` can whitelist their own `'lang' => ['paths' => [...]]` alongside `'include'` and `'stubs'`.
 
-For safety, `Build\Config::getExtensionPaths()` strictly limits extensions to `lang.paths` only. Extensions cannot override `lang.exclude`, `lang.out_dir`, `lang.emit_autoload`, `lang.copy_php`, `lang.files`, `lang.rewrite_requires`, `lang.check`, `lang.fmt`, or `lang.hooks`, and specific user exclusions (like `'vendor/acme/lib/src/Skipped.tphp'`) always win over the broad default `'vendor/**'`.
+For safety, `Build\Config::getExtensionPaths()` strictly limits extensions to `lang.paths` only. Extensions cannot override `lang.exclude`, `lang.out_dir`, `lang.emit_autoload`, `lang.copy_php`, `lang.files`, `lang.rewrite_requires`, `lang.check_before_build`, `lang.check`, `lang.fmt`, or `lang.hooks`, and specific user exclusions (like `'vendor/acme/lib/src/Skipped.tphp'`) always win over the broad default `'vendor/**'`.
 
 See [Extensions (`lang.paths`)](/lang/docs/toolchain/extensions) for authoring details.
 

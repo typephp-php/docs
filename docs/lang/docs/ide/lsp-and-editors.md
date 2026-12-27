@@ -79,7 +79,7 @@ If not found (and auto-download is enabled), `BackendInstaller` downloads the ma
 * Uses lossless `{}` vs. `[]` JSON-RPC framing (`JsonRpcTransport`).
 * Normalizes Windows-to-WSL UNC URIs (`file://wsl.localhost/<distro>/...`, `file://wsl$/<distro>/...`).
 * Mirrors `workspace/didChangeWatchedFiles` events and polls Composer metadata out of band (`composer.json`, `composer.lock`, `vendor/composer/installed.json`, `vendor/composer/autoload_psr4.php`).
-* Shares an `mtime`-cached `ComposerProjectIndex` across `HoverEnricher`, `CompletionEnricher`, and `GenericArityChecker` (`listProjectSourceFiles()` stays strictly scoped to project-owned files without crawling `vendor/`).
+* Shares an `mtime`-cached `ComposerProjectIndex` across `HoverEnricher`, `CompletionEnricher`, `DefinitionEnricher`, and `GenericArityChecker` (`listProjectSourceFiles()` stays strictly scoped to project-owned files without crawling `vendor/`).
 
 ## Autocompletion (`CompletionEnricher`)
 
@@ -100,6 +100,16 @@ If not found (and auto-download is enabled), `BackendInstaller` downloads the ma
 * Displays full docblock prose (`summary`, paragraphs, `@deprecated`, `@param`/`@return` descriptions, `@throws`, `@see`) and resolves `{@inheritDoc}` across `extends`, `implements`, `use` traits, and PHPDoc `@implements`/`@extends`/`@mixin`/`@use` targets.
 * Deduplicates `@param`/`@param-out`/`@return` descriptions individually against non-header upstream lines (ignoring `**template**`, `**$var**`, and `**return**` header pills), filters stale cached upstream descriptions against the live unsaved source docblock, and preserves live instantiated generic pills and Composer package badges.
 * Passes local variables, internal PHP symbols, and unrecognized hovers through untouched.
+
+## Go to Definition for Templates & `@see` Paths (`DefinitionEnricher`)
+
+When upstream `phpantom_lsp` returns no result (`null` or `[]`) for `textDocument/definition`, `ProxyServer` falls back to the **100% regex-free** `DefinitionEnricher` so PHP symbol definitions (including `@see SomeClass`) always take precedence:
+
+* **Twig templates (`.twig`):** Resolves any constant string literal ending in `.twig` (including Symfony `@Namespace/...` and `@!Namespace/...` prefixes). Statically parses `config/packages/twig.{yaml,yml,php}` (`default_path`, `paths`, `%kernel.project_dir%`, `__DIR__`, `dirname(__DIR__, N)`) and `config/bundles.php` via `mtime`-cached `\PhpToken`/YAML scanning (never executing user config files), checks `templates/bundles/<Name>Bundle/...` overrides, resolves vendor bundles through `ComposerProjectIndex`, and falls back to `templates/`, `resources/views/`, `views/`, and `app/Resources/views/`.
+* **Laravel Blade views:** Resolves explicit `.blade.php` string literals anywhere and call-site-gated view names (avoiding false positives on `route()`, `config()`, `__()`, `App::make()`, or data arrays) in `view()`, `View::make()`, `View::exists()`, `View::first([...])`, `response()->view()`, `Response::view()`, `Route::view()`, Mailable/Notification/Livewire methods (`->view()`, `->markdown()`, `->text()`, `->layout()`, `->extends()`), `new Content(view:|html:|text:|markdown:)`, and Livewire `#[Layout(...)]`. Statically parses `config/view.php` `'paths'` (`resource_path()`, `base_path()`, `app_path()`, `__DIR__`, strings) plus default `resources/views/`, maps dots to slashes (`.blade.php`, `.php`, `.html`), and supports vendor overrides (`'mail::html.button'` → `resources/views/vendor/mail/html/button.blade.php`).
+* **`@see` & `{@see ...}` file paths:** Resolves paths in block tags (`* @see ../../config/doctrine/Post.orm.xml`), single-line docblocks (`/** @see ... */`), and inline `{@see ...}` tags (with optional trailing descriptions and `:line` / `#Lline` 1-based line anchors). Checks relative to the `.tphp` file's directory first, then project root and Twig template roots for `.twig` targets; ignores URLs (`://`, `mailto:`), `$vars`, and nonexistent files.
+* **`Location` / `LocationLink` & WSL support:** Checks `capabilities.textDocument.definition.linkSupport` during `initialize` to emit `LocationLink[]` with exact `originSelectionRange` highlighting when supported (or standard `Location` otherwise), preserving WSL `clientUriPrefix` URIs.
+* **Cache invalidation:** Config caches reset automatically when `mtime` changes, on Composer metadata changes, and on `Lang::reset()`.
 
 ## Rename (`F2`), CodeLens, Formatting & Passthrough
 

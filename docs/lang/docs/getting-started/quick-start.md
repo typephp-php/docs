@@ -205,12 +205,15 @@ See [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance) for f
 vendor/bin/tphp fmt --check src/          # Verify PER-CS 3.1 + .tphp formatting in CI
 vendor/bin/tphp check                     # Run PHPStan or Psalm (auto-detected) with exact .tphp lines
 vendor/bin/tphp check --tool=psalm        # Run Psalm explicitly (or configure lang.check.tool in typephp.php)
+vendor/bin/tphp build --check --strict    # Run tphp check first (aborting on errors), then AOT-compile + audit
 vendor/bin/tphp build --strict            # AOT-compile .tphp -> .php into dist/ + verify prod readiness
 vendor/bin/tphp build --side-by-side      # AOT-compile side-by-side .php next to .tphp
 vendor/bin/tphp clean --shadow            # Remove temporary tphp-lsp-* / tphp-check-* shadow dirs
 vendor/bin/tphp lsp                       # Launch the stdio phpantom_lsp proxy
 vendor/bin/tphp cache:rebuild             # Rebuild TypePHP's JIT transform cache
 ```
+
+To make the static-analysis guard run on every build automatically, set `'check_before_build' => true` under `'lang'` in `typephp.php` (you can bypass it per invocation with `--no-check`). When `--check` fails, `tphp build` exits before writing `dist/`, updating `composer.json` / `tphp_autoload.php`, or running `after_build` hooks.
 
 ## Where to Go Next
 
