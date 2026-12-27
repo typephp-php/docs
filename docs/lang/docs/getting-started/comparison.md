@@ -121,7 +121,7 @@ function register(positive-int $id, list<non-empty-string> $tags): void {}
 | **Ecosystem Interop** | Needs `.d.ts` declaration files (`@types/*`) for untyped JS packages | Reads `@template` and `@phpstan-type` PHPDocs straight from `.php` and `vendor/` files (`.stub` needed only for C built-ins/extensions) |
 | **Dev Build Step & Traces** | Requires `tsc` / bundler (`vite`, `tsx`, `esbuild`) + runtime source maps | **Zero dev build step** (JIT via StreamWrapper) and **1:1 exact line numbers** in stack traces |
 | **In-Place Typestates** | Static control-flow narrowing only (cannot verify shared aliases in RAM) | In-place `\WeakMap` transitions (`mutates <'auth'>`) enforced across every variable pointing to the instance |
-| **Offline Whole-Program Checking** | Built into `tsc` (catches type mismatches before running code) | Built-in CLI bridge **`tphp check`** running real PHPStan (inherits Larastan, Symfony, Doctrine & baselines; Psalm & Mago planned) with exact clickable `.tphp:line` remapping; `tphp lsp` stays fast and structural |
+| **Offline Whole-Program Checking** | Built into `tsc` (catches type mismatches before running code) | Built-in CLI bridge **`tphp check`** running real PHPStan or Psalm (inherits Larastan, Symfony, Doctrine & baselines; Mago planned) with exact clickable `.tphp:line` remapping; `tphp lsp` stays fast and structural |
 
 ### Where Each Excels
 
