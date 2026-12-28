@@ -475,6 +475,15 @@ function buildTphpDecorations(view: EditorView): DecorationSet {
       i = end;
 
       const isMember = prevSigOp === '->' || prevSigOp === '?->' || prevSigOp === '::';
+      const beforeWord = src.slice(Math.max(0, start - 20), start);
+      const isAsymSet =
+        lower === 'set' &&
+        /(?:public|protected|private)\s*\(\s*$/.test(beforeWord) &&
+        nextNonWs === ')';
+      const isHookDecl =
+        (lower === 'get' || lower === 'set') &&
+        !isMember &&
+        (nextNonWs === '(' || nextNonWs === '{' || nextNonWs === ';' || /^\s*=>/.test(afterRaw));
       if (shapeDepth > 0 && /^\s*\??\s*:/.test(afterRaw) && !isMember) {
         marks.push({ from: start, to: end, deco: shapeKeyDeco });
       } else if (isMember) {
@@ -487,6 +496,10 @@ function buildTphpDecorations(view: EditorView): DecorationSet {
         } else {
           marks.push({ from: start, to: end, deco: propDeco });
         }
+      } else if (isAsymSet) {
+        marks.push({ from: start, to: end, deco: kwDeco });
+      } else if (isHookDecl) {
+        marks.push({ from: start, to: end, deco: methodDeco });
       } else if (word.includes('-') && REFINEMENTS.has(lower)) {
         marks.push({ from: start, to: end, deco: primitiveDeco });
       } else if (lower === 'covariant' || lower === 'contravariant' || (lower === 'of' && angleDepth > 0)) {

@@ -1841,14 +1841,11 @@ const cliCommands = [
   font-size: 12.2px;
   line-height: 1.62;
   background: transparent;
-  color: #1d2023;
+  color: var(--tp-code-fg);
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
   font-variant-ligatures: none;
-}
-:global(html.dark) .tl-pre {
-  color: #cbd3dd;
 }
 .tl-pre code {
   display: block;

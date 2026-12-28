@@ -3,6 +3,7 @@ import { withMermaid } from 'vitepress-plugin-mermaid'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { highlightTphpLines } from './theme/utils/tphp-highlighter'
 
 const configDir = path.dirname(fileURLToPath(import.meta.url))
 const rawTphpGrammar = JSON.parse(
@@ -544,6 +545,16 @@ export default withMermaid(
       math: true,
       languageAlias: {
         neon: 'yaml',
+      },
+      config(md) {
+        const defaultHighlight = md.options.highlight
+        md.options.highlight = (str, lang, attrs) => {
+          const baseLang = lang.split(':')[0].trim().toLowerCase()
+          if (baseLang === 'tphp' || baseLang === 'typephp') {
+            return `<pre class="shiki tphp-shiki" tabindex="0"><code>${highlightTphpLines(str)}</code></pre>`
+          }
+          return defaultHighlight ? defaultHighlight(str, lang, attrs) : ''
+        }
       },
       async shikiSetup(shiki) {
         await shiki.loadLanguage('html')

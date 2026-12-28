@@ -128,10 +128,6 @@ PHP 8 attributes (`#[...]`) work across every part of a primary constructor decl
 ```tphp:line-numbers
 <?php
 
-use Attribute;
-use ReflectionClass;
-use SensitiveParameter;
-
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::TARGET_PARAMETER)]
 class Label(
     public non-empty-string $text,
