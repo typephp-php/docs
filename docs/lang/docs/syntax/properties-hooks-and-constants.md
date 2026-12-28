@@ -16,6 +16,7 @@ For runtime enforcement details, see the core [Property Validation & Hooks](/doc
 | `public list<T> $items = [];` | `/** @var list<T> */ public array $items = [];` |
 | `public readonly positive-int $id;` | `/** @var positive-int */ public readonly int $id;` |
 | `public function __construct(public list<T> $items = [])` | `/** @param list<T> $items */ public function __construct(public array $items = [])` |
+| `class User(public positive-int $id) {}` *(primary constructor)* | `class User { /** @param positive-int $id */ public function __construct(public int $id) {} }` |
 | `public function __construct(public positive-int $age = 1 { set(positive-int $v) { ... } })` | `/** @param positive-int $age */ public function __construct(public int $age = 1 { /** @param positive-int $v */ set(int $v) { ... } })` |
 | `public callable(int): void $cb;` *(or union/nullable `callable` alias)* | `/** @var callable(int): void */ public mixed $cb;` |
 | `public (int) => void $cb;` | `/** @var \Closure(int): void */ public \Closure $cb;` |
@@ -91,7 +92,7 @@ Both non-promoted and promoted constructor property defaults are transpiled usin
 
 ## Property Variance & Override Compatibility
 
-`HierarchySymbolScanner` handles PHP's property invariance rules automatically across same-file (including forward-declared), cross-file, and anonymous classes, covering instance properties, `static` properties, multi-property declarations with initializers, promoted constructor properties, and PHP 8.4 hooks:
+`HierarchySymbolScanner` handles PHP's property invariance rules automatically across same-file (including forward-declared), cross-file, and anonymous classes, covering instance properties, `static` properties, multi-property declarations with initializers, promoted constructor and primary constructor properties, and PHP 8.4 hooks:
 
 * **Covariant `{ get; }` overrides:** Narrowed native hints are preserved (for example, `mixed` to `int`).
 * **Invariant `mixed` or template ancestor properties:** Overriding property hints (and their `set(...)` parameter hints) erase to `mixed` while emitting full `@var` and `@param` tags.
@@ -159,3 +160,4 @@ Click **Compiled** to verify that `StrictNode::$untyped` omits its native hint w
 * Runtime property & hook validation: [Class Property Validation & Hooks](/docs/core-concepts/property-validation)
 * Runtime constant contracts & PHP 8.5 static closures: [Constant Contracts](/docs/core-concepts/constant-contracts)
 * Array shape syntax & rest variants: [Call-Site Generics, FCCs & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)
+* Primary constructor promoted properties & hooks: [Primary Constructors](/lang/docs/syntax/primary-constructors)

@@ -1,6 +1,6 @@
 ---
 title: "Generics, Bounds & Variance"
-description: "Declare generic classes, interfaces, traits, and enums in .tphp with `of` upper bounds, `covariant`/`contravariant` variance, anonymous classes, and multi-level override safety."
+description: "Declare generic classes, interfaces, and traits in .tphp with `of` upper bounds, `covariant`/`contravariant` variance, anonymous classes, and multi-level override safety."
 ---
 
 # Generics, Bounds & Variance
@@ -23,9 +23,11 @@ For how generics are reified and enforced in `\WeakMap` memory at runtime, see t
 
 ## Upper Bounds (`of`), Variance & Defaults
 
-* **Upper bound keyword:** Use **`of`** (for example, `<T of Animal>`). Colons (`<T: Animal>`) are forbidden to avoid clashing with `Closure(int): bool` and `array{id: int}`, and `extends` is reserved for inheritance.
-* **Variance keywords:** Use **`covariant`** and **`contravariant`** on class-like declarations (`class`, `interface`, `trait`, `enum`). `out` is strictly reserved for `@param-out` parameters, and declaration-site variance is forbidden on functions.
+* **Upper bound keyword:** Use **`of`** (for example, `<T of Animal>`). Colons (`<T: Animal>`), `extends` (`<T extends Animal>`), and `as` (`<T as Animal>`) are rejected with `invalid_template_bound` to avoid clashing with `Closure(int): bool`, `array{id: int}`, and class inheritance.
+* **Variance keywords:** Use **`covariant`** and **`contravariant`** on `class`, `interface`, and `trait` declarations. Symbol prefixes (`<+T>`, `<-T>`) and `<in T>` / `<out T>` are rejected with `invalid_template_variance` (`out` is reserved for `@param-out`). Declaration-site variance is forbidden on functions, methods, closures, and generic `type` aliases.
+* **No generic enums:** `enum Status<T>` throws a `TranspileError` because PHP enum cases are singletons.
 * **Defaults:** Append `= DefaultType` (for example, `<covariant T of Animal = Dog>`).
+* **Primary constructors:** Place `<...>` before primary constructor parameters (`class Box<covariant T>(public readonly T $value) {}`). See [Primary Constructors](/lang/docs/syntax/primary-constructors).
 * **Reserved names:** Template parameter names cannot shadow PHP keywords or built-in types such as `int`, `string`, `array`, `return`, `class`, `self`, `static`, `parent`, or `mixed`.
 * **Duplicate & shadowed templates:** Duplicate parameter names within the same `<...>` list (`class Box<T, T>`, `function f<A, B, A>`, `type Pair<U, U>`) throw a `TranspileError` (`duplicate_template_parameter`). An inner template shadowing an outer one (`class Box<T> { public function map<T>(...) }`) remains valid PHP/`.tphp` and emits a yellow `shadowed_template_parameter` warning in `tphp lsp` (anonymous classes start a fresh scope and do not warn).
 
@@ -154,6 +156,7 @@ $dogBox->put(new Cat('Mittens'));
 * **Anonymous classes cannot declare `<T>` templates directly:** You can specialize `extends Base<Type>`, `implements Repo<Type>`, or `use Trait<Type>` on an anonymous class, and declare generic methods inside it, but `new class<T> {}` is not supported.
 * **No generic `instanceof`:** Writing `$box instanceof Box<Dog>` throws `TranspileError`. Check `$box instanceof Box` alongside `TypePHP::getGenericType($box)`.
 * **No dynamic class instantiations with `<...>`:** `new $className<int>()` is not supported; use a named class or `new static<T>()`.
+* **Enums cannot declare `<T>` templates:** `enum Status<T>` throws a `TranspileError` because PHP enum cases are singletons.
 
 ## Gradual Adoption: Standard PHPDoc `.php` Interop
 
@@ -171,3 +174,4 @@ See [PHP & PHPDoc Interop](/lang/docs/toolchain/php-interop) for interactive two
 * Reifying built-in PHP classes, functions & C extensions via `.stub` files: [Native PHP, C Extensions & Stubs](/lang/docs/toolchain/native-php-and-stubs)
 * Two-way .php <-> .tphp interop: [PHP & PHPDoc Interop](/lang/docs/toolchain/php-interop)
 * Automatic first-use, function & clone widening inference: [Runtime Type Inference & Clone Widening](/lang/docs/syntax/runtime-inference-and-cloning)
+* Primary constructors with generics: [Primary Constructors](/lang/docs/syntax/primary-constructors)

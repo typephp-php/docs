@@ -89,6 +89,14 @@ Multi-line `fn (...) { ... }` closures automatically capture outer variables **b
 * **Property hooks & nested `if` blocks:** No. Declaration-scoped aliases are only hoisted when placed at direct depth 1 of a file, namespace, classlike, function, method, or closure body. Property hooks and conditional blocks throw or are ignored, and aliases compile to PHPDoc annotations rather than runtime PHP classes (`new Alias()` or `Alias::class` will fail).
 * **Bare top-level script statements:** Non-recursive, non-generic local file-level aliases work and expand inline. **Imported**, **generic**, and **recursive** file-level aliases throw a `TranspileError` in bare top-level statements; use them inside a class, function, or closure.
 
+### When should I use a primary constructor vs. a traditional `__construct()`?
+
+Use a [Primary Constructor](/lang/docs/syntax/primary-constructors) (`class User(public non-empty-string $name) {}`) for DTOs, value objects, entities, and services whose constructor only promotes properties and optionally forwards arguments to a parent (`extends Base($id)`). Use an explicit `__construct()` inside the class body whenever you need custom constructor body statements, non-public constructor visibility (`private`/`protected`), or `out` parameters. Note that primary constructors apply only to named `class` declarations, require `{}` (not `;`), cannot coexist with `__construct()`, and must appear after any class `<...>` generics (`class Box<T>(public T $v) {}`).
+
+### Why can't enums declare generic `<T>` parameters?
+
+PHP enum cases are fixed singletons instantiated once per case, so they cannot carry distinct per-instance generic type bindings. Writing `enum Status<T>` throws a `TranspileError`.
+
 ### Why does a `callable` property lower natively to `mixed`?
 
 PHP forbids `callable` anywhere inside property type declarations. So `public callable(int): void $cb;` (or a union/nullable alias containing `callable`) lowers natively to `mixed` while keeping `@var callable(int): void`. Arrow callables like `public (int) => void $cb;` lower to `\Closure`, which PHP allows directly on properties.

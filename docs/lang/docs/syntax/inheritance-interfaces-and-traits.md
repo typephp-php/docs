@@ -18,6 +18,7 @@ For the underlying runtime inheritance mechanics (caching, gap-filling, trait al
 | `class Map<K, V> implements Iterable<K, V>, Countable` | `/** @implements Iterable<K, V> */ class Map implements Iterable, Countable` |
 | `use ItemLoggerTrait<Dog>;` *(inside class or trait)* | `/** @use ItemLoggerTrait<Dog> */ use ItemLoggerTrait;` |
 | `new class extends Box<Dog> {}` | `new /** @extends Box<Dog> */ class extends Box {}` |
+| `class Admin(string $name, public string $role) extends User($name) {}` | `class Admin extends User { public function __construct(string $name, public string $role) { parent::__construct($name); } }` |
 
 ## Implementing Interfaces & Extending Generic Classes
 
@@ -309,6 +310,7 @@ Because `.tphp` compiles directly to standard PHP + PHPDoc, you get all of TypeP
 | **Anonymous classes** | `new class extends Box<Dog> {}` emits docblocks directly before `class` / `#[Attr]` / `readonly` so `ReflectionClass::getDocComment()` and `nikic/php-parser` inherit `@extends` and `@implements`. |
 | **Method-scoped `import type`** | `import type Out from parent::accept as LocalOut;` walks parents, interfaces, and aliased traits across files. |
 | **Vendor isolation** | Ancestors inside excluded directories (such as `vendor/`) have their inherited DocBlocks ignored unless you opt them in via `include` or override them with `.stub` files. |
+| **Primary constructor forwarding** | `extends Parent(...)` (and `extends Base<T>(...)`) forwards promoted and unpromoted primary constructor parameters into a synthesized `parent::__construct(...)` call, with promoted properties honoring ancestor property invariance. |
 
 ## Subtle Edge Cases & Limitations
 
@@ -338,3 +340,4 @@ Keep these PHP and two-phase transpilation boundaries in mind when designing dee
 * Core generic `@extends`, `@implements`, `@use` priority rules: [Generic Inheritance, Interfaces & Traits](/docs/generics/inheritance-interfaces-and-traits)
 * Bounds, variance & anonymous classes: [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance)
 * Property variance & PHP 8.4 hooks: [Properties, Hooks & Constants](/lang/docs/syntax/properties-hooks-and-constants)
+* Primary constructors & `extends Parent(...)` forwarding: [Primary Constructors](/lang/docs/syntax/primary-constructors)

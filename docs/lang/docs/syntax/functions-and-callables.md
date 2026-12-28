@@ -110,7 +110,7 @@ $double<positive-int>(-5);
 ## Known Limitations
 
 * **Shorthand `<T>(...)` syntax is expression-only:** Shorthand generic arrows without the `fn` keyword (`<T>(T $x): T => $x`) only support `=> expr` arrow bodies. Multi-line block closures with templates must include `fn`: `fn<T>(T $x): T { ... }`.
-* **No declaration-site variance on callables:** `<covariant T>` and `<contravariant T>` are allowed only on class-like declarations (`class`, `interface`, `trait`, `enum`), not on functions, methods, or closures.
+* **No declaration-site variance on callables or type aliases:** `<covariant T>` and `<contravariant T>` are allowed only on `class`, `interface`, and `trait` declarations, not on functions, methods, closures, or generic `type` aliases.
 * **No `mutates` on functions or closures:** Typestate `mutates` requires a non-static `$this` instance method.
 
 ## Related Documentation

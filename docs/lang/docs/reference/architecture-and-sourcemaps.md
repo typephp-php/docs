@@ -14,7 +14,7 @@ Only a small surface lives outside `src/Internal/`:
 | Class | Role |
 | :--- | :--- |
 | **`TypePHP\Lang\Lang`** | Public facade for booting, registering autoload paths, reading/setting `'lang'` build config, and invoking `transpile()` / `transpileWithMap()`. |
-| **`TypePHP\Lang\TranspileResult`** | Returned by `Lang::transpileWithMap()`; exposes `code`, `sourceMap`, and `diagnostics` (`list<TranspileError>`). |
+| **`TypePHP\Lang\TranspileResult`** | Returned by `Lang::transpileWithMap()`; exposes `code`, `sourceMap`, `diagnostics` (`list<TranspileError>`), and `syntheticClosureVarOffsets` (`list<int>`, source byte offsets of assignments receiving synthesized `@var \Closure` tags in LSP mode). |
 | **`TypePHP\Lang\SourceMap`** | Bidirectional O(log N) binary-searched UTF-8 byte offset and UTF-16 0-based LSP `(line, column)` mapping with `isRangeEnd`, `relocations()`, `isSyntheticInsertion()`, and `findRelocationContaining()`. |
 | **`TypePHP\Lang\Build\AfterBuildHook`** | Interface for explicit post-build hooks configured under `lang.hooks.after_build`. |
 | **`TypePHP\Lang\Exception\TranspileError`** | Structural transpilation error extending `\ParseError`, with optional `errorCode`, `startOffset`, and `endOffset` for exact UTF-16 token-range LSP underlines. |
@@ -66,7 +66,7 @@ Expands multi-tag declaration docblocks and existing single-line/multi-line docb
 ## Internal Architecture Overview
 
 ```text
-.github/workflows/ci.yml      # Quality matrix (Pint/PHPStan on PHP 8.6) + Tests (Linux/macOS/Windows × PHP 8.3–8.6)
+.github/workflows/ci.yml      # Quality matrix (Pint/PHPStan on PHP 8.6) + Tests (Linux/macOS/Windows x PHP 8.3 to 8.6)
 src/
 ├── bootstrap.php             # 3-mode Composer bootstrap (full / preprocessor / skip)
 ├── Lang.php                  # Public facade
@@ -75,28 +75,32 @@ src/
 ├── Build/AfterBuildHook.php
 ├── Exception/TranspileError.php
 └── Internal/
-    ├── Transpiler/           # TokenStream, TphpSyntax, PatchSet, TypeParser, NativeTypeLowerer,
-    │                         # StrictTypesEnforcer, DocblockMerger, HierarchySymbolScanner,
-    │                         # ClosureCaptureScanner, Transpiler
-    ├── Autoload/             # ComposerAutoloadMap, ClassMapScanner, TphpAutoloader
-    ├── Build/                # Config, BuildManifest, AotRequireRewriter, AutoloadGenerator, BuildAuditor, Builder
-    ├── Formatter/            # Linear-time regex-free Formatter (with nikic/php-parser fail-safe validation)
-    ├── Util/                 # PathUtil, Utf16
-    ├── Lsp/                  # JsonRpcTransport, UriMapper, ShadowWorkspace, ComposerProjectIndex,
-    │                         # CompletionEnricher, HoverEnricher, DiagnosticFilter, TphpWalker,
-    │                         # GenericArityChecker, UnusedTemplateChecker, TphpStructureChecker,
-    │                         # BackendLocator, BackendInstaller, ProxyServer
-    ├── Check/                # AnalyzerAdapter, PhpStanAdapter, CheckOutputFormatter,
-    │                         # CheckProgressRenderer, ShadowChecker
-    └── Cli/                  # CommandRunner, ConfigInitCommand, CheckCommand, BuildCommand, CleanCommand,
-                              # BridgeRemoveCommand, FmtCommand, RunCommand, LspCommand,
-                              # ShimInstaller, ShimInstallCommand, ShimUninstallCommand
+    ├── Transpiler/           # ClosureCaptureScanner, DocblockMerger, DocblockTag, HierarchySymbolScanner,
+    │                         # NativeTypeLowerer, Patch, PatchSet, StrictTypesEnforcer, TokenStream,
+    │                         # TphpSyntax, Transpiler, TypeExpression, TypeParser
+    ├── Autoload/             # ClassMapScanner, ComposerAutoloadMap, TphpAutoloader
+    ├── Build/                # AotRequireRewriter, AutoloadGenerator, BuildAuditor, Builder,
+    │                         # BuildManifest, BuildProgressRenderer, Config
+    ├── Formatter/            # ClassMethodSorter, ClassPropertySorter, EditorConfigReader, FmtManifest,
+    │                         # FmtProgressRenderer, FormatOptions, Formatter, ImportSorter,
+    │                         # LineWrapper, NewParenSimplifier
+    ├── Util/                 # IncrementalDependencyTracker, PathUtil, Utf16
+    ├── Lsp/                  # BackendInstaller, BackendLocator, CompletionEnricher, ComposerProjectIndex,
+    │                         # DefinitionEnricher, DiagnosticFilter, GenericArityChecker, HoverEnricher,
+    │                         # JsonRpcTransport, ProxyServer, ShadowWorkspace, TphpStructureChecker,
+    │                         # TphpWalker, UnusedTemplateChecker, UriMapper
+    ├── Check/                # AnalyzerAdapter, CheckOutputFormatter, CheckProgressRenderer,
+    │                         # PhpStanAdapter, PsalmAdapter, ShadowChecker, ShadowManifest
+    └── Cli/                  # BridgeInstallCommand, BridgeRemoveCommand, BuildCommand, CheckCommand,
+                              # CleanCommand, CommandRunner, ConfigInitCommand, DurationFormatter,
+                              # FmtCommand, LspCommand, RunCommand, ShimInstallCommand, ShimInstaller,
+                              # ShimUninstallCommand, TerminalProgress
 ```
 
 ## Post-v0.1 Roadmap
 
-* `PsalmAdapter` and `MagoAdapter` for `tphp check` (plugging straight into `AnalyzerAdapter` with zero `ShadowChecker` engine changes)
-* `tphp check` `--generate-baseline` redirection back to the project root (with `.tphp` paths)
+* `MagoAdapter` for `tphp check` (plugging straight into `AnalyzerAdapter` alongside `PhpStanAdapter` and `PsalmAdapter` with zero `ShadowChecker` engine changes)
+* `tphp check` `--generate-baseline` / `--set-baseline` redirection back to the project root (with `.tphp` paths)
 * `tphp watch` / `tphp build --watch`
 
 
