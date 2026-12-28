@@ -81,7 +81,7 @@ You can declare `type` and `import type` inside any:
 * classic `function (...) { ... }` closure
 * multi-line auto-capturing `fn (...) { ... }` closure
 
-Forward-chained aliases inside a declaration are resolved via **fixed-point prescanning**, so a function or method signature can reference and lower aliases declared inside its own body.
+Forward-chained aliases inside a declaration are resolved via **fixed-point prescanning**, so a class's [primary constructor](/lang/docs/syntax/primary-constructors) or a function/method signature can reference and lower aliases declared inside its own body.
 
 ```tphp:line-numbers
 class OrderService
@@ -213,6 +213,8 @@ Self-referential and mutually recursive aliases wrapped in a type constructor (`
 * `type` / `import type` are forbidden inside property hooks.
 * Duplicate `type` or `import type` local names declared in the same scope throw `TranspileError` (`duplicate_type_alias`). Cross-scope shadowing remains allowed.
 * Degenerate unguarded cyclic aliases (`type Loop = Loop;`, `type A = B; type B = A;`) throw `TranspileError` (`cyclic_type_alias`).
+* Prefixing `export` before a type alias (`export type Foo = ...;`) throws `TranspileError` (`export_type_not_supported`); `.tphp` aliases are automatically importable via `import type`.
+* Generic `type` aliases forbid declaration-site variance (`covariant`, `contravariant`, `+`, `-`, `in`, `out`, throwing `invalid_template_variance`) and require `of` for upper bounds (rejecting `:`, `extends`, and `as` with `invalid_template_bound`).
 
 Keep these design limitations in mind:
 

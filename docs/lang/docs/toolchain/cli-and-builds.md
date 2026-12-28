@@ -109,6 +109,7 @@ vendor/bin/tphp build --no-incremental       # Stateless one-shot build without 
 | **`--init-bridge` / `--bridge=path`** | Scaffold `tphp_autoload.php` (or custom path) and register it in `composer.json` `"autoload.files"` before auditing. |
 | **`--no-composer-update`** | Keep `--init-bridge` from editing `composer.json`. |
 | **`--no-hooks`** | Skip executing `lang.hooks.after_build` (ideal in CI and Docker build stages before runtime caches or services exist). |
+| **`--no-progress`** | Disables transient ANSI progress bars and spinners on `stderr` (for both the `--check` and build phases). Auto-disabled in CI, dumb terminals, and non-TTY pipes. |
 | **`--strict`** | Exit with code `1` if any `error`-severity production diagnostic is reported. |
 | **`--exclude=pattern` / `--exclude pattern`** | Repeatable unconditional exclude overriding both user and extension `lang.paths` (even `vendor/**`) and `copy_php`. Accepts globs (`tests/**`, `**/*Factory.tphp`), bare or trailing-slash directories (`tests`, `database/seeders/`), and specific files (`app/Debug.tphp`). Always quote globs in your shell. |
 

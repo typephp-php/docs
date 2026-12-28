@@ -1,3 +1,15 @@
+:root {
+  --tp-code-fg: #1d2023;
+}
+
+html.dark {
+  --tp-code-fg: #cbd3dd;
+}
+
+.vp-doc div[class*='language-tphp'] pre code {
+  color: var(--tp-code-fg);
+}
+
 html.dark .tok-phpdoc-tag,
 html.dark .cm-phpdoc-tag {
   color: #c678dd !important;

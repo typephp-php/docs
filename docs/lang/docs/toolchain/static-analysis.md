@@ -119,7 +119,7 @@ Line-oriented static analyzers (PHPStan, Psalm, Mago) treat everything after the
 4. Preserves configured relative analyzer cache directories (`cacheDirectory` in `psalm.xml`, `parameters.tmpDir` in `phpstan.neon`, plus `.psalm-cache`/`.psalm.cache`/`.phpstan-cache`/`.phpstan.cache`) across shadow orphan pruning so the analyzer's own AST/symbol cache stays warm.
 5. Tracks `.tphp-version` (`Transpiler::CACHE_VERSION`) and uses `HierarchySymbolScanner::extractFileRelations()` for **transitive ancestor invalidation** whenever `.tphp` or `.php` parent classes change.
 6. Fails immediately on `TranspileError`s inside checked `.tphp` files with exact line/column locations rather than passing broken PHP to the analyzer.
-7. Lazily computes `SourceMap` **only for `.tphp` files with diagnostics**, mapping both line-only diagnostics (PHPStan) and line + column diagnostics (Psalm) back to exact clickable `.tphp:line[:col]` locations, including hoisted `@template`, `@param`, `@return`, `@var`, `@phpstan-type`, and `@phpstan-self-out` (`mutates`) tags.
+7. Lazily computes `SourceMap` **only for `.tphp` files with diagnostics**, mapping both line-only diagnostics (PHPStan) and line + column diagnostics (Psalm) back to exact clickable `.tphp:line[:col]` locations, including hoisted `@template`, `@param`, `@return`, `@var`, `@phpstan-type`, `@phpstan-self-out` (`mutates`), and relocated primary constructor parameters / `extends Parent(...)` arguments. In `lspMode: true`, statement-level generic or rich closure/arrow assignments also receive a synthesized `@var \Closure<...>(...): ... $var` annotation (excluding `out` and by-reference parameters), with PHPStan's `varTag.nativeType` false positives automatically filtered via `TranspileResult::$syntheticClosureVarOffsets`.
 8. Scrubs temporary shadow directory prefixes (including Windows mixed slashes/casing and `\\?\` verbatim paths) from raw analyzer errors.
 
 ### Whole-Workspace Result Cache (`ShadowManifest`)
@@ -201,6 +201,8 @@ Comments, `message:` regex patterns, `fileExtensions`, and unrelated keys remain
 | **Assigned generic `new` (`$b = new Box<T>()`)** | `/** @var Box<T> $b */ $b = new Box();` | Recognized on `$b` as an inline `@var` tag *(unless Psalm `disableVarParsing="true"`)* | Prebound before `__construct()` executes |
 | **Unassigned / inline generic `new` (`foo(new Box<T>())`)** | `/** @var Box<T> */ new Box()` | **Ignored** (both analyzers only read `@var` on assignments/properties/standalone vars) | Prebound before `__construct()` executes |
 | **Call-site binding (`fn<T>()`, `$o->m<T>()`, FCCs)** | `/** @template-bind <T> */` | **Ignored** (falls back to normal argument/context inference) | Enforced explicitly (incl. wildcard `*` slots) |
+| **Primary constructors (`class User(public Type $x) extends Base($x) {}`)** | Relocated multi-line `public function __construct(...)` + `@param` | Checked (mapped back to the `.tphp` class header via `SourceMap`) | Enforced |
+| **Assigned generic/rich closures & arrows (`$fn = fn<T>(T $x): T => $x;`)** | Synthesized `@var \Closure<...>(...): ... $fn` in `lspMode` | Checked (`ShadowChecker` auto-suppresses PHPStan `varTag.nativeType` on synthetic narrowed-param tags) | Enforced |
 
 ## Static Analyzer Limitations & Workarounds (PHPStan & Psalm)
 

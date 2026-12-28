@@ -3,6 +3,7 @@ import { withMermaid } from 'vitepress-plugin-mermaid'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { highlightTphpLines } from './theme/utils/tphp-highlighter'
 
 const configDir = path.dirname(fileURLToPath(import.meta.url))
 const rawTphpGrammar = JSON.parse(
@@ -545,6 +546,16 @@ export default withMermaid(
       languageAlias: {
         neon: 'yaml',
       },
+      config(md) {
+        const defaultHighlight = md.options.highlight
+        md.options.highlight = (str, lang, attrs) => {
+          const baseLang = lang.split(':')[0].trim().toLowerCase()
+          if (baseLang === 'tphp' || baseLang === 'typephp') {
+            return `<pre class="shiki tphp-shiki" tabindex="0"><code>${highlightTphpLines(str)}</code></pre>`
+          }
+          return defaultHighlight ? defaultHighlight(str, lang, attrs) : ''
+        }
+      },
       async shikiSetup(shiki) {
         await shiki.loadLanguage('html')
         await shiki.loadLanguage('html-derivative')
@@ -711,6 +722,7 @@ export default withMermaid(
             text: 'Types & Declarations',
             items: [
               { text: 'Generics, Bounds & Variance', link: '/lang/docs/syntax/generics-and-variance' },
+              { text: 'Primary Constructors', link: '/lang/docs/syntax/primary-constructors' },
               { text: 'Runtime Inference & Clone Widening', link: '/lang/docs/syntax/runtime-inference-and-cloning' },
               { text: 'Inheritance, Interfaces & Traits', link: '/lang/docs/syntax/inheritance-interfaces-and-traits' },
               { text: 'Properties, Hooks & Constants', link: '/lang/docs/syntax/properties-hooks-and-constants' },

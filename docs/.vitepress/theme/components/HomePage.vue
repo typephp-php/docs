@@ -1288,12 +1288,8 @@ const activeTrace = computed(() => traces.find((t) => t.id === activeTraceId.val
   font-size: 12px;
   line-height: 1.6;
   overflow-x: auto;
-  color: #1d2023;
+  color: var(--tp-code-fg);
   font-variant-ligatures: none;
-}
-
-:global(html.dark) .tp-lang-pre {
-  color: #cbd3dd;
 }
 
 .tp-lang-pre code {

@@ -1626,11 +1626,7 @@ function copyCode() {
   line-height: var(--vp-code-line-height, 1.7);
   overflow-x: auto;
   box-sizing: border-box;
-  color: #1d2023 !important;
-}
-
-:global(html.dark) .snippet-pre {
-  color: #cbd3dd !important;
+  color: var(--tp-code-fg) !important;
 }
 
 .snippet-pre code {

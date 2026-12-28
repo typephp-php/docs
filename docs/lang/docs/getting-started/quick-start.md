@@ -177,6 +177,7 @@ Because Phase 1 outputs ordinary PHP 8.3+ plus standard PHPDocs, both styles sha
 | **Typestate** | `/** @phpstan-self-out self<'auth'> */` | `mutates <'auth'>` |
 | **Out parameter** | `/** @param-out positive-int $id */ mixed &$id` | `out positive-int &$id` |
 | **Runtime engine** | `typephp/typephp` | `typephp/typephp` *(identical)* |
+| **Primary constructor** | `class User { /** @param positive-int $id */ public function __construct(public int $id) {} }` | `class User(public positive-int $id) {}` |
 
 ## Gradual Adoption: `.tphp` Syntax on Existing `@template` PHP Code
 
@@ -217,6 +218,7 @@ To make the static-analysis guard run on every build automatically, set `'check_
 
 ## Where to Go Next
 
+* Reduce constructor boilerplate with [Primary Constructors](/lang/docs/syntax/primary-constructors).
 * Configure paths, exclusions, output directories, and hooks in [Configuration](/lang/docs/getting-started/configuration).
 * Review deployment recipes (`require-dev` builds, Docker, `dist/autoload.php`) in [CLI Commands, AOT Builds & Hooks](/lang/docs/toolchain/cli-and-builds).
 * Explore [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance), [Functions & Arrow Callables](/lang/docs/syntax/functions-and-callables), and [Multi-Line Short Closures](/lang/docs/syntax/multi-line-short-closures).

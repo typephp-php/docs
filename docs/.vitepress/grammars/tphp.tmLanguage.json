@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "tphp",
-  "scopeName": "source.php",
+  "scopeName": "source.tphp",
   "fileTypes": ["tphp"],
   "patterns": [
     {

@@ -529,7 +529,7 @@ export function highlightPhp(code: string): string {
       '(\\b[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*(?=\\s*\\())',
       '((?<=[(\\[,=:]\\s*|=>\\s*|return\\s+)-\\d+(?:\\.\\d+)?\\b|\\b\\d+(?:\\.\\d+)?\\b)',
       '([a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*)',
-      '([{}()[\\];,.:=+\\-*/<>!&|?~^%@\\\\]+)',
+      '([{}()[\\];,.:=+\\-*/<>!&|?~^%@\\\\#]+)',
     ].join('|'),
     'g'
   );
@@ -622,10 +622,27 @@ export function highlightPhp(code: string): string {
     } else if (number) {
       html += `<span class="tok-number">${escapeHtml(number)}</span>`;
     } else if (bareIdentifier) {
-      const before = code.slice(Math.max(0, match.index - 12), match.index);
-      html += /(?:->|\?->)\s*$/.test(before)
-        ? `<span class="tok-property">${escapeHtml(bareIdentifier)}</span>`
-        : escapeHtml(bareIdentifier);
+      const before = code.slice(Math.max(0, match.index - 20), match.index);
+      const after = code.slice(TOKEN_REGEX.lastIndex, TOKEN_REGEX.lastIndex + 12);
+      const lowerIdent = bareIdentifier.toLowerCase();
+      if (
+        lowerIdent === 'set' &&
+        /(?:public|protected|private)\s*\(\s*$/.test(before) &&
+        /^\s*\)/.test(after)
+      ) {
+        html += `<span class="tok-keyword">${escapeHtml(bareIdentifier)}</span>`;
+      } else if (
+        (lowerIdent === 'get' || lowerIdent === 'set') &&
+        !/(?:->|\?->|::)\s*$/.test(before) &&
+        !before.endsWith('$') &&
+        /^\s*(?:\{|;|=>)/.test(after)
+      ) {
+        html += `<span class="tok-fn">${escapeHtml(bareIdentifier)}</span>`;
+      } else if (/(?:->|\?->)\s*$/.test(before)) {
+        html += `<span class="tok-property">${escapeHtml(bareIdentifier)}</span>`;
+      } else {
+        html += escapeHtml(bareIdentifier);
+      }
     } else if (punct) {
       html += `<span class="tok-operator">${escapeHtml(punct)}</span>`;
     } else {

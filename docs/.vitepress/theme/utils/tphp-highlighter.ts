@@ -45,7 +45,7 @@ const TOKEN_RE = new RegExp(
     `('(?:\\\\.|[^'\\\\])*'|"(?:\\\\.|[^"\\\\])*"|\`(?:\\\\.|[^\`\\\\])*\`)`,
     '(<\\?(?:php|=)?|\\?>)',
     '(\\$[a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*)',
-    '(\\|>|=>|::|\\?->|->|<<|>>|<=|>=|<=>|<>|===|!==|==|!=|\\?\\?=|\\?\\?)',
+    '(#\\[|\\|>|=>|::|\\?->|->|<<|>>|<=|>=|<=>|<>|===|!==|==|!=|\\?\\?=|\\?\\?)',
     '([a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*(?:-[a-zA-Z0-9_]+)+)',
     '([a-zA-Z_\\x7f-\\xff][a-zA-Z0-9_\\x7f-\\xff]*)',
     '(-?\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?)\\b)',
@@ -110,7 +110,10 @@ export function highlightTphp(code: string): string {
       const nextNonWs = /^\s*(.)/.exec(afterSlice)?.[1] ?? '';
       const isArrowMember = /(?:->|\?->)\s*$/.test(beforeSlice);
       const isColonMember = /::\s*$/.test(beforeSlice) && lower !== 'class';
-      const isAsymSet = lower === 'set' && /(?:private|protected)\s*\(\s*$/.test(beforeSlice);
+      const isAsymSet =
+        lower === 'set' &&
+        /(?:public|protected|private)\s*\(\s*$/.test(beforeSlice) &&
+        /^\s*\)/.test(afterSlice);
       const isHookDecl =
         (lower === 'get' || lower === 'set') &&
         !isArrowMember &&
@@ -230,4 +233,45 @@ export function highlightTphp(code: string): string {
     out += escapeHtml(code.slice(lastIdx));
   }
   return out;
+}
+
+export function highlightTphpLines(code: string): string {
+  const normalized = code.replace(/\r\n?/g, '\n').replace(/\n$/, '');
+  const html = highlightTphp(normalized);
+  const openTags: string[] = [];
+  let lineBuf = '';
+  const lines: string[] = [];
+
+  let i = 0;
+  while (i < html.length) {
+    if (html[i] === '<') {
+      const closeIdx = html.indexOf('>', i);
+      if (closeIdx !== -1) {
+        const tag = html.slice(i, closeIdx + 1);
+        if (tag.startsWith('</')) {
+          openTags.pop();
+        } else if (tag.startsWith('<span')) {
+          openTags.push(tag);
+        }
+        lineBuf += tag;
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    if (html[i] === '\n') {
+      lines.push(
+        `<span class="line">${lineBuf}${'</span>'.repeat(openTags.length)}</span>`
+      );
+      lineBuf = openTags.join('');
+      i++;
+      continue;
+    }
+
+    lineBuf += html[i];
+    i++;
+  }
+
+  lines.push(`<span class="line">${lineBuf}${'</span>'.repeat(openTags.length)}</span>`);
+  return lines.join('\n');
 }

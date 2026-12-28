@@ -82,6 +82,13 @@ if ($box instanceof Box < $limit) {}
 | **`out` inside `<...>` (`<out T>`) or `covariant`/`contravariant` on functions** | `out` is reserved for `@param-out`; declaration-site variance applies only to class-like declarations. |
 | **`<T: Bound>` colon upper bound** | Must use `of` (`<T of Bound>`). |
 | **`out Type $param` without `&`, or on promoted constructor props** | `@param-out` applies only to by-reference non-promoted parameters (`out Type &$param`). |
+| **Generic enums (`enum Status<T>`)** | Enums cannot declare generic type parameters because PHP enum cases are singletons. |
+| **Invalid primary constructors (`interface Foo(...)`, `class Foo private (...)`, `class Foo(...)<T>`, `class Foo(...);`, duplicate `__construct()`, unpromoted or unused unpromoted params, `static`/`abstract`/`var`/`out`/promoted `...`, `implements I(...)`, `extends P(...)` without primary ctor)** | Reports specific error codes (`invalid_primary_constructor`, `invalid_primary_constructor_visibility`, `invalid_primary_constructor_order`, `missing_class_body`, `duplicate_constructor`, `unpromoted_primary_constructor_param`, `unused_primary_constructor_param`, `invalid_primary_constructor_param`, `invalid_implements_constructor_args`, `invalid_parent_constructor_args`). See [Primary Constructors](/lang/docs/syntax/primary-constructors). |
+| **`export type Name = ...;`** | Reports `export_type_not_supported`. Remove `export`; `.tphp` type aliases are automatically importable via `import type`. |
+| **Postfix nullable types (`string?`, `Box<string?>`)** | Reports `postfix_nullable_type`. Use prefix `?T` (`?string`, `Box<?string>`) instead; inside `<T?>`, `?>` also closes the PHP tag. |
+| **`<+T>`, `<-T>`, `<in T>`, `<out T>`, or `covariant`/`contravariant` on functions, closures, or generic `type` aliases** | Reports `invalid_template_variance`. Use `covariant` or `contravariant` on `class`, `interface`, and `trait` declarations only (`out` is reserved for `@param-out`). |
+| **`<T: Bound>`, `<T extends Bound>`, or `<T as Bound>`** | Reports `invalid_template_bound`. Must use `of` (`<T of Bound>`). |
+| **`out Type $param` without `&`, on promoted constructor props, or on primary constructors** | `@param-out` applies only to by-reference non-promoted parameters (`out Type &$param`). |
 | **Turbofish `::<...>`** | Dropped in favor of unified direct `<...>` brackets. |
 | **Nullsafe first-class callable (`$obj?->m<T>(...)`)** | PHP forbids combining `?->` with `(...)` Closure creation. |
 | **Empty generic args (`Box<>`, `Box< >`, `fn<>()`, `Box<> $b = ...`) or empty `()` type** | Structurally invalid. Legacy PHP inequality (`$a<>($b)`, `FOO<>($b)`) remains valid. |
@@ -94,3 +101,4 @@ if ($box instanceof Box < $limit) {}
 
 * In-depth syntax: [Generics, Bounds & Variance](/lang/docs/syntax/generics-and-variance), [Multi-Line Short Closures](/lang/docs/syntax/multi-line-short-closures), and [Call-Site Generics, FCCs & Pipes](/lang/docs/syntax/expressions-locals-and-pipes)
 * Tolerant mode & `SourceMap` diagnostics: [Architecture & Source Maps](/lang/docs/reference/architecture-and-sourcemaps)
+* Primary constructor syntax & compile-time error codes: [Primary Constructors](/lang/docs/syntax/primary-constructors)
