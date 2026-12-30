@@ -404,14 +404,14 @@ export default withMermaid(
             '@type': 'BreadcrumbList',
             itemListElement: pageNum
               ? [
-                  { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
-                  { '@type': 'ListItem', position: 2, name: 'Blog', item: `${SITE_URL}blog/` },
-                  { '@type': 'ListItem', position: 3, name: `Page ${pageNum}`, item: canonicalUrl },
-                ]
+                { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+                { '@type': 'ListItem', position: 2, name: 'Blog', item: `${SITE_URL}blog/` },
+                { '@type': 'ListItem', position: 3, name: `Page ${pageNum}`, item: canonicalUrl },
+              ]
               : [
-                  { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
-                  { '@type': 'ListItem', position: 2, name: 'Blog', item: canonicalUrl },
-                ],
+                { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+                { '@type': 'ListItem', position: 2, name: 'Blog', item: canonicalUrl },
+              ],
           }
         )
       } else if (isBlogArticle) {
@@ -624,87 +624,87 @@ export default withMermaid(
       ],
       sidebar: {
         '/docs/': [
-        {
-          text: 'Getting Started',
-          items: [
-            { text: 'Installation', link: '/docs/getting-started/installation' },
-            { text: 'Quick Start', link: '/docs/getting-started/quick-start' },
-            { text: 'Comparison with Other Tools', link: '/docs/comparison' },
-            { text: 'Configuration', link: '/docs/getting-started/configuration' },
-            { text: 'CLI Commands Reference', link: '/docs/getting-started/cli-commands' },
-            { text: 'Playground Guide', link: '/docs/getting-started/playground' },
-          ],
-        },
-        {
-          text: 'Enforcement Boundaries',
-          items: [
-            { text: 'Function & Method Contracts', link: '/docs/core-concepts/function-contracts' },
-            { text: 'Liskov & DocBlock Inheritance', link: '/docs/core-concepts/liskov-and-inheritance' },
-            { text: 'Inline Variables & Destructuring', link: '/docs/core-concepts/inline-variables' },
-            { text: 'Class Property Validation & Hooks', link: '/docs/core-concepts/property-validation' },
-            { text: 'Constant Contracts', link: '/docs/core-concepts/constant-contracts' },
-            { text: 'By-Reference Contracts & Mutations', link: '/docs/core-concepts/by-reference-contracts' },
-            { text: 'Magic Annotations (@property & @method)', link: '/docs/core-concepts/magic-annotations' },
-          ],
-        },
-        {
-          text: 'Type Reference & Algebra',
-          items: [
-            { text: 'Primitives, Ranges & Refinements', link: '/docs/supported-types/primitives-and-scalars' },
-            { text: 'Arrays, Lists & Shape Composition', link: '/docs/supported-types/arrays-and-shapes' },
-            { text: 'Callables & Closures', link: '/docs/supported-types/callables-and-closures' },
-            { text: 'Iterators & Generators', link: '/docs/supported-types/iterators-and-generators' },
-            { text: 'Unions, Intersections & Conditionals', link: '/docs/supported-types/unions-intersections-and-conditionals' },
-            { text: 'Type Aliases (@phpstan-type)', link: '/docs/supported-types/type-aliases' },
-          ],
-        },
-        {
-          text: 'Runtime Generics (Flagship)',
-          items: [
-            { text: 'Class Generics & Upper Bounds', link: '/docs/generics/class-generics-and-upper-bounds' },
-            { text: 'Function & Static Method Generics', link: '/docs/generics/function-and-static-method-generics' },
-            { text: 'Explicit Template Binding (@template-bind)', link: '/docs/generics/explicit-template-binding' },
-            { text: 'Native PHP Reification (Stubs)', link: '/docs/generics/native-php-reification' },
-            { text: 'Generic Variance', link: '/docs/generics/generic-variance' },
-            { text: 'Mutable Generics & Typestates (@self-out)', link: '/docs/generics/mutable-generics-and-typestates' },
-            { text: 'Inheritance, Interfaces & Traits', link: '/docs/generics/inheritance-interfaces-and-traits' },
-            { text: 'Advanced Generic Patterns', link: '/docs/generics/advanced-generic-patterns' },
-            { text: 'Cloning Generic Objects', link: '/docs/generics/cloning-generic-objects' },
-          ],
-        },
-        {
-          text: 'Testing & Codebase Auditing',
-          items: [
-            { text: 'Pest & PHPUnit Integration', link: '/docs/testing/pest-and-phpunit' },
-            { text: 'Violation Reporting & Auditing', link: '/docs/testing/violation-reporting' },
-          ],
-        },
-        {
-          text: 'Architecture & Optimization',
-          items: [
-            { text: 'How It Works (StreamWrapper & LTW)', link: '/docs/advanced/how-it-works' },
-            { text: 'Compile-Time Check Elimination', link: '/docs/advanced/compile-time-elimination' },
-            { text: 'Stub Files (Third-Party Overrides)', link: '/docs/advanced/stubs' },
-            { text: 'Vendor Isolation & Path Filtering', link: '/docs/advanced/vendor-and-path-filtering' },
-            { text: 'Ignore Annotations (@typephp-ignore)', link: '/docs/advanced/ignore-annotations' },
-            { text: 'Building Extensions', link: '/docs/advanced/extensions' },
-            { text: 'Exception Handling', link: '/docs/advanced/exception-handling' },
-          ],
-        },
-        {
-          text: 'Production & Performance',
-          items: [
-            { text: 'Production Readiness & Strategy', link: '/docs/production/production-readiness' },
-            { text: 'Performance & JIT Benchmarks', link: '/docs/production/performance-considerations' },
-          ],
-        },
-        {
-          text: 'Community & Support',
-          items: [
-            { text: 'Troubleshooting & FAQ', link: '/docs/troubleshooting' },
-            { text: 'Blog & Announcements', link: '/blog/' },
-          ],
-        },
+          {
+            text: 'Getting Started',
+            items: [
+              { text: 'Installation', link: '/docs/getting-started/installation' },
+              { text: 'Quick Start', link: '/docs/getting-started/quick-start' },
+              { text: 'Comparison with Other Tools', link: '/docs/comparison' },
+              { text: 'Configuration', link: '/docs/getting-started/configuration' },
+              { text: 'CLI Commands Reference', link: '/docs/getting-started/cli-commands' },
+              { text: 'Playground Guide', link: '/docs/getting-started/playground' },
+            ],
+          },
+          {
+            text: 'Enforcement Boundaries',
+            items: [
+              { text: 'Function & Method Contracts', link: '/docs/core-concepts/function-contracts' },
+              { text: 'Liskov & DocBlock Inheritance', link: '/docs/core-concepts/liskov-and-inheritance' },
+              { text: 'Inline Variables & Destructuring', link: '/docs/core-concepts/inline-variables' },
+              { text: 'Class Property Validation & Hooks', link: '/docs/core-concepts/property-validation' },
+              { text: 'Constant Contracts', link: '/docs/core-concepts/constant-contracts' },
+              { text: 'By-Reference Contracts & Mutations', link: '/docs/core-concepts/by-reference-contracts' },
+              { text: 'Magic Annotations (@property & @method)', link: '/docs/core-concepts/magic-annotations' },
+            ],
+          },
+          {
+            text: 'Type Reference & Algebra',
+            items: [
+              { text: 'Primitives, Ranges & Refinements', link: '/docs/supported-types/primitives-and-scalars' },
+              { text: 'Arrays, Lists & Shape Composition', link: '/docs/supported-types/arrays-and-shapes' },
+              { text: 'Callables & Closures', link: '/docs/supported-types/callables-and-closures' },
+              { text: 'Iterators & Generators', link: '/docs/supported-types/iterators-and-generators' },
+              { text: 'Unions, Intersections & Conditionals', link: '/docs/supported-types/unions-intersections-and-conditionals' },
+              { text: 'Type Aliases (@phpstan-type)', link: '/docs/supported-types/type-aliases' },
+            ],
+          },
+          {
+            text: 'Runtime Generics (Flagship)',
+            items: [
+              { text: 'Class Generics & Upper Bounds', link: '/docs/generics/class-generics-and-upper-bounds' },
+              { text: 'Function & Static Method Generics', link: '/docs/generics/function-and-static-method-generics' },
+              { text: 'Explicit Template Binding (@template-bind)', link: '/docs/generics/explicit-template-binding' },
+              { text: 'Native PHP Reification (Stubs)', link: '/docs/generics/native-php-reification' },
+              { text: 'Generic Variance', link: '/docs/generics/generic-variance' },
+              { text: 'Mutable Generics & Typestates (@self-out)', link: '/docs/generics/mutable-generics-and-typestates' },
+              { text: 'Inheritance, Interfaces & Traits', link: '/docs/generics/inheritance-interfaces-and-traits' },
+              { text: 'Advanced Generic Patterns', link: '/docs/generics/advanced-generic-patterns' },
+              { text: 'Cloning Generic Objects', link: '/docs/generics/cloning-generic-objects' },
+            ],
+          },
+          {
+            text: 'Testing & Codebase Auditing',
+            items: [
+              { text: 'Pest & PHPUnit Integration', link: '/docs/testing/pest-and-phpunit' },
+              { text: 'Violation Reporting & Auditing', link: '/docs/testing/violation-reporting' },
+            ],
+          },
+          {
+            text: 'Architecture & Optimization',
+            items: [
+              { text: 'How It Works (StreamWrapper & LTW)', link: '/docs/advanced/how-it-works' },
+              { text: 'Compile-Time Check Elimination', link: '/docs/advanced/compile-time-elimination' },
+              { text: 'Stub Files (Third-Party Overrides)', link: '/docs/advanced/stubs' },
+              { text: 'Vendor Isolation & Path Filtering', link: '/docs/advanced/vendor-and-path-filtering' },
+              { text: 'Ignore Annotations (@typephp-ignore)', link: '/docs/advanced/ignore-annotations' },
+              { text: 'Building Extensions', link: '/docs/advanced/extensions' },
+              { text: 'Exception Handling', link: '/docs/advanced/exception-handling' },
+            ],
+          },
+          {
+            text: 'Production & Performance',
+            items: [
+              { text: 'Production Readiness & Strategy', link: '/docs/production/production-readiness' },
+              { text: 'Performance & JIT Benchmarks', link: '/docs/production/performance-considerations' },
+            ],
+          },
+          {
+            text: 'Community & Support',
+            items: [
+              { text: 'Troubleshooting & FAQ', link: '/docs/troubleshooting' },
+              { text: 'Blog & Announcements', link: '/blog/' },
+            ],
+          },
         ],
 
         '/lang/docs/': [
@@ -734,6 +734,7 @@ export default withMermaid(
             text: 'Callables & Expressions',
             items: [
               { text: 'Functions & Arrow Callables', link: '/lang/docs/syntax/functions-and-callables' },
+              { text: 'Short Functions', link: '/lang/docs/syntax/short-functions' },
               { text: 'Multi-Line Short Closures', link: '/lang/docs/syntax/multi-line-short-closures' },
               { text: 'Typed Local Variables', link: '/lang/docs/syntax/typed-local-variables' },
               { text: 'Call-Site Generics, FCCs & Pipes', link: '/lang/docs/syntax/expressions-locals-and-pipes' },
