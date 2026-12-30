@@ -60,10 +60,19 @@ The error names the argument, the expected type, and the line in your `.tphp` fi
 composer require --dev phpstan/phpstan
 ```
 
-Then check the `src` folder:
+PHPStan needs to know which files to check and how strict to be. Create `phpstan.neon` in your project root:
+
+```neon
+parameters:
+    level: max
+    paths:
+        - src
+```
+
+`level: max` turns on the strictest checks. Now run:
 
 ```bash
-vendor/bin/tphp check src -- --level=max
+vendor/bin/tphp check
 ```
 
 It reports the same line:
@@ -74,7 +83,7 @@ src/greet.tphp
   src/greet.tphp:9  [argument.type]
 ```
 
-Everything after `--` is passed to PHPStan, and `--level=max` turns on its strictest checks. For Psalm and project-wide settings, see [Static Analysis](/lang/docs/toolchain/static-analysis).
+If you use Psalm instead, it needs a `psalm.xml` file. If you don't have one, create it with `vendor/bin/psalm --init src`, then run the same `tphp check` command. See [Static Analysis](/lang/docs/toolchain/static-analysis) for more options.
 
 Remove line 9, and both commands pass.
 
