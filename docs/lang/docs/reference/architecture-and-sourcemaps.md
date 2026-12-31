@@ -1,11 +1,11 @@
 ---
 title: "Architecture & Source Maps"
-description: "Public PHP API for typephp/lang, DocblockMerger zero-drift and LSP formatting rules, and bidirectional UTF-16 SourceMap relocations."
+description: "Public PHP API for typephp/lang, modular syntax feature architecture, DocblockMerger zero-drift and LSP formatting rules, and bidirectional UTF-16 SourceMap relocations."
 ---
 
 # Architecture & Source Maps
 
-This page summarizes the public PHP API, docblock merging guarantees, bidirectional `SourceMap` mechanics, and repository layout for `typephp/lang`.
+This page summarizes the public PHP API, modular syntax feature architecture, docblock merging guarantees, bidirectional `SourceMap` mechanics, and repository layout for `typephp/lang`.
 
 ## Public API Surface
 
@@ -56,12 +56,20 @@ When `tolerant: true`, `Transpiler` uses `PatchSet::checkpoint()` and `rollback(
 
 ### LSP Mode (`expandMultiline: true` via `lspMode: true`)
 
-Expands multi-tag declaration docblocks and existing single-line/multi-line docblocks into standard indented multi-line PHPDocs (`/**\n * @tag1\n * @tag2\n */`), preserving user prose summaries so upstream PHP LSPs (`phpantom_lsp`) parse every `@template`, `@extends`, `@implements`, `@param`, `@return`, `@var`, `@phpstan-type`, and `@phpstan-import-type` tag cleanly.
+Expands multi-tag declaration docblocks and existing single-line/multi-line docblocks into standard indented multi-line PHPDocs (`/**\n * @tag1\n * @tag2\n */`), preserving user prose summaries so upstream PHP LSPs (`phpantom_lsp`) parse every `@template`, `@extends`, `@implements`, `@param`, `@return`, `@var`, `@phpstan-type`, and `@phpstan-import-type` tag cleanly. Bodyless semicolon-terminated primary constructor classes (`class Foo(...);`, `class Child(...) extends Base(...);`) also expand into indented multi-line PSR-12 `{ ... }` braces in `lspMode: true`, replacing `;` with the closing `}`.
 
 ### Slot Deduplication & Relocations
 
 * **Zero-regex slot deduplication:** Skips redundant generated tags across `@param`, `@param-out`, `@return`, `@var`, `@template*`, `@self-out`, `@phpstan-type`, and `@phpstan-import-type` / `@psalm-import-type` (keyed by local alias name, respecting `as <Alias>`).
-* **Bidirectional relocations:** `DocblockTag` carries exact source-to-tag relative spans through `DocblockMerger` into `Patch` and `PatchSet::applyWithSegments()`, automatically populating `SourceMap::relocations()`. When multi-line tags are collapsed via `collapseTagWithOffsetMap()`, internal relocation offsets remap accurately to the collapsed byte positions.
+* **Bidirectional relocations:** `DocblockTag` carries exact source-to-tag relative spans through `DocblockMerger` into `Patch` and `PatchSet::applyWithSegments()`, automatically populating `SourceMap::relocations()`. When multi-line tags are collapsed via `collapseTagWithOffsetMap()`, internal relocation offsets remap accurately to the collapsed byte positions. Relocated primary constructor parameters and `extends Parent(...)` arguments (for both `{}` and `;`-terminated classes) include adjusted offsets so hovers, go-to-definition, and diagnostics map bidirectionally back to the original `.tphp` spans.
+
+## Modular Syntax Feature Architecture (`Language/` & `Features/`)
+
+Language extensions are organized into **10 vertical feature slices** under `src/Internal/Features/`, plugged into shared hosts (`Transpiler`, `HierarchySymbolScanner`, `Formatter`, `TphpWalker`, `HoverEnricher`, `CompletionEnricher`) through **17 `@internal` contracts and context bridges** under `src/Internal/Language/`:
+
+* **Registry & bridges:** `FeatureRegistry` lazily indexes feature handlers by scope/keyword/token, while `TranspilerContext` and `WalkerContext` expose narrow state bridges without leaking internal host fields.
+* **Slot contracts:** `StatementFeatureHandler` (keyword-, token-, and fallback-indexed), `CallableBodyFeatureHandler`, `ClassHeaderFeatureHandler`, `ShorthandArrowFeatureHandler`, `ReturnClauseFeatureHandler`, `ParamModifierFeatureHandler`, `HierarchyFeatureHandler`, `FormatterFeatureHandler` (with `FormatterDirective`), `LspWalkerFeatureHandler`, `HoverFeatureHandler`, and `CompletionFeatureHandler`.
+* **Feature slices:** `PrimaryConstructor`, `InitBlock`, `ShortFunction`, `ShortClosure`, `ShorthandGenericArrow`, `TypeAlias`, `ImportType`, `MutatesClause`, `OutParam`, and `TypedLocal`.
 
 ## Internal Architecture Overview
 
@@ -75,6 +83,23 @@ src/
 ├── Build/AfterBuildHook.php
 ├── Exception/TranspileError.php
 └── Internal/
+    ├── Language/             # CallableBodyFeatureHandler, ClassHeaderFeatureHandler, CompletionFeatureHandler,
+    │                         # FeatureRegistry, FormatterDirective, FormatterFeatureHandler, HierarchyFeatureHandler,
+    │                         # HoverFeatureHandler, LanguageFeature, LspWalkerFeatureHandler,
+    │                         # ParamModifierFeatureHandler, ReturnClauseFeatureHandler, ShorthandArrowFeatureHandler,
+    │                         # StatementFeatureHandler, TranspilerContext, TranspilerFeatureHandler, WalkerContext
+    ├── Features/
+    │   ├── ImportType/       # ImportTypeFeature, ImportTypeLsp, ImportTypeSyntax, ImportTypeTranspiler
+    │   ├── InitBlock/        # InitBlockFeature, InitBlockFormatter, InitBlockLsp, InitBlockSyntax, InitBlockTranspiler
+    │   ├── MutatesClause/    # MutatesClauseFeature, MutatesClauseSyntax, MutatesClauseTranspiler
+    │   ├── OutParam/         # OutParamFeature, OutParamSyntax, OutParamTranspiler
+    │   ├── PrimaryConstructor/ # PrimaryConstructorFeature, PrimaryConstructorFormatter, PrimaryConstructorHierarchy,
+    │   │                       # PrimaryConstructorState, PrimaryConstructorSyntax, PrimaryConstructorTranspiler
+    │   ├── ShortClosure/     # ShortClosureFeature, ShortClosureTranspiler
+    │   ├── ShortFunction/    # ShortFunctionFeature, ShortFunctionFormatter, ShortFunctionSyntax, ShortFunctionTranspiler
+    │   ├── ShorthandGenericArrow/ # ShorthandGenericArrowFeature, ShorthandGenericArrowTranspiler
+    │   ├── TypeAlias/        # TypeAliasFeature, TypeAliasLsp, TypeAliasSyntax, TypeAliasTranspiler
+    │   └── TypedLocal/       # TypedLocalFeature, TypedLocalLsp, TypedLocalTranspiler
     ├── Transpiler/           # ClosureCaptureScanner, DocblockMerger, DocblockTag, HierarchySymbolScanner,
     │                         # NativeTypeLowerer, Patch, PatchSet, StrictTypesEnforcer, TokenStream,
     │                         # TphpSyntax, Transpiler, TypeExpression, TypeParser
@@ -82,7 +107,7 @@ src/
     ├── Build/                # AotRequireRewriter, AutoloadGenerator, BuildAuditor, Builder,
     │                         # BuildManifest, BuildProgressRenderer, Config
     ├── Formatter/            # ClassMethodSorter, ClassPropertySorter, EditorConfigReader, FmtManifest,
-    │                         # FmtProgressRenderer, FormatOptions, Formatter, ImportSorter,
+    │                         # FmtProgressRenderer, FormatOptions, FormatOptionsCache, Formatter, ImportSorter,
     │                         # LineWrapper, NewParenSimplifier
     ├── Util/                 # IncrementalDependencyTracker, PathUtil, Utf16
     ├── Lsp/                  # BackendInstaller, BackendLocator, CompletionEnricher, ComposerProjectIndex,
@@ -100,7 +125,4 @@ src/
 ## Post-v0.1 Roadmap
 
 * `MagoAdapter` for `tphp check` (plugging straight into `AnalyzerAdapter` alongside `PhpStanAdapter` and `PsalmAdapter` with zero `ShadowChecker` engine changes)
-* `tphp check` `--generate-baseline` / `--set-baseline` redirection back to the project root (with `.tphp` paths)
 * `tphp watch` / `tphp build --watch`
-
-
